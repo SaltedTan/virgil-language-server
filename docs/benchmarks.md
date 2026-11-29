@@ -52,22 +52,24 @@ records the helper next to `host.affinity` as
 `host.worker_affinity`: the requested CPU, the method, the helper's PID and
 affinity, and the run's totals. Each session's record has its moves under
 `worker_cpu`. For each successful move, `cpu_before_move_ns` starts with the
-worker's CPU time read just before the helper moves its main thread. The read
-normally misses only the few microseconds before migration. If the helper's
-involuntary context-switch count increases across the read and move, it adds
-the elapsed wall time through the return from `sched_setaffinity`, giving an
-upper bound on the worker's CPU time before the move. A voluntary wait for the
-migration can leave the moved worker running on the new CPU for about 3 ms
-before `sched_setaffinity` returns. The final
+main thread's accounted CPU time from `/proc/PID/schedstat`, read just before
+the helper moves it. The read can omit time that a running worker has accrued
+since its last scheduler update. If the helper's involuntary context-switch
+count increases across the read and move, it adds wall time from just before
+the read through the return from `sched_setaffinity` to cover possible CPU
+time between the read and migration. A voluntary wait for the migration can
+leave the moved worker running on the new CPU for about 3 ms before
+`sched_setaffinity` returns. The final
 process listing (`resources` in bench-lsp, `final_resources` in tolerance and
 memory soak) has each process's `cpus_allowed`. The run fails if a worker seen
 by the client or helper, reported in the server's retirement or failure logs,
 or reported by a `BENCH=1` start probe wasn't moved.
 It also fails if a move's `cpu_before_move_ns` exceeds 5 ms, if a worker is on
 another CPU at the end of its session, or if its sampled affinity is off target
-both before and after a CPU-time reading above 5 ms. The limit also applies to
-moves counted in `moved_at_end`. On placement failure, all three scripts emit
-the placement records even when the capture goes to stdout, then exit nonzero.
+both before and after an accounted CPU-time reading above 5 ms. The limit also
+applies to moves counted in `moved_at_end`. On placement failure, all three
+scripts emit the placement records even when the capture goes to stdout,
+then exit nonzero.
 
 Defaults are three process blocks, two warmups, and five measured operations per
 scenario per block. Adjust them with `--blocks`, `--warmups`, and `--operations` in

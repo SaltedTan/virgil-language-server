@@ -23,14 +23,14 @@ closes it or exits. It runs on the worker's CPU, never the client's, and
 outside the client process, so that it takes no time from the client and
 the server and holds no lock in the client.
 
-CPU_BEFORE_MOVE_NS starts with the worker's CPU time read just before the
-helper moves its main thread. The read normally misses only the few
-microseconds before migration. If the helper's involuntary context-switch
-count increases across the read and move, the helper adds the elapsed wall
-time through the return from sched_setaffinity, giving an upper bound on the
-worker's CPU time before the move. A voluntary wait for the migration can
-leave the moved worker running on the new CPU for about 3 ms before
-sched_setaffinity returns.
+CPU_BEFORE_MOVE_NS starts with the main thread's accounted CPU time from
+/proc/PID/schedstat, read just before the helper moves it. A running thread
+can have runtime pending the next scheduler update. If the helper's
+involuntary context-switch count increases across the read and move, the
+helper adds wall time from just before the read through the return from
+sched_setaffinity to cover possible CPU time between the read and migration.
+A voluntary wait for the migration can leave the moved worker running on
+the new CPU for about 3 ms before sched_setaffinity returns.
 """
 import os
 import resource
@@ -118,8 +118,8 @@ class Mover:
                 break
             for task in sorted(tasks):
                 if task == worker:
-                    preemptions = self.preemptions()
                     started_ns = self.clock()
+                    switches_before = self.preemptions()
                     cpu_before_move = self.cpu_time(worker)
                 try:
                     self.setaffinity(task, {self.cpu})
@@ -130,8 +130,9 @@ class Mover:
                 else:
                     moved += 1
                 if task == worker:
+                    switches_after = self.preemptions()
                     elapsed_ns = self.clock() - started_ns
-                    if self.preemptions() != preemptions and cpu_before_move is not None:
+                    if switches_after != switches_before and cpu_before_move is not None:
                         cpu_before_move += elapsed_ns
                 handled.add(task)
         if not moved:

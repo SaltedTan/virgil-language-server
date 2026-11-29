@@ -660,22 +660,28 @@ class WorkerCpuTest(unittest.TestCase):
         # before the main thread moves, not after any thread has moved.
         proc = FakeProc({100: [200], 200: [300]}, {300: [301, 300]})
         events = []
-        now_ns = 10_000_000
+        now_ns, switches = 10_000_000, 0
+
+        def clock():
+            nonlocal switches
+            timestamp = now_ns
+            switches += 1
+            return timestamp
 
         def setaffinity(tid, cpus):
             nonlocal now_ns
             events.append(("move", tid))
             proc.moved.append((tid, cpus))
             if tid == 300:
-                now_ns += 3_000_000
+                now_ns += 3_800_000
 
         def cpu_time(pid):
             events.append(("cpu", pid))
-            return 4_000_000 if proc.moved else 1_200_000
+            return 5_200_000 if proc.moved else 1_400_000
         proc.setaffinity = setaffinity
-        proc.mover(cpu_time=cpu_time, clock=lambda: now_ns).poll()
+        proc.mover(cpu_time=cpu_time, preemptions=lambda: switches, clock=clock).poll()
         self.assertEqual(events, [("cpu", 300), ("move", 300), ("move", 301)])
-        self.assertEqual(proc.lines, ["moved 200 300 2 1200000"])
+        self.assertEqual(proc.lines, ["moved 200 300 2 1400000"])
 
     def test_mover_bounds_cpu_time_when_preempted_before_migration(self):
         proc = FakeProc({100: [200], 200: [300]}, {300: [300, 301]})
