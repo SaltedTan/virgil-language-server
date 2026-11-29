@@ -14,7 +14,7 @@ worker onto CPU with sched_setaffinity, so that a replacement worker after a
 crash, a restart, or a retirement moves too. It writes `ready CPUS` once
 pinned, then one line per worker:
 
-    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS (read just before the move, below)
+    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS (see below)
     gone SERVER WORKER        (it exited before any thread could move)
     failed SERVER WORKER ERROR
 
@@ -23,17 +23,20 @@ closes it or exits. It runs on the worker's CPU, never the client's, and
 outside the client process, so that it takes no time from the client and
 the server and holds no lock in the client.
 
-CPU_BEFORE_MOVE_NS is the worker's CPU time, read just before the helper moves
-its main thread. The kernel migrates a running thread as soon as its affinity
-changes, so the value misses only the few microseconds between the read and
-the migration. A read after the move would also count time on the new CPU:
-the moved worker shares that CPU with this nice-19 helper and can run for a
-whole scheduler slice, about 3 ms, before the helper runs again, and
-sched_setaffinity itself returns only then.
+CPU_BEFORE_MOVE_NS starts with the worker's CPU time read just before the
+helper moves its main thread. The read normally misses only the few
+microseconds before migration. If the helper's involuntary context-switch
+count increases across the read and move, the helper adds the elapsed wall
+time through the return from sched_setaffinity, giving an upper bound on the
+worker's CPU time before the move. A voluntary wait for the migration can
+leave the moved worker running on the new CPU for about 3 ms before
+sched_setaffinity returns.
 """
 import os
+import resource
 import select
 import sys
+import time
 
 INTERVAL_S = 0.001
 NICE = 19
@@ -49,6 +52,10 @@ def cpu_time_ns(pid, read=read_text):
         return int(read(f"/proc/{pid}/schedstat").split(maxsplit=1)[0])
     except (OSError, IndexError, ValueError):
         return None
+
+
+def involuntary_switches():
+    return resource.getrusage(resource.RUSAGE_THREAD).ru_nivcsw
 
 
 def read_children(pid, listdir=os.listdir, read=read_text):
@@ -69,11 +76,13 @@ def read_children(pid, listdir=os.listdir, read=read_text):
 class Mover:
     def __init__(self, client, cpu, executables, own=None, children=read_children, listdir=os.listdir,
                  setaffinity=getattr(os, "sched_setaffinity", None), write=None,
-                 readlink=os.readlink, cpu_time=cpu_time_ns):
+                 readlink=os.readlink, cpu_time=cpu_time_ns,
+                 preemptions=involuntary_switches, clock=time.monotonic_ns):
         self.client, self.cpu, self.own = client, cpu, os.getpid() if own is None else own
         self.executables = set(executables)
         self.children, self.listdir, self.setaffinity = children, listdir, setaffinity
         self.readlink, self.cpu_time = readlink, cpu_time
+        self.preemptions, self.clock = preemptions, clock
         self.write = write or (lambda line: (sys.stdout.write(line + "\n"), sys.stdout.flush()))
         # Workers already handled, among the servers' current children. A
         # worker leaves the set once it is no longer a child, so that a later
@@ -109,6 +118,8 @@ class Mover:
                 break
             for task in sorted(tasks):
                 if task == worker:
+                    preemptions = self.preemptions()
+                    started_ns = self.clock()
                     cpu_before_move = self.cpu_time(worker)
                 try:
                     self.setaffinity(task, {self.cpu})
@@ -118,6 +129,10 @@ class Mover:
                     return f"failed {server} {worker} {error.strerror or error}".replace("\n", " ")
                 else:
                     moved += 1
+                if task == worker:
+                    elapsed_ns = self.clock() - started_ns
+                    if self.preemptions() != preemptions and cpu_before_move is not None:
+                        cpu_before_move += elapsed_ns
                 handled.add(task)
         if not moved:
             return f"gone {server} {worker}"

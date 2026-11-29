@@ -554,11 +554,11 @@ class FakeProc:
             raise FileNotFoundError(path)
         return self.executables[pid]
 
-    def mover(self, *executables, cpu_time=lambda pid: 1_000_000):
+    def mover(self, *executables, cpu_time=lambda pid: 1_000_000, preemptions=lambda: 0, clock=lambda: 0):
         return mover.Mover(100, 14, executables or ["/server"], own=101,
                            children=lambda pid: self.children.get(pid, []), listdir=self.listdir,
                            setaffinity=self.setaffinity, write=self.lines.append,
-                           readlink=self.readlink, cpu_time=cpu_time)
+                           readlink=self.readlink, cpu_time=cpu_time, preemptions=preemptions, clock=clock)
 
 
 class WorkerCpuTest(unittest.TestCase):
@@ -660,18 +660,43 @@ class WorkerCpuTest(unittest.TestCase):
         # before the main thread moves, not after any thread has moved.
         proc = FakeProc({100: [200], 200: [300]}, {300: [301, 300]})
         events = []
+        now_ns = 10_000_000
 
         def setaffinity(tid, cpus):
+            nonlocal now_ns
             events.append(("move", tid))
             proc.moved.append((tid, cpus))
+            if tid == 300:
+                now_ns += 3_000_000
 
         def cpu_time(pid):
             events.append(("cpu", pid))
             return 4_000_000 if proc.moved else 1_200_000
         proc.setaffinity = setaffinity
-        proc.mover(cpu_time=cpu_time).poll()
+        proc.mover(cpu_time=cpu_time, clock=lambda: now_ns).poll()
         self.assertEqual(events, [("cpu", 300), ("move", 300), ("move", 301)])
         self.assertEqual(proc.lines, ["moved 200 300 2 1200000"])
+
+    def test_mover_bounds_cpu_time_when_preempted_before_migration(self):
+        proc = FakeProc({100: [200], 200: [300]}, {300: [300, 301]})
+        now_ns, switches = 10_000_000, 7
+
+        def cpu_time(pid):
+            nonlocal now_ns, switches
+            now_ns += 4_600_000
+            switches += 1
+            return 400_000
+
+        def setaffinity(tid, cpus):
+            nonlocal now_ns
+            now_ns += {300: 1_000_000, 301: 3_000_000}[tid]
+            proc.moved.append((tid, cpus))
+
+        proc.setaffinity = setaffinity
+        proc.mover(cpu_time=cpu_time, preemptions=lambda: switches, clock=lambda: now_ns).poll()
+        self.assertEqual(proc.lines, ["moved 200 300 2 6000000"])
+        session = fake_mover(bench, proc.lines).session(200, [{"role": "worker", "pid": 300, "cpus_allowed": [14]}])
+        self.assertEqual(session["problems"], [("worker CPU time before its move exceeds the limit", 300, 6_000_000)])
 
     def test_mover_reports_gone_and_failed_workers(self):
         proc = FakeProc({100: [200, 201], 200: [300, 304], 201: [301, 302]},
