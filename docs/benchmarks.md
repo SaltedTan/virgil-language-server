@@ -4603,7 +4603,7 @@ Measured on 2026-11-21 AEDT (18:36 to 18:55 UTC on 2026-11-20) for
 [#557](https://github.com/SaltedTan/virgil-language-server/issues/557). The
 [v1.0 readiness trial](v1-readiness.md#trial-fill-in-on-010-alpha8) found
 `0.1.0-alpha.8`'s analysis medians 3% to 14% above the
-[adopted baseline](performance-budgets.md#measured-baselines), which was
+[adopted baseline](performance-budgets.md#adoption-captures-2026-11-03), which was
 recorded at `139db845`. The adoption captures started at one-minute load
 averages of 0.5 to 1.0. The trial ran at a load of 2 to 4. Both revisions
 pin Virgil `b86f43f1`, so this comparison crosses no pin change.

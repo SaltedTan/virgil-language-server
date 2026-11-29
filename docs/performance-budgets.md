@@ -57,11 +57,13 @@ The three `bench-lsp.py` captures ran under the shared benchmark
 lock, each with six process blocks, two warmups, and five measured
 operations per scenario per block, so that every latency cell below
 summarizes 30 measured operations. The soak ran 80 measured cycles after two
-warmup cycles. Every capture passed its correctness checks and its worker
-placement checks. The helper moved every worker to CPU 14: 126, 252, and 42
-in the three `bench-lsp.py` captures, each after at most 0.72 ms of CPU
-time, and the soak's 4, after at most 2.55 ms. No worker was seen on another
-CPU, no sample was removed, and no capture was rerun.
+warmup cycles. Every capture passed its correctness checks. The helper moved
+every worker to CPU 14 (126, 252, and 42 in the three `bench-lsp.py` captures
+and 4 in the soak). The largest recorded estimates of CPU time before the
+move (`cpu_before_move_ns`) were 0.72 ms across the three `bench-lsp.py`
+captures and 2.55 ms in the soak. The [benchmark guide](benchmarks.md#run)
+explains what the estimate can miss. No capture reported a placement problem,
+no sample was removed, and no capture was rerun.
 
 The one-minute load average was 1.2, 3.3, 3.3, and 3.6 when the four
 captures started, counting the previous capture's own processes. A sampler
@@ -96,15 +98,20 @@ changed the Aeneas corpus and the soak's fixture. The kernel moved from
 cause below was ablated.
 
 The captures of the 1.0.0 candidate, `18cd1325`, on the same day ran the
-same server and worker sources with the worker on CPU 12; the [readiness
-ledger](v1-readiness.md#the-100-record) records them. They separate the
-worker's CPU from the other changes. With the worker on its own core, its
-collection after sending each Aeneas result took 10.4 to 10.5 ms of wall
-time at p50, within 0.2 ms of its 10.3 ms of CPU time, against 20.2 ms of wall
-time in the 1.0.0 captures, where it shared CPU 12 with the server decoding
-the result. After `rename`, the collection took 8.0 ms of wall time against
-14.3 ms. By the rules below, these cells moved against the 1.0.0 captures;
-every other cell, the analyses included, did not:
+same server and worker sources with the worker on CPU 12, as recorded in the
+[readiness ledger](v1-readiness.md#the-100-record). The capture sets differ
+mainly in the worker's CPU, with other differences in the benchmark tooling,
+the build's path and revision strings, and the host's other load. The
+effect of the worker's CPU on Aeneas navigation and `completion_hit` was
+established by alternating runs of one build, recorded in the [ADR-0016
+amendment](decisions/0016-performance-budgets.md#amendment-2026-11-29).
+In the CPU 14 captures, the worker's collection after sending each Aeneas
+result took 10.4 to 10.5 ms of wall time at p50, within 0.2 ms of its
+10.3 ms of CPU time, against 20.2 ms of wall time in the 1.0.0 captures,
+where it shared CPU 12 with the server decoding the result. After `rename`,
+the collection took 8.0 ms of wall time against 14.3 ms. By the rules below,
+these cells moved against the 1.0.0 captures; every other cell, the analyses
+included, did not:
 
 | Cell | 1.0.0, worker on CPU 12 | 2026-11-29, worker on CPU 14 |
 | --- | ---: | ---: |
@@ -118,10 +125,8 @@ every other cell, the analyses included, did not:
 | small `semantic_diagnostic` p50 | 202.062 ms | 200.648 ms |
 | small `syntax_diagnostic` p95 | 0.089 ms | 0.078 ms |
 
-Aeneas `completion_hit` p50 fell from 6.054 to 3.135 ms, as the [ADR-0016
-amendment](decisions/0016-performance-budgets.md#amendment-2026-11-29)
-measured; its p10–p90 intervals overlap only because the 1.0.0 capture's
-p10 was 3.247 ms.
+Aeneas `completion_hit` p50 fell from 6.054 to 3.135 ms. Its p10–p90
+intervals overlap only because the 1.0.0 capture's p10 was 3.247 ms.
 
 A latency p50 counts as moved when the two captures' p10–p90 intervals are
 disjoint, the test the [scheduled
@@ -138,10 +143,10 @@ the likely cause:
 
 | Cell | 2026-11-03 | 2026-11-29 | Likely cause |
 | --- | ---: | ---: | --- |
-| Aeneas `completion_hit` p95 | 19.107 ms | 3.809 ms | No hit met a server collection, and the hits no longer wait for the worker's collection. At 2026-11-03 the fourth measured hit of every block met a server collection ([#433](https://github.com/SaltedTan/virgil-language-server/issues/433)) and took 17.0 to 19.4 ms; here the slowest hit took 5.8 ms. The 1.0.0 captures met none either, while those of 1.0.0-rc.1 met one in every block, at 17.7 to 23.2 ms, so whether the hits meet one varies between builds, and this p95 can return to about 20 ms. Its p50 fell from 6.226 to 3.135 ms; the p10–p90 intervals overlap only because the old p10 was 3.400 ms. |
-| small `rename` p50 | 0.470 ms | 0.406 ms | The worker on CPU 14, above. |
-| small `semantic_diagnostic` p50 | 202.192 ms | 200.648 ms | The worker on CPU 14, above. |
-| small `syntax_diagnostic` p95 | 0.091 ms | 0.078 ms | The worker on CPU 14, above. |
+| Aeneas `completion_hit` p95 | 19.107 ms | 3.809 ms | No hit met a server collection. The alternating runs above show that moving the worker also reduces median latency for this request. At 2026-11-03 the fourth measured hit of every block met a server collection ([#433](https://github.com/SaltedTan/virgil-language-server/issues/433)) and took 17.0 to 19.4 ms; here the slowest hit took 5.8 ms. The 1.0.0 captures met none either, while those of 1.0.0-rc.1 met one in every block, at 17.7 to 23.2 ms, so whether the hits meet one varies between builds, and this p95 can return to about 20 ms. Its p50 fell from 6.226 to 3.135 ms; the p10–p90 intervals overlap only because the old p10 was 3.400 ms. |
+| small `rename` p50 | 0.470 ms | 0.406 ms | Likely the worker on CPU 14. It moved in the same direction against the 1.0.0 captures. |
+| small `semantic_diagnostic` p50 | 202.192 ms | 200.648 ms | Likely the worker on CPU 14. It moved in the same direction against the 1.0.0 captures. |
+| small `syntax_diagnostic` p95 | 0.091 ms | 0.078 ms | Likely the worker on CPU 14. It moved in the same direction against the 1.0.0 captures. |
 | util `fresh_analysis` p50 | 14.976 ms | 16.480 ms | Not identified. The same server source measured 15.191 ms (p10–p90 14.914 to 16.315 ms) in the 1.0.0 captures and 16.181 ms in the stopped recapture at `f5bde288`. The [drift comparison of 2026-11-21](benchmarks.md#drift-since-the-budget-baseline-2026-11-21) found rebuilds of `139db845` itself measuring up to 7% above its adoption values. |
 | util `semantic_diagnostic` p50 | 218.684 ms | 214.169 ms | Not identified. The 1.0.0 captures' 220.081 ms overlaps both. |
 | Aeneas `error_analysis`, `fresh_analysis`, `reused_analysis`, and `semantic_diagnostic` p95, error-result capture | 457.413, 521.058, 496.516, and 673.821 ms | 320.065, 367.710, 315.684, and 514.046 ms | Other work on the host slowed the adoption error-result capture's last four blocks ([adoption captures](#adoption-captures-2026-11-03)). This capture's blocks were even: its `error_analysis` block medians were 299.5 to 314.9 ms. |
@@ -157,6 +162,8 @@ the likely cause:
 | Soak largest sum of RSS in one pass | 404,566,016 bytes | 404,803,584 bytes | The server's and the workers' HWM above. |
 | Soak worker live bytes after collection | 180,816 bytes | 195,888 bytes, 180,816 after each retirement | Not identified. |
 | Soak largest parseable-text charge | 4,148,406 bytes | 4,153,560 bytes | #590's fixture, which copies the Aeneas sources. |
+| Soak contexts' parseable texts together | 9,601,449 bytes | 9,613,176 bytes | As above. |
+| Soak snapshot charges, ordinary analyses and broken-file or descriptor steps | 13,123,358 to 13,123,808 bytes and up to 13,125,956 bytes | 13,132,893 to 13,133,343 bytes and up to 13,135,507 bytes | As above. |
 | Soak largest retained snapshot charge, and with the reservation | 26,249,314 / 30,009,605 bytes | 26,268,400 / 30,022,500 bytes | As above. |
 
 Six p95 values rose by more than 10% with the new p90 above the old p95,
@@ -174,9 +181,10 @@ re-baseline ([Enforcement](#enforcement)).
 
 Every latency cell is in milliseconds over 30 measured operations, with p50,
 p95, p10, p90, and the median absolute deviation (MAD). These baselines were
-recorded on 2026-11-29 with the worker on CPU 14 ([Evidence](#evidence)). The definitions of
-the clocks, percentiles, sample counts, and correctness barriers are
-[below](#definitions).
+recorded on 2026-11-29 with the worker on CPU 14 ([Evidence](#evidence)).
+The earlier CPU 12 baselines are linked from the [adoption
+captures](#adoption-captures-2026-11-03). The definitions of the clocks,
+percentiles, sample counts, and correctness barriers are [below](#definitions).
 
 ### Full scenarios, `budgets.json`
 
@@ -574,17 +582,18 @@ hashes: server `e929102493d18bfe01fc26021ece346dbcb2e386149963fca172aa3dc22a08c6
 `b2204f108da69144d4d2769e562082244e78533e8f3c578fdc6cf210cd951145`, the
 corpus pinned for Virgil `b86f43f1`.
 
-They ran the commands in [Evidence](#evidence) without `--worker-cpu`, with
-the same blocks, warmups, and operations, and the soak ran 80 measured
-cycles after two warmup cycles. Every capture passed its correctness checks,
-and no sample was removed. Other work on the host slowed the last four blocks
-of the error-result capture; those blocks set its p95 values and the
-`error_analysis` p95 target, as the changes below describe. The raw JSON
-files were kept in a scratch directory that no longer exists. The [target
+They ran the commands in [Evidence](#evidence) without `--worker-cpu`.
+The three `bench-lsp.py` captures ran under the shared benchmark lock with
+the same blocks, warmups, and operations. The soak ran 80 measured cycles
+after two warmup cycles. Every capture passed its correctness checks, no
+sample was removed, and the replacement set was not rerun. Other work on the
+host slowed the last four blocks of the error-result capture; those blocks
+set its p95 values and the `error_analysis` p95 target, as the changes below
+describe. The raw JSON files, build log, and binary and corpus hashes were
+kept in a scratch directory that no longer exists. The [target
 tables](#targets) keep each cell's measured p50 and p95 and the [memory
-targets](#memory-targets) the measured maxima; the full baseline tables of
-these captures are in this document's history before the 2026-11-29
-re-baseline.
+targets](#memory-targets) the measured maxima. See the [full baseline
+tables before the 2026-11-29 re-baseline](https://github.com/SaltedTan/virgil-language-server/blob/b987c84cb25036fe4baa753f384f0c2d789778a3/docs/performance-budgets.md#measured-baselines).
 
 ### Changes from the 2026-11-02 to the 2026-11-03 capture
 
@@ -610,11 +619,12 @@ the load average was 10.0 when it ended. Its `error_analysis` block medians
 were 296.8 and 297.3 ms in the first two blocks and 332.6 to 452.0 ms in
 the last four, and its other analyses slowed in the same blocks, so that
 capture's p95 values and the `error_analysis` p95 target rest on a loaded
-host. The data is kept, as the procedure requires. An earlier capture of
-this revision on the same day, whose full-scenario capture met the same kind
-of load, was replaced wholesale by this one, as decided before this one ran. The
-soak also ran after the load rose; its memory values matched the earlier
-capture's to within 8,192 bytes.
+host. An earlier capture of this revision on the same day, whose full-scenario
+capture met the same kind of load, was replaced wholesale by this one, as
+decided before this one ran. The data from both sets was kept, as the procedure
+required, until their scratch directory was removed. The soak also ran after
+the load rose; its memory values matched the earlier capture's to within
+8,192 bytes.
 
 A latency p50 counts as moved when the two captures' p10–p90 intervals are
 disjoint, the test the [scheduled
