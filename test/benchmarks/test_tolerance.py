@@ -2,11 +2,11 @@
 # Copyright 2026 The Virgil Language Server Authors.
 # SPDX-License-Identifier: Apache-2.0
 """Structural scoring must reject plausible stale protocol answers."""
-import copy
 import contextlib
+import copy
 import importlib.util
-import itertools
 import io
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -15,6 +15,8 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
+from worker_cpu_fixture import worker_capture
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("tolerance", ROOT / "scripts/bench-tolerance.py")
 tolerance = importlib.util.module_from_spec(spec)
@@ -1282,6 +1284,59 @@ class Cleanup(unittest.TestCase):
             self.assertIs(sys.exc_info()[1], original)
         self.assertEqual(row["cleanup_errors"], ["OSError('failure file unavailable')"])
 
+
+class WorkerCpu(unittest.TestCase):
+    # --worker-cpu (#643); scripts/bench-lsp.py's helper and checks are tested
+    # in test_client.py.
+
+    def test_cli_refuses_worker_cpu_without_a_distinct_client_cpu(self):
+        for argv in (["--cpu", "none", "--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):
+            with mock.patch.object(sys, "argv", ["bench-tolerance.py", "--smoke", *argv]), \
+                    mock.patch.object(tolerance.bench, "pin_cpu") as pin, \
+                    contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
+                tolerance.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--worker-cpu", err.getvalue())
+            pin.assert_not_called()
+
+    def test_capture_records_final_masks_and_rejects_bad_placement(self):
+        def execute_session(exe, case, mode, oracle=None):
+            row = {"steps": [], "worker_replacements": 0}
+            if oracle is None:
+                tolerance.Run(exe, {}, row).close()
+            return row
+
+        for mask, used, output_name, problems in (
+                (14, 5_000_000, "tolerance.json", []),
+                (12, 1_000_000, "-", [["worker on another CPU at the end of the session", 7, [12]]]),
+                (14, 5_000_001, "tolerance.json", [["worker CPU-time bound exceeds move limit", 7, 5_000_001]])):
+            with self.subTest(mask=mask, cpu_before_move_ns=used), tempfile.TemporaryDirectory(dir=ROOT) as temp:
+                output = "-" if output_name == "-" else Path(temp) / output_name
+                bench = tolerance.bench
+                session = mock.Mock(transcript=[], proc=mock.Mock(pid=5))
+                with worker_capture(bench, "bench-tolerance.py", output, mask, used,
+                                    "--work-dir", temp, "--suite", "session"), \
+                        mock.patch.object(bench.corpus, "validate", return_value=({}, None)), \
+                        mock.patch.object(bench, "Session", return_value=session), \
+                        mock.patch.object(tolerance, "worker_mover", None), \
+                        mock.patch.object(tolerance.states, "Corpus", return_value=mock.Mock(inputs={})), \
+                        mock.patch.object(tolerance.sessions, "fixtures", return_value=[{"id": "history", "smoke": True}]), \
+                        mock.patch.object(tolerance, "execute_session", side_effect=execute_session), \
+                        contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    if problems:
+                        with self.assertRaisesRegex(AssertionError, "workers not kept on --worker-cpu"):
+                            tolerance.main()
+                    else:
+                        tolerance.main()
+                if output == "-":
+                    capture = stdout.getvalue()
+                else:
+                    capture = (output if not problems else output.with_suffix(".json.failure.json")).read_text()
+                row = json.loads(capture)["session_oracles"][0]
+                self.assertEqual(row["final_resources"][1]["cpus_allowed"], [mask])
+                self.assertEqual(row["worker_cpu"]["moved_at_end"], 1)
+                self.assertEqual(row["worker_cpu"]["moves"][0]["cpu_before_move_ns"], used)
+                self.assertEqual(row["worker_cpu"]["problems"], problems)
 
 if __name__ == "__main__":
     unittest.main()

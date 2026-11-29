@@ -5,16 +5,20 @@
 
 Opt-in like the soak itself: run by hand, not by `make test`.
 """
+import contextlib
 import importlib.util
-import os
+import io
+import json
 from pathlib import Path
 import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
+from worker_cpu_fixture import fake_mover, worker_capture
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("soak", ROOT / "scripts/bench-memory-soak.py")
 soak = importlib.util.module_from_spec(spec)
@@ -296,6 +300,136 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(result["n"], 20)
         self.assertAlmostEqual(result["slope_per_cycle"], 2)
         self.assertEqual((result["first10_median"], result["last10_median"]), (111, 131))
+
+    def test_worker_cpu_needs_a_distinct_client_cpu(self):
+        for argv in (["--cpu", "none", "--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):
+            with patch.object(sys, "argv", ["bench-memory-soak.py", "--smoke", *argv]), \
+                    patch.object(soak.bench, "pin_cpu") as pin, \
+                    contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
+                soak.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--worker-cpu", err.getvalue())
+            pin.assert_not_called()
+
+    def test_observer_cost_covers_the_counted_sampler_passes(self):
+        run = soak.Soak.__new__(soak.Soak)
+        run.s, run.result, run.findings = Mock(proc=Mock(pid=5)), {}, []
+        run.owned, run.cleanup = {7: 1}, Mock()
+        run.mover = fake_mover(soak.bench, ["moved 5 7 1 1000000"])
+        now_us = 0
+        rows = {5: ("server", 1, 1), 7: ("worker", 1, 1)}
+        trees = iter([rows, None, rows, rows, rows])
+        masks = iter([[12], [12], [12], [14]])
+
+        def process_tree(pid):
+            nonlocal now_us
+            now_us += 3
+            return next(trees)
+
+        def allowed_cpus(pid):
+            nonlocal now_us
+            now_us += 4
+            return next(masks)
+
+        def cpu_time(pid):
+            nonlocal now_us
+            now_us += 5
+            return 1_000_000
+
+        with patch.object(soak.bench.time, "perf_counter", side_effect=lambda: now_us / 1e6), \
+                patch.object(soak.bench, "process_tree", side_effect=process_tree), \
+                patch.object(soak.bench, "allowed_cpus", side_effect=allowed_cpus), \
+                patch.object(soak.bench.worker_affinity, "cpu_time_ns", side_effect=cpu_time), \
+                patch.object(soak.bench, "logs", return_value=""):
+            run.sampler = soak.bench.ResourceSampler(5, read=run.read, worker_cpu=14, cpus=allowed_cpus)
+            run.sampler.sample()
+            run.sampler.sample()
+            run.resources()
+            run.finish()
+        cost = run.result["observer_cost"]
+        self.assertEqual(cost["passes"], 2)
+        self.assertAlmostEqual(cost["seconds"], 0.000019)
+        self.assertAlmostEqual(cost["mean_us"], 9.5)
+
+    def test_observer_cost_without_worker_cpu_includes_step_snapshots(self):
+        run = soak.Soak.__new__(soak.Soak)
+        run.s, run.result, run.mover = Mock(proc=Mock(pid=5)), {}, None
+        run.observer_s, run.owned, run.cleanup = 0.0, {}, Mock()
+        run.sampler = soak.bench.ResourceSampler(5, read=run.read)
+        rows = {5: ("server", 1, 1)}
+        with patch.object(soak.bench.time, "perf_counter", side_effect=[0, 3e-6, 3e-6, 6e-6, 6e-6, 9e-6]), \
+                patch.object(soak.bench, "process_tree", side_effect=[rows, None, rows]), \
+                patch.object(soak.bench, "logs", return_value=""):
+            run.sampler.sample()
+            run.sampler.sample()
+            run.resources()
+            run.finish()
+        cost = run.result["observer_cost"]
+        self.assertEqual(cost["passes"], 2)
+        self.assertAlmostEqual(cost["seconds"], 0.000009)
+        self.assertAlmostEqual(cost["mean_us"], 9.0)
+
+    def test_capture_records_final_masks_and_rejects_bad_placement(self):
+        summary = {"processes": [], "passes": 1, "failed_passes": 0, "unobserved_workers": 0}
+
+        def init(run, exe, project, queries, result, deadline, mover):
+            run.s = Mock(proc=Mock(pid=5), transcript=[], err=Mock(closed=True))
+            run.s.shutdown.side_effect = shutdown_error
+            run.result, run.findings = result, result["findings"]
+            run.mover, run.publications = mover, Mock(count=0)
+            run.sampler, run.cleanup = Mock(stop=Mock(return_value=summary), sample_seconds=0.0), Mock()
+            run.workers = Mock(findings=[], summary=Mock(return_value={"started": 1, "reasons": {}}))
+            run.trace, run.record = Mock(return_value=""), Mock()
+            run.where = {"action": "shutdown"}
+
+        bounds = {"text_cache_pressure": {"ok": True}, "inactive_eviction_required": {"ok": True},
+                  "main_completions": {"measured": 0, "expected": 0}}
+        wrong_cpu = [["worker on another CPU at the end of the session", 7, [12]]]
+        for mask, used, problems, output_name, shutdown_fails in (
+                (14, 5_000_000, [], "soak.json", False),
+                (12, 1_000_000, wrong_cpu, "soak.json", False),
+                (14, 5_000_001, [["worker CPU-time bound exceeds move limit", 7, 5_000_001]], "soak.json", False),
+                (12, 1_000_000, wrong_cpu, "soak.json", True),
+                (12, 1_000_000, wrong_cpu, "-", True),
+                (14, 1_000_000, [], "-", True)):
+            with self.subTest(mask=mask, used=used, output=output_name, shutdown_fails=shutdown_fails), \
+                    tempfile.TemporaryDirectory(dir=ROOT) as temp:
+                output = "-" if output_name == "-" else Path(temp) / output_name
+                shutdown_error = soak.Deadline("the whole-run deadline passed") if shutdown_fails else None
+                project = {"base": Path(temp), "config": {}}
+                with worker_capture(soak.bench, "bench-memory-soak.py", output, mask, used, "--work-dir", temp), \
+                        patch.object(soak.states, "Corpus", return_value=Mock(inputs={})), \
+                        patch.object(soak.sessions, "pressure_project", return_value=(project, None, [], 0)), \
+                        patch.object(soak, "input_bounds", return_value={}), patch.object(soak, "bounds", return_value=bounds), \
+                        patch.object(soak.Soak, "__init__", init), patch.object(soak.Soak, "start"), \
+                        patch.object(soak.Soak, "cycle"), contextlib.redirect_stderr(io.StringIO()), \
+                        contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    if shutdown_fails:
+                        with self.assertRaisesRegex(soak.Deadline, "the whole-run deadline passed"):
+                            soak.main()
+                    elif problems:
+                        with self.assertRaises(SystemExit) as raised:
+                            soak.main()
+                        self.assertEqual(raised.exception.code, 1)
+                    else:
+                        soak.main()
+                if output == "-":
+                    if not problems:
+                        self.assertEqual(stdout.getvalue(), "")
+                        continue
+                    capture = json.loads(stdout.getvalue())
+                else:
+                    path = output.with_suffix(".json.failure.json") if shutdown_fails else output
+                    capture = json.loads(path.read_text())
+                self.assertEqual(capture["final_resources"][1]["cpus_allowed"], [mask])
+                self.assertEqual(capture["worker_cpu"]["moved_at_end"], 1)
+                self.assertEqual(capture["worker_cpu"]["moves"][0]["cpu_before_move_ns"], used)
+                findings = [{"bound": "worker_cpu", "detail": p} for p in problems]
+                if shutdown_fails:
+                    self.assertIn("the whole-run deadline passed", capture["error"])
+                    findings.append({"bound": "deadline", "detail": ["the whole-run deadline passed"],
+                                     "at": {"action": "shutdown"}})
+                self.assertEqual(capture["findings"], findings)
 
 
 def stand_in(directory, body):

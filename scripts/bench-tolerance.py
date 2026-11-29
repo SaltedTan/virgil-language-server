@@ -32,6 +32,8 @@ states = load("tolerance-corpus")
 sessions = load("tolerance-sessions")
 ROOT = bench.ROOT
 FEATURES = ("definition", "hover", "references", "diagnostics")
+# The --worker-cpu helper (bench.WorkerCpu), or None.
+worker_mover = None
 
 
 @contextlib.contextmanager
@@ -243,7 +245,14 @@ class Run:
         return answers, samples
 
     def close(self):
+        final = None
         try:
+            if worker_mover:
+                # The live workers' CPUs, once the helper has seen them and
+                # before shutdown ends them.
+                worker_mover.settle(self.s.proc.pid)
+                final = bench.resources(self.s.proc.pid, cpus=True)
+                self.row["final_resources"] = final
             self.s.shutdown()
             self.collect()
         finally:
@@ -253,6 +262,9 @@ class Run:
                     self.row.update({"server_pid": self.s.proc.pid, "command": [str(self.exe), "--stdio"],
                                      "stderr": log, "probes": bench.probes(log),
                                      "worker_replacements": len(re.findall(r"replacing analysis worker \d+", log))})
+                    if worker_mover:
+                        self.row["worker_cpu"] = worker_mover.session(self.s.proc.pid, final,
+                                                                      logged=bench.worker_pids(log))
             finally:
                 with cleanup(self.row):
                     self.s.close()
@@ -501,21 +513,28 @@ def main():
     parser.add_argument("--output", default="-")
     parser.add_argument("--work-dir", type=Path, default=ROOT / "build/bench-results")
     parser.add_argument("--cpu", default="auto")
+    parser.add_argument("--worker-cpu", type=int, help=bench.WORKER_CPU_HELP)
     parser.add_argument("--smoke", action="store_true", help="small repair cases, negative controls, and one editing session; no build manifest required")
     parser.add_argument("--only", help="state ID substring for focused investigation")
     parser.add_argument("--suite", choices=("repair", "replay", "negative", "extra", "heldout", "session"))
     args = parser.parse_args()
+    args.exe = (ROOT / args.exe).resolve()
+    problem = bench.worker_cpu_problem(args.cpu, args.worker_cpu, [args.exe])
+    if problem:
+        parser.error(problem)
     os.chdir(ROOT)
-    args.exe = args.exe.resolve()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     pinned, _ = bench.corpus.validate(strict=not args.smoke)
     affinity = bench.pin_cpu(args.cpu)
+    global worker_mover
+    worker_mover = bench.WorkerCpu(args.worker_cpu, [args.exe]) if args.worker_cpu is not None else None
     result = {"schema": 1, "suite": "tolerance", "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "command": [sys.executable, *sys.argv],
               "capture": {"smoke": args.smoke, "suite": args.suite, "only": args.only,
                           "full": not (args.smoke or args.suite or args.only)},
               "server_revision": bench.corpus.git_revision(ROOT, "rev-parse", "HEAD"),
-              "git_status": bench.corpus.git_revision(ROOT, "status", "--short"), "host": bench.host_info(affinity),
+              "git_status": bench.corpus.git_revision(ROOT, "status", "--short"),
+              "host": bench.host_info(affinity, worker_mover.info if worker_mover else None),
               "corpus": pinned, "corpus_sha256": bench.corpus.sha256(bench.corpus.MANIFEST.read_bytes()),
               "driver_sha256": {p.name: bench.corpus.sha256(p.read_bytes()) for p in (
                   Path(__file__), Path(__file__).with_name("tolerance-corpus.py"),
@@ -607,6 +626,9 @@ def main():
                         result["sessions"].append(execute_session(args.exe, case, mode, oracle))
             corpus.verify_inputs()
             result["input_sha256"] = corpus.inputs
+        if worker_mover:
+            bench.check(not worker_mover.info["problems"],
+                        ("workers not kept on --worker-cpu", worker_mover.info["problems"]))
         result["wall_seconds"] = time.monotonic() - start
         result["summary"] = summary(result["states"])
         result["session_summary"] = session_summary(result["sessions"])
@@ -629,10 +651,13 @@ def main():
     except BaseException as error:
         result["error"] = repr(error)
         result["failed_record"] = getattr(error, "tolerance_record", None)
-        if args.output != "-":
+        if args.output != "-" or (worker_mover and worker_mover.info["problems"]):
             with cleanup(result["failed_record"] if result["failed_record"] is not None else result):
-                bench.write_json(args.output + ".failure.json", result)
+                bench.write_json("-" if args.output == "-" else args.output + ".failure.json", result)
         raise
+    finally:
+        if worker_mover:
+            worker_mover.close()
     bench.write_json(args.output, result)
 
 

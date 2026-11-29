@@ -33,12 +33,23 @@ hashes: server `e929102493d18bfe01fc26021ece346dbcb2e386149963fca172aa3dc22a08c6
 `b2204f108da69144d4d2769e562082244e78533e8f3c578fdc6cf210cd951145`, the
 corpus pinned for Virgil `b86f43f1`.
 
+These captures ran the analysis worker on CPU 12 too, beside the client and
+the server. Since 2026-11-29 the reference environment runs the client and
+the server on CPU 12 and the worker on CPU 14, a separate physical core
+(`--cpu 12 --worker-cpu 14`), as the maintainer decided for
+[#643](https://github.com/SaltedTan/virgil-language-server/issues/643)
+([ADR-0016 amendment](decisions/0016-performance-budgets.md#amendment-2026-11-29)).
+The commands below include `--worker-cpu 14`; the 2026-11-03 captures ran
+without it. The [measured baselines](#measured-baselines) and the changes
+recorded against them were measured with the worker on CPU 12, and stay so
+until the next capture refreshes them. The targets don't change.
+
 | Capture | Command | Raw JSON |
 | --- | --- | --- |
-| Full scenarios | `python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --blocks 6 --operations 5 --warmups 2 --cpu 12 --require-probes --output budgets.json` | `budgets.json` |
-| First semantic diagnostics | `python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --first-semantic --blocks 6 --operations 5 --warmups 2 --cpu 12 --require-probes --output first-semantic.json` | `first-semantic.json` |
-| Error-result workload | `python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --project aeneas --error-result --require-probes --cpu 12 --blocks 6 --operations 5 --warmups 2 --output error-result.json` | `error-result.json` |
-| Memory soak | `python3 scripts/bench-memory-soak.py --exe build/bench/virgil-lsp --cpu 12 --work-dir soak-work --output soak.json` | `soak.json` |
+| Full scenarios | `python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --blocks 6 --operations 5 --warmups 2 --cpu 12 --worker-cpu 14 --require-probes --output budgets.json` | `budgets.json` |
+| First semantic diagnostics | `python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --first-semantic --blocks 6 --operations 5 --warmups 2 --cpu 12 --worker-cpu 14 --require-probes --output first-semantic.json` | `first-semantic.json` |
+| Error-result workload | `python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --project aeneas --error-result --require-probes --cpu 12 --worker-cpu 14 --blocks 6 --operations 5 --warmups 2 --output error-result.json` | `error-result.json` |
+| Memory soak | `python3 scripts/bench-memory-soak.py --exe build/bench/virgil-lsp --cpu 12 --worker-cpu 14 --work-dir soak-work --output soak.json` | `soak.json` |
 
 The three `bench-lsp.py` captures ran under the shared benchmark
 lock, each with six process blocks, two warmups, and five measured
@@ -173,7 +184,9 @@ moved by less than 1 MiB.
 ## Measured baselines
 
 Every latency cell is in milliseconds over 30 measured operations, with p50,
-p95, p10, p90, and the median absolute deviation (MAD). The definitions of
+p95, p10, p90, and the median absolute deviation (MAD). These baselines were
+recorded with the worker on CPU 12, before the 2026-11-29 amendment of the
+reference environment ([Evidence](#evidence)). The definitions of
 the clocks, percentiles, sample counts, and correctness barriers are
 [below](#definitions).
 
@@ -499,10 +512,11 @@ check fails the scheduled job.
 
 **Calibrated absolute reference-run checks** compare p50/p95 latency and RSS
 against the targets above. They are meaningful only on the reference host
-(i7-14700KF, CPU 12, pinned, warm file caches, the recorded build and
-corpus), because source and path layout, the governor, and the file cache
-move the numbers. They need a recorded baseline and a re-baseline when the
-build, corpus, or host changes. For a v1.0 candidate, the
+(i7-14700KF, the client and server pinned to CPU 12 and the worker to CPU 14,
+warm file caches, the recorded build and corpus), because source and path
+layout, the governor, and the file cache move the numbers. They need a
+recorded baseline and a re-baseline when the build, corpus, or host changes.
+For a v1.0 candidate, the
 [readiness ledger](v1-readiness.md#4-performance-budgets) records the
 maintainer's decision of 2026-11-20: the adopted targets apply to every
 candidate as they stand, without a new baseline, and a re-baseline only
@@ -540,7 +554,7 @@ proposed ([ADR-0016](decisions/0016-performance-budgets.md)).
 
 | Question | Adopted value | Status |
 | --- | --- | --- |
-| Exact numeric rows | The target tables above, at revision `139db84582d7f230bd28e3609d2699a200878fe1` on the i7-14700KF reference host, CPU 12 | Adopted 2026-11-03 |
+| Exact numeric rows | The target tables above, at revision `139db84582d7f230bd28e3609d2699a200878fe1` on the i7-14700KF reference host, CPU 12. Amended on 2026-11-29: the client and server on CPU 12 and the worker on CPU 14 ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-11-29)) | Adopted 2026-11-03 |
 | Platforms | Linux x86-64 only; macOS/Rosetta unmeasured | Adopted 2026-11-03 |
 | Noise and sample policy | 30 measured operations per cell, p50/p95, no trimming; a second run before any failure is declared | Adopted 2026-11-03 |
 | Memory envelope | Server 256 MiB HWM, worker 256 MiB HWM, 512 MiB largest simultaneous total | Adopted 2026-11-03 |

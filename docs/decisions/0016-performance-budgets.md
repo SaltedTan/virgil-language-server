@@ -1,6 +1,6 @@
 # 0016. Performance budgets
 
-- Status: Accepted
+- Status: Accepted, amended 2026-11-29 ([the worker runs on its own core](#amendment-2026-11-29))
 - Date: 2026-11-03
 - Discussion: [#345](https://github.com/SaltedTan/virgil-language-server/issues/345)
 
@@ -38,3 +38,20 @@ What the adoption does not cover:
 ## Alternatives considered
 
 - **Enable a CI gate with the adoption.** The proposal set enforcement to advisory. Its [Enforcement](../performance-budgets.md#enforcement) section finds the absolute checks meaningful only on the reference host, and records no evidence that supports a timing gate on the hosted runners of the scheduled comparison.
+
+## Amendment (2026-11-29)
+
+For [#643](https://github.com/SaltedTan/virgil-language-server/issues/643), the maintainer amended the reference environment: the benchmark client and the server run on CPU 12, as before, and the analysis worker runs on CPU 14 (`--cpu 12 --worker-cpu 14`). CPUs 12 and 14 are on separate physical cores of the i7-14700KF reference host; CPU 13 is CPU 12's hyperthread sibling, and CPU 15 is CPU 14's.
+
+With all three processes on CPU 12, the worker's forced collection after each Aeneas analysis, about 20 ms ([PR #290](https://github.com/SaltedTan/virgil-language-server/pull/290)), ran on the CPU that the server answers from. `definition`, `hover`, and `references` samples sometimes took 1 to 4 ms instead of 0.2 to 0.8 ms and missed their p95 targets. That setup measured the worker's collection, not the server: on a user's machine, the worker runs on another core. Four alternating Aeneas captures of the 1.0.0 benchmark build (`18cd1325`), with each worker moved to CPU 14 as it started in two of them, compared the two setups:
+
+| Run | Slow samples (`definition` / `hover` / `references`, over 0.6 / 0.6 / 1.2 ms) | `references` p95 | `completion_hit` p50 |
+| --- | --- | --- | --- |
+| All on CPU 12, run 1 | 0 / 2 / 3 of 30 | 1.911 ms | 6.06 ms |
+| Worker on CPU 14, run 1 | 0 / 0 / 0 | 0.913 ms | 3.17 ms |
+| All on CPU 12, run 2 | 0 / 1 / 2 | 1.465 ms | 5.97 ms |
+| Worker on CPU 14, run 2 | 0 / 0 / 0 | 0.897 ms | 3.16 ms |
+
+With the worker on its own core, 0 of 180 navigation samples were slow, compared with 8 of 180 with all three processes on CPU 12. The median of `completion_hit`, which also waited for the collection, halved, and the analysis cells were 2 to 3% faster. `prepareRename` stayed at 11.7 ms, so its wait for the worker isn't caused by sharing the CPU.
+
+The amendment changes only where the benchmark runs the worker. The adopted targets, the noise and sample policy, the memory envelope, and the enforcement mode don't change. The measured baselines in [performance-budgets.md](../performance-budgets.md#measured-baselines) were recorded with the worker on CPU 12 and stay so until the next capture refreshes them and the drift tables. `scripts/bench-lsp.py`, `scripts/bench-memory-soak.py`, and `scripts/bench-tolerance.py` take `--worker-cpu`, which moves every worker, including replacements, onto that CPU, records it in the capture, and fails the capture if a worker isn't moved ([Run](../benchmarks.md#run)).
