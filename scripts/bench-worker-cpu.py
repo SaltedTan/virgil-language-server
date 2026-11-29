@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Move every analysis worker that a benchmark client's servers start onto one CPU.
 
-The benchmark scripts start this helper for --worker-cpu (#643); see
-docs/benchmarks.md#run. Usage: bench-worker-cpu.py CLIENT_PID CPU SERVER_EXE [...]
+The benchmark scripts start this helper for --worker-cpu (#643).
+
+    bench-worker-cpu.py CLIENT_PID CPU SERVER_EXE [...]
 
 The helper pins itself to CPU, lowers its priority to nice 19, and polls
 about every millisecond. Each poll finds the client's children with the given
@@ -14,7 +15,7 @@ worker onto CPU with sched_setaffinity, so that a replacement worker after a
 crash, a restart, or a retirement moves too. It writes `ready CPUS` once
 pinned, then one line per worker:
 
-    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS (see below)
+    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS
     gone SERVER WORKER        (it exited before any thread could move)
     failed SERVER WORKER ERROR
 
@@ -23,20 +24,7 @@ closes it or exits. It runs on the worker's CPU, never the client's, and
 outside the client process, so that it takes no time from the client and
 the server and holds no lock in the client.
 
-CPU_BEFORE_MOVE_NS starts with the main thread's accounted CPU time from
-/proc/PID/schedstat, read just before the helper moves it. Normal scheduler
-tick accounting can lag by up to one tick for a running thread. On the
-reference host, CONFIG_HZ=1000 and no CPUs use nohz_full, so this lag can make
-the 5 ms check miss a late move by up to 1 ms.
-
-If the helper's involuntary context-switch count increases across the read
-and move, the helper adds the elapsed wall time spanning the CPU read and
-affinity call to cover possible pre-migration CPU time. An involuntary switch
-just after sched_setaffinity returns and before the second count also
-triggers this adjustment. It then includes the syscall's wait, during which
-the worker can already be running on the destination CPU for about 3 ms. The
-added time can only make the check stricter and can cause a timely move to
-fail.
+See cpu_before_move_ns in docs/benchmarks.md#run for the timing estimate.
 """
 import os
 import resource

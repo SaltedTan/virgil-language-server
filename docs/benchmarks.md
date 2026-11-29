@@ -53,20 +53,19 @@ records the helper next to `host.affinity` as
 affinity, and the run's totals. Each session's record has its moves under
 `worker_cpu`. For each successful move, `cpu_before_move_ns` starts with the
 main thread's accounted CPU time from `/proc/PID/schedstat`, read just before
-the helper moves it. Normal scheduler tick accounting can lag by up to one
-tick for a running thread. On the reference host, `CONFIG_HZ=1000` and no CPUs
-use `nohz_full`, so this lag can make the 5 ms check miss a late move by up to
-1 ms. The resource sampler uses the same source when checking for workers on
-another CPU.
+the helper moves it. The sample excludes CPU time the worker can accrue on the
+destination while the helper waits for `sched_setaffinity` to return. The
+sample can omit time accrued since the last scheduler update. A normal tick
+on the reference host (`CONFIG_HZ=1000`, no `nohz_full` CPUs) is 1 ms, so this
+lag can let a move near the 5 ms limit pass. The resource sampler uses the same
+source when checking for workers on another CPU.
 
-If the helper's involuntary context-switch count increases across the read
-and move, it adds the elapsed wall time spanning the CPU read and affinity
-call to cover possible pre-migration CPU time. An involuntary switch just
-after `sched_setaffinity` returns and before the second count also triggers
-this adjustment. It then includes the syscall's wait, during which the
-worker can already be running on the destination CPU for about 3 ms. The
-added time can only make the check stricter and can cause a timely move to
-fail.
+The helper samples its involuntary context-switch count before reading the
+worker's CPU time and after `sched_setaffinity` returns. If the count increases,
+the helper adds the elapsed wall time spanning both samples to cover possible
+pre-migration CPU time. A switch after the move and before the second sample
+also triggers the adjustment. The added time can include a scheduler slice
+on the destination CPU and cause a timely move to fail.
 
 The final process listing (`resources` in bench-lsp, `final_resources` in
 tolerance and memory soak) has each process's `cpus_allowed`. The run fails
