@@ -144,7 +144,7 @@ the likely cause:
 
 | Cell | 2026-11-03 | 2026-11-29 | Likely cause |
 | --- | ---: | ---: | --- |
-| Aeneas `completion_hit` p95 | 19.107 ms | 3.809 ms | No hit met a server collection. The alternating runs above show that moving the worker also reduces median latency for this request. At 2026-11-03 the fourth measured hit of every block met a server collection ([#433](https://github.com/SaltedTan/virgil-language-server/issues/433)) and took 17.0 to 19.4 ms; here the slowest hit took 5.8 ms. The 1.0.0 captures met none either, while those of 1.0.0-rc.1 met one in every block, at 17.7 to 23.2 ms, so whether the hits meet one varies between builds, and this p95 can return to about 20 ms. Its p50 fell from 6.226 to 3.135 ms; the p10–p90 intervals overlap only because the old p10 was 3.400 ms. |
+| Aeneas `completion_hit` p95 | 19.107 ms | 3.809 ms | No hit took more than 5.8 ms, so this capture had no 17 to 23 ms tail. A temporary probe traced the same slow-hit pattern in an earlier build to a server collection ([#433](https://github.com/SaltedTan/virgil-language-server/issues/433)). The benchmark has no server collection probe for cache hits, so the fast hits only suggest that they avoided a collection. The alternating runs above show that moving the worker also reduces median latency for this request. In the 2026-11-03 capture, the fourth measured hit of each block took 17.0 to 19.4 ms. The 1.0.0 captures' slowest hit took 8.4 ms. In the 1.0.0-rc.1 captures, the fourth hit of every block took 17.7 to 23.2 ms. The tail varies between builds, and this p95 can return to about 20 ms. Its p50 fell from 6.226 to 3.135 ms, and the p10–p90 intervals overlap only because the old p10 was 3.400 ms. |
 | small `rename` p50 | 0.470 ms | 0.406 ms | Not identified. Possibly the worker on CPU 14: it moved the same way against the 1.0.0 captures, but no controlled run measured the small project. |
 | small `semantic_diagnostic` p50 | 202.192 ms | 200.648 ms | Not identified. Possibly the worker on CPU 14: it moved the same way against the 1.0.0 captures, but no controlled run measured the small project. |
 | small `syntax_diagnostic` p95 | 0.091 ms | 0.078 ms | Not identified. Possibly the worker on CPU 14: it moved the same way against the 1.0.0 captures, but no controlled run measured the small project. |
@@ -206,10 +206,9 @@ From `budgets.json`, the `summary` rows with `metric: latency_ms`.
 | `semantic_diagnostic` | 200.648 | 200.919 | 200.597 | 200.809 | 0.056 | 214.169 | 217.389 | 213.622 | 216.482 | 0.492 | 498.463 | 513.018 | 493.278 | 511.437 | 4.871 |
 
 The Aeneas `completion_hit` p95 value (3.809 ms) is close to its p50 value
-(3.135 ms), because no hit in this capture met a server collection. In the
-adoption capture, the fourth hit of each block met one, at 17.0 to 19.4 ms,
-and set the p95 at 19.107 ms; the 30 ms p95 target covers that case
-([changes](#changes-since-the-2026-11-03-capture)).
+(3.135 ms), and the slowest hit took 5.8 ms. The fourth hit of each adoption
+block took 17.0 to 19.4 ms, setting the p95 at 19.107 ms. The 30 ms p95
+target covers that tail ([changes](#changes-since-the-2026-11-03-capture)).
 
 ### First semantic diagnostics, `first-semantic.json`
 
