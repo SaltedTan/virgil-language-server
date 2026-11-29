@@ -105,11 +105,12 @@ the build's path and revision strings, and the host's other load. The
 effect of the worker's CPU on Aeneas navigation and `completion_hit` was
 established by alternating runs of one build, recorded in the [ADR-0016
 amendment](decisions/0016-performance-budgets.md#amendment-2026-11-29).
-In the CPU 14 captures, the worker's collection after sending each Aeneas
-result took 10.4 to 10.5 ms of wall time at p50, within 0.2 ms of its
-10.3 ms of CPU time, against 20.2 ms of wall time in the 1.0.0 captures,
-where it shared CPU 12 with the server decoding the result. After `rename`,
-the collection took 8.0 ms of wall time against 14.3 ms. By the rules below,
+The worker reports each post-send collection with its next request. In the
+CPU 14 captures, every Aeneas scenario that reports it except `rename` showed
+10.4 to 10.5 ms of wall time at p50, within 0.2 ms of its 10.3 ms of CPU
+time, against 20.2 ms of wall time in the 1.0.0 captures, where the worker
+shared CPU 12 with the server decoding the result. The collection reported
+during `rename` took 8.0 ms of wall time against 14.3 ms. By the rules below,
 these cells moved against the 1.0.0 captures; every other cell, the analyses
 included, did not:
 
