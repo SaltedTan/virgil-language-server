@@ -144,9 +144,9 @@ the likely cause:
 | Cell | 2026-11-03 | 2026-11-29 | Likely cause |
 | --- | ---: | ---: | --- |
 | Aeneas `completion_hit` p95 | 19.107 ms | 3.809 ms | No hit met a server collection. The alternating runs above show that moving the worker also reduces median latency for this request. At 2026-11-03 the fourth measured hit of every block met a server collection ([#433](https://github.com/SaltedTan/virgil-language-server/issues/433)) and took 17.0 to 19.4 ms; here the slowest hit took 5.8 ms. The 1.0.0 captures met none either, while those of 1.0.0-rc.1 met one in every block, at 17.7 to 23.2 ms, so whether the hits meet one varies between builds, and this p95 can return to about 20 ms. Its p50 fell from 6.226 to 3.135 ms; the p10–p90 intervals overlap only because the old p10 was 3.400 ms. |
-| small `rename` p50 | 0.470 ms | 0.406 ms | Likely the worker on CPU 14. It moved in the same direction against the 1.0.0 captures. |
-| small `semantic_diagnostic` p50 | 202.192 ms | 200.648 ms | Likely the worker on CPU 14. It moved in the same direction against the 1.0.0 captures. |
-| small `syntax_diagnostic` p95 | 0.091 ms | 0.078 ms | Likely the worker on CPU 14. It moved in the same direction against the 1.0.0 captures. |
+| small `rename` p50 | 0.470 ms | 0.406 ms | Not identified. Possibly the worker on CPU 14: it moved the same way against the 1.0.0 captures, but no controlled run measured the small project. |
+| small `semantic_diagnostic` p50 | 202.192 ms | 200.648 ms | Not identified. Possibly the worker on CPU 14: it moved the same way against the 1.0.0 captures, but no controlled run measured the small project. |
+| small `syntax_diagnostic` p95 | 0.091 ms | 0.078 ms | Not identified. Possibly the worker on CPU 14: it moved the same way against the 1.0.0 captures, but no controlled run measured the small project. |
 | util `fresh_analysis` p50 | 14.976 ms | 16.480 ms | Not identified. The same server source measured 15.191 ms (p10–p90 14.914 to 16.315 ms) in the 1.0.0 captures and 16.181 ms in the stopped recapture at `f5bde288`. The [drift comparison of 2026-11-21](benchmarks.md#drift-since-the-budget-baseline-2026-11-21) found rebuilds of `139db845` itself measuring up to 7% above its adoption values. |
 | util `semantic_diagnostic` p50 | 218.684 ms | 214.169 ms | Not identified. The 1.0.0 captures' 220.081 ms overlaps both. |
 | Aeneas `error_analysis`, `fresh_analysis`, `reused_analysis`, and `semantic_diagnostic` p95, error-result capture | 457.413, 521.058, 496.516, and 673.821 ms | 320.065, 367.710, 315.684, and 514.046 ms | Other work on the host slowed the adoption error-result capture's last four blocks ([adoption captures](#adoption-captures-2026-11-03)). This capture's blocks were even: its `error_analysis` block medians were 299.5 to 314.9 ms. |
@@ -585,7 +585,10 @@ corpus pinned for Virgil `b86f43f1`.
 They ran the commands in [Evidence](#evidence) without `--worker-cpu`.
 The three `bench-lsp.py` captures ran under the shared benchmark lock with
 the same blocks, warmups, and operations. The soak ran 80 measured cycles
-after two warmup cycles. Every capture passed its correctness checks, no
+after two warmup cycles. That soak was rerun with the bounded tool because
+the [memory soak record](benchmarks.md#memory-soak) in `docs/benchmarks.md`
+was measured at revision `500b9f53` with different server and worker binaries.
+Every capture passed its correctness checks, no
 sample was removed, and the replacement set was not rerun. Other work on the
 host slowed the last four blocks of the error-result capture; those blocks
 set its p95 values and the `error_analysis` p95 target, as the changes below
