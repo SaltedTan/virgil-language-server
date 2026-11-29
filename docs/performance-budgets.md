@@ -153,19 +153,19 @@ the likely cause:
 | Aeneas `error_analysis`, `fresh_analysis`, `reused_analysis`, and `semantic_diagnostic` p95, error-result capture | 457.413, 521.058, 496.516, and 673.821 ms | 320.065, 367.710, 315.684, and 514.046 ms | Other work on the host slowed the adoption error-result capture's last four blocks ([adoption captures](#adoption-captures-2026-11-03)). This capture's blocks were even: its `error_analysis` block medians were 299.5 to 314.9 ms. |
 | small first semantic, worker HWM | 950,272 bytes | 966,656 bytes | The worker executable grew from 927,936 to 998,464 bytes. |
 | Aeneas corpus | 208 files, 3,068,198 bytes, 84,272 lines | 208 files, 3,070,435 bytes, 84,316 lines | #590. |
-| Aeneas RESULT frame, fresh, reused, and rename analyses | 4,379,351 bytes | 4,381,849 bytes | #590's corpus and the server's changes, not separated. |
-| Aeneas RESULT frame, semantic diagnostic | 4,379,601 bytes | 4,382,105 bytes | As above. |
-| Aeneas RESULT frame, `error_analysis` | 4,510,920 bytes | 4,513,428 bytes | As above. |
-| Aeneas RESULT frame, `completion_miss` | 62,959 bytes | 62,961 bytes | As above. |
-| Aeneas snapshot charge | 13,113,155 bytes | 13,121,331 bytes | As above. |
+| Aeneas RESULT frame, fresh, reused, and rename analyses | 4,379,351 bytes | 4,381,849 bytes | #590's corpus and the server's changes are possible contributors. These frames use file IDs. |
+| Aeneas RESULT frame, semantic diagnostic | 4,379,601 bytes | 4,382,105 bytes | #590's corpus, the longer checkout path in the encoded diagnostics, and the server's changes are possible contributors. Their effects were measured together. |
+| Aeneas RESULT frame, `error_analysis` | 4,510,920 bytes | 4,513,428 bytes | Same contributors as for the semantic diagnostic frame. |
+| Aeneas RESULT frame, `completion_miss` | 62,959 bytes | 62,961 bytes | #590's corpus and the server's changes are possible contributors. The query-only frame uses file IDs. |
+| Aeneas snapshot charge | 13,113,155 bytes | 13,121,331 bytes | #590's corpus, the longer file paths and URIs, and the server's changes are possible contributors. Their effects were measured together. |
 | Soak server RSS and HWM | 210,599,936 bytes | 210,673,664 bytes | Not identified. |
 | Soak worker HWM, four workers | 193,957,888 to 193,966,080 bytes | 194,121,728 to 194,129,920 bytes | Not identified; the worker executable is 70,528 bytes larger. |
 | Soak largest sum of RSS in one pass | 404,566,016 bytes | 404,803,584 bytes | The server's and the workers' HWM above. |
 | Soak worker live bytes after collection | 180,816 bytes | 195,888 bytes, 180,816 after each retirement | Not identified. |
-| Soak largest parseable-text charge | 4,148,406 bytes | 4,153,560 bytes | #590's fixture, which copies the Aeneas sources. |
-| Soak contexts' parseable texts together | 9,601,449 bytes | 9,613,176 bytes | As above. |
-| Soak snapshot charges, ordinary analyses and broken-file or descriptor steps | 13,123,358 to 13,123,808 bytes and up to 13,125,956 bytes | 13,132,893 to 13,133,343 bytes and up to 13,135,507 bytes | As above. |
-| Soak largest retained snapshot charge, and with the reservation | 26,249,314 / 30,009,605 bytes | 26,268,400 / 30,022,500 bytes | As above. |
+| Soak largest parseable-text charge | 4,148,406 bytes | 4,153,560 bytes | The larger fixture and longer file URIs described below both affect the cache charge. |
+| Soak contexts' parseable texts together | 9,601,449 bytes | 9,613,176 bytes | #590's fixture adds 2,237 source bytes to each copy of Aeneas, and the longer work directory adds 8 bytes to each of the 627 file URIs. |
+| Soak snapshot charges, ordinary analyses and broken-file or descriptor steps | 13,123,358 to 13,123,808 bytes and up to 13,125,956 bytes | 13,132,893 to 13,133,343 bytes and up to 13,135,507 bytes | The larger fixture and longer file paths and URIs affect the snapshot charges. Their effects were measured together. |
+| Soak largest retained snapshot charge, and with the reservation | 26,249,314 / 30,009,605 bytes | 26,268,400 / 30,022,500 bytes | The same changes affect the retained snapshots. The reservation also includes file path and URI lengths. |
 
 Six p95 values rose by more than 10% with the new p90 above the old p95,
 which a move would need, but can't be tested against the lost maxima:
