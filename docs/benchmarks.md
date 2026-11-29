@@ -59,8 +59,8 @@ memory soak) has each process's `cpus_allowed`. The run fails if a worker seen
 by the client or helper, reported in the server's retirement or failure logs,
 or reported by a `BENCH=1` start probe wasn't moved.
 It also fails if the CPU-time bound exceeds 5 ms, if a worker is on
-another CPU at the end of its session, or is sampled on another CPU after
-using more than 5 ms of CPU time. The limit also applies to moves counted in
+another CPU at the end of its session, or if its sampled affinity is off target
+both before and after a CPU-time reading above 5 ms. The limit also applies to moves counted in
 `moved_at_end`. On placement failure, all three scripts emit the placement
 records even when the capture goes to stdout, then exit nonzero.
 
@@ -4388,9 +4388,11 @@ which injects the state, and by the helper test of refusal causes.
 Analyses are attributed to the step in whose window the server decoded them,
 so a cancelled completion's analysis, which the worker still finishes, counts
 in the next step. The 50 ms sampler reads `/proc` from the driver, which shares
-the pinned CPU with the server. `observer_cost` measures complete sampler
-passes, including failed passes and any CPU placement reads.
-A sampled RSS is a lower bound of the
+the pinned CPU with the server. By default, `observer_cost` times process-tree
+reads from the sampler and step snapshots, and divides by the number of
+successful sampler passes. With `--worker-cpu`, it times complete sampler passes,
+including failed passes and CPU placement reads, and divides by all sampler
+passes. A sampled RSS is a lower bound of the
 peak between samples; a worker that ran entirely between two passes would be
 counted in `unobserved_workers`, with an unknown peak, never zero. A flat RSS
 shows that the processes reused memory they had already committed, as the

@@ -506,6 +506,7 @@ class Soak:
         self.cursor = 0
         self.findings = result["findings"]
         self.cycle_findings = 0
+        self.observer_s = 0.0
         self.owned = {}
         self.s = DeadlineSession(exe, self.remaining)  # The default worker limits: no options.
         self.trace_offset = 0
@@ -611,7 +612,10 @@ class Soak:
     # Sampling
 
     def read(self):
+        start = time.perf_counter() if self.mover is None else None
         tree = bench.process_tree(self.s.proc.pid)
+        if start is not None:
+            self.observer_s += time.perf_counter() - start
         for pid, (role, _, _) in (tree or {}).items():
             if role == "worker" and pid not in self.owned:
                 self.owned[pid] = start_time(pid)
@@ -823,9 +827,10 @@ class Soak:
         self.result["resources"] = summary
         self.result["peaks"] = peaks(summary)
         passes = summary["passes"] + summary["failed_passes"]
-        seconds = self.sampler.sample_seconds
+        seconds = self.sampler.sample_seconds if self.mover else self.observer_s
+        mean_passes = passes if self.mover else summary["passes"]
         self.result["observer_cost"] = {"passes": passes, "seconds": seconds,
-                                        "mean_us": 1e6 * seconds / max(1, passes)}
+                                        "mean_us": 1e6 * seconds / max(1, mean_passes)}
         if self.mover:
             final = bench.resources(self.s.proc.pid, cpus=True)
             self.result["final_resources"] = final
@@ -1040,8 +1045,8 @@ def main():
                 soak.cleanup()
             except BaseException as cleanup_error:
                 result["cleanup_error"] = repr(cleanup_error)
-        if args.output != "-":
-            bench.write_json(args.output + ".failure.json", result)
+        if args.output != "-" or result.get("worker_cpu", {}).get("problems"):
+            bench.write_json("-" if args.output == "-" else args.output + ".failure.json", result)
         raise
     finally:
         if mover:

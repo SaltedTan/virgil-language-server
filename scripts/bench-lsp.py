@@ -376,12 +376,13 @@ class ResourceSampler:
     def sample(self):
         """Take one pass; return whether the set of live PIDs changed."""
         with self.lock:
-            start = time.perf_counter()
+            start = time.perf_counter() if self.worker_cpu is not None else None
             rows = self.read()
             now = round(self.clock() - self.started, 6)
             if rows is None:
                 self.failed_passes += 1
-                self.sample_seconds += time.perf_counter() - start
+                if start is not None:
+                    self.sample_seconds += time.perf_counter() - start
                 return False
             self.passes += 1
             live = set(rows)
@@ -405,7 +406,8 @@ class ResourceSampler:
                     self.check_cpu(record, now)
             total = sum(rss for _, rss, _ in rows.values())
             self.max_total = total if self.max_total is None else max(self.max_total, total)
-            self.sample_seconds += time.perf_counter() - start
+            if start is not None:
+                self.sample_seconds += time.perf_counter() - start
             return changed
 
     def check_cpu(self, record, now):
@@ -418,7 +420,12 @@ class ResourceSampler:
         if allowed == [self.worker_cpu]:
             return
         cpu_used = worker_affinity.cpu_time_ns(record["pid"])
-        if cpu_used is not None and cpu_used > MAX_CPU_BEFORE_MOVE_NS:
+        allowed = self.cpus(record["pid"])
+        if allowed is None:
+            return
+        if allowed not in seen:
+            seen.append(allowed)
+        if allowed != [self.worker_cpu] and cpu_used is not None and cpu_used > MAX_CPU_BEFORE_MOVE_NS:
             off = record.setdefault("off_cpu", {"samples": 0, "first_at_s": now, "cpus_allowed": allowed,
                                                 "cpu_used_ns": cpu_used})
             off["samples"] += 1

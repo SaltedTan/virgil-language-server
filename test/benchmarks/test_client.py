@@ -722,7 +722,7 @@ class WorkerCpuTest(unittest.TestCase):
 
     def test_sampler_checks_each_worker_by_cpu_time(self):
         rows = {1: ("server", 1, 1), 2: ("worker", 1, 1)}
-        sampler = self.sampler([rows] * 5, [[12], [12], [12], [14], None])
+        sampler = self.sampler([rows] * 5, [[12]] * 6 + [[14], None])
         with mock.patch.object(bench.worker_affinity, "cpu_time_ns",
                                side_effect=[0, 1_000_000, 5_000_000]):
             for _ in range(5):
@@ -743,6 +743,17 @@ class WorkerCpuTest(unittest.TestCase):
             sampler.sample()
         self.assertEqual(sampler.stop()["cpu_violations"], [{"pid": 2, "samples": 1, "first_at_s": 0,
                                                             "cpus_allowed": [12, 13], "cpu_used_ns": 5_000_001}])
+
+    def test_sampler_does_not_report_cpu_time_across_migration(self):
+        rows = {1: ("server", 1, 1), 2: ("worker", 1, 1)}
+        for confirmed, history in (([14], [[12], [14]]), (None, [[12]])):
+            with self.subTest(confirmed=confirmed):
+                sampler = self.sampler([rows], [[12], confirmed])
+                with mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=6_800_000):
+                    sampler.sample()
+                summary = sampler.stop()
+                self.assertEqual(summary["cpu_violations"], [])
+                self.assertEqual(summary["processes"][1]["cpus_allowed"], history)
 
     def test_sampler_without_worker_cpu_reads_and_records_no_cpus(self):
         sampler = self.sampler([{1: ("server", 1, 1), 2: ("worker", 1, 1)}], [], worker_cpu=None)
