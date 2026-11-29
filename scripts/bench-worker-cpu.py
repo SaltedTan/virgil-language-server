@@ -14,7 +14,7 @@ worker onto CPU with sched_setaffinity, so that a replacement worker after a
 crash, a restart, or a retirement moves too. It writes `ready CPUS` once
 pinned, then one line per worker:
 
-    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS (upper bound read after migration)
+    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS (read just before the move, below)
     gone SERVER WORKER        (it exited before any thread could move)
     failed SERVER WORKER ERROR
 
@@ -22,6 +22,14 @@ It exits when its standard input closes, which happens when the client
 closes it or exits. It runs on the worker's CPU, never the client's, and
 outside the client process, so that it takes no time from the client and
 the server and holds no lock in the client.
+
+CPU_BEFORE_MOVE_NS is the worker's CPU time, read just before the helper moves
+its main thread. The kernel migrates a running thread as soon as its affinity
+changes, so the value misses only the few microseconds between the read and
+the migration. A read after the move would also count time on the new CPU:
+the moved worker shares that CPU with this nice-19 helper and can run for a
+whole scheduler slice, about 3 ms, before the helper runs again, and
+sched_setaffinity itself returns only then.
 """
 import os
 import select
@@ -91,7 +99,7 @@ class Mover:
 
     def move(self, server, worker):
         """Move every thread of {worker}, including threads it starts meanwhile."""
-        handled, moved = set(), 0
+        handled, moved, cpu_before_move = set(), 0, None
         while True:
             try:
                 tasks = {int(task) for task in self.listdir(f"/proc/{worker}/task")} - handled
@@ -100,6 +108,8 @@ class Mover:
             if not tasks:
                 break
             for task in sorted(tasks):
+                if task == worker:
+                    cpu_before_move = self.cpu_time(worker)
                 try:
                     self.setaffinity(task, {self.cpu})
                 except ProcessLookupError:
@@ -111,9 +121,8 @@ class Mover:
                 handled.add(task)
         if not moved:
             return f"gone {server} {worker}"
-        cpu_before_move = self.cpu_time(worker)
         if cpu_before_move is None:
-            return f"failed {server} {worker} could not read worker CPU time after moving"
+            return f"failed {server} {worker} could not read worker CPU time before moving its main thread"
         return f"moved {server} {worker} {moved} {cpu_before_move}"
 
 

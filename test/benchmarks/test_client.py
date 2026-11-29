@@ -650,9 +650,28 @@ class WorkerCpuTest(unittest.TestCase):
 
     def test_mover_follows_threads_started_while_moving(self):
         proc = FakeProc({100: [200], 200: [300]}, {300: [[300], [300, 302], [300, 302]]})
-        proc.mover(cpu_time=lambda pid: 7_000_000 if len(proc.moved) == 2 else 4_000_000).poll()
+        proc.mover().poll()
         self.assertEqual(proc.moved, [(300, {14}), (302, {14})])
-        self.assertEqual(proc.lines, ["moved 200 300 2 7000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 2 1000000"])
+
+    def test_mover_reads_cpu_time_just_before_the_main_thread_moves(self):
+        # A moved worker can run on the helper's CPU for a whole scheduler slice
+        # before the nice-19 helper runs again (#643), so the CPU time is read
+        # before the main thread moves, not after any thread has moved.
+        proc = FakeProc({100: [200], 200: [300]}, {300: [301, 300]})
+        events = []
+
+        def setaffinity(tid, cpus):
+            events.append(("move", tid))
+            proc.moved.append((tid, cpus))
+
+        def cpu_time(pid):
+            events.append(("cpu", pid))
+            return 4_000_000 if proc.moved else 1_200_000
+        proc.setaffinity = setaffinity
+        proc.mover(cpu_time=cpu_time).poll()
+        self.assertEqual(events, [("cpu", 300), ("move", 300), ("move", 301)])
+        self.assertEqual(proc.lines, ["moved 200 300 2 1200000"])
 
     def test_mover_reports_gone_and_failed_workers(self):
         proc = FakeProc({100: [200, 201], 200: [300, 304], 201: [301, 302]},
@@ -672,7 +691,7 @@ class WorkerCpuTest(unittest.TestCase):
     def test_mover_cannot_report_success_without_cpu_time(self):
         proc = FakeProc({100: [200], 200: [300]}, {300: [300]})
         proc.mover(cpu_time=lambda pid: None).poll()
-        self.assertEqual(proc.lines, ["failed 200 300 could not read worker CPU time after moving"])
+        self.assertEqual(proc.lines, ["failed 200 300 could not read worker CPU time before moving its main thread"])
 
     def test_children_come_from_every_thread(self):
         files = {"/proc/5/task/5/children": "7 8 ", "/proc/5/task/6/children": "9"}
@@ -783,7 +802,7 @@ class WorkerCpuTest(unittest.TestCase):
         for mask, used, output_name, problems in (
                 (14, 5_000_000, "bench.json", []),
                 (12, 1_000_000, "-", [["worker on another CPU at the end of the session", 7, [12]]]),
-                (14, 5_000_001, "bench.json", [["worker CPU-time bound exceeds move limit", 7, 5_000_001]])):
+                (14, 5_000_001, "bench.json", [["worker CPU time before its move exceeds the limit", 7, 5_000_001]])):
             with self.subTest(mask=mask, cpu_before_move_ns=used), tempfile.TemporaryDirectory(dir=ROOT) as temp:
                 output = "-" if output_name == "-" else Path(temp) / output_name
                 with worker_capture(bench, "bench-lsp.py", output, mask, used), \
