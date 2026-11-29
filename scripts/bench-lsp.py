@@ -15,6 +15,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -76,7 +77,164 @@ def pin_cpu(cpu):
             "effective": sorted(os.sched_getaffinity(0)) if before else None}
 
 
-def host_info(affinity):
+WORKER_CPU_HELP = ("Linux only: move every analysis worker, all of its threads, onto this CPU as it starts; "
+                   "needs an explicit numeric --cpu for the client and server, and a different CPU (#643)")
+
+
+def worker_cpu_problem(cpu, worker_cpu, platform=None, allowed=None):
+    """Why --worker-cpu {worker_cpu} can't be used beside --cpu {cpu}, or None.
+
+    Call it before pin_cpu narrows this process's allowed CPUs.
+    """
+    if worker_cpu is None:
+        return None
+    if (platform or sys.platform) != "linux" or not hasattr(os, "sched_setaffinity"):
+        return "--worker-cpu needs Linux and os.sched_setaffinity; leave it out on macOS"
+    if not cpu.isdigit():
+        return "--worker-cpu needs an explicit numeric --cpu for the client and server"
+    if int(cpu) == worker_cpu:
+        return "--worker-cpu must name a different CPU from --cpu"
+    allowed = sorted(os.sched_getaffinity(0) if allowed is None else allowed)
+    if worker_cpu not in allowed:
+        return f"--worker-cpu {worker_cpu} is not one of this process's allowed CPUs {allowed}"
+    return None
+
+
+def cpu_list(text):
+    """[0, 1, 2, 5] for the kernel's list format, such as "0-2,5"."""
+    cpus = []
+    for part in text.split(","):
+        first, _, last = part.partition("-")
+        cpus += range(int(first), int(last or first) + 1)
+    return cpus
+
+
+def allowed_cpus(pid):
+    """The CPUs that {pid}'s main thread may run on, from /proc; None if it has gone."""
+    status = optional_file(f"/proc/{pid}/status")
+    match = status and re.search(r"^Cpus_allowed_list:\s*(\S+)$", status, re.M)
+    return cpu_list(match[1]) if match else None
+
+
+def worker_cpu_problems(cpu, moves, resources=None, summary=None, started=None):
+    """Why one session's workers weren't all moved onto and kept on CPU {cpu}.
+
+    {moves} are the helper's reports for the session's server, {resources}
+    the final process listing with cpus_allowed, {summary} the resource
+    sampler's summary, and {started} the PIDs of the workers that a probed
+    build reports starting (None for other builds). Every worker that any of
+    them shows must have been moved.
+    """
+    problems = [("worker move failed", move) for move in moves if move["status"] == "failed"]
+    moved = {move["worker"] for move in moves if move["status"] == "moved"}
+    seen = set(started or ()) | {r["pid"] for r in resources or () if r["role"] == "worker"}
+    seen |= {r["pid"] for r in (summary or {}).get("processes", ()) if r["role"] == "worker"}
+    if seen - moved:
+        problems.append(("workers that weren't moved", sorted(seen - moved)))
+    for r in resources or ():
+        if r["role"] == "worker" and r.get("cpus_allowed") not in (None, [cpu]):
+            problems.append(("worker on another CPU at the end of the session", r["pid"], r["cpus_allowed"]))
+    problems += [("worker on another CPU while sampled", v) for v in (summary or {}).get("cpu_violations", ())]
+    return problems
+
+
+class WorkerCpu:
+    """Runs scripts/bench-worker-cpu.py, which moves every analysis worker onto CPU {cpu}.
+
+    The helper is a separate process on the worker's CPU at nice 19, so that
+    it takes no time from the client and server's CPU and no thread in the
+    client (#643). It reports each worker it moves; session() claims the
+    reports for one server and checks them against what the client observed.
+    """
+    HELPER = ROOT / "scripts/bench-worker-cpu.py"
+    METHOD = ("sched_setaffinity on every worker thread, by scripts/bench-worker-cpu.py on the worker CPU "
+              "at nice 19, polling the servers' children in /proc about every millisecond")
+
+    def __init__(self, cpu, timeout=10):
+        self.cpu, self.offset, self.moves, self.late = cpu, 0, collections.defaultdict(list), {}
+        self.out = tempfile.TemporaryFile()
+        self.proc = subprocess.Popen([sys.executable, "-I", str(self.HELPER), str(os.getpid()), str(cpu)],
+                                     stdin=subprocess.PIPE, stdout=self.out)
+        deadline, ready = time.monotonic() + timeout, None
+        while ready is None:
+            lines = self.lines()
+            ready = next((line for line in lines if line.startswith("ready ")), None)
+            check(ready or self.proc.poll() is None, ("the worker CPU helper exited", self.proc.returncode))
+            check(ready or time.monotonic() < deadline, "the worker CPU helper didn't start")
+            if ready is None:
+                time.sleep(0.01)
+        # host_info records this dictionary, which session() keeps up to date.
+        self.info = {"requested": cpu, "method": self.METHOD,
+                     "helper_sha256": corpus.sha256(self.HELPER.read_bytes()), "helper_pid": self.proc.pid,
+                     "helper_affinity": cpu_list(ready.split()[1]), "sessions": 0, "workers_moved": 0,
+                     "moved_at_end": 0, "problems": []}
+
+    def lines(self):
+        """The helper's complete output lines since the last call."""
+        fd = self.out.fileno()
+        data = os.pread(fd, os.fstat(fd).st_size - self.offset, self.offset)
+        data = data[:data.rfind(b"\n") + 1]
+        self.offset += len(data)
+        return data.decode().splitlines()
+
+    def collect(self):
+        for line in self.lines():
+            status, *fields = line.split(" ", 3)
+            if status in ("moved", "gone", "failed"):
+                move = {"status": status, "worker": int(fields[1])}
+                if status == "moved":
+                    move["threads"] = int(fields[2])
+                elif status == "failed":
+                    move["error"] = fields[2]
+                self.moves[int(fields[0])].append(move)
+
+    def settle(self, server, timeout=0.5):
+        """Wait until the helper has reported each worker that {server} has now.
+
+        The helper polls about every millisecond, so it can't move a worker
+        before a shorter session ends; call this before the session's final
+        observations. session() counts the workers that were still waiting
+        here as `moved_at_end`: they did their work on the client's CPU. A
+        worker whose report doesn't come by {timeout} is left for session()
+        to report.
+        """
+        deadline, first = time.monotonic() + timeout, True
+        while True:
+            self.collect()
+            reported = {move["worker"] for move in self.moves.get(server, ())}
+            workers = {pid for pid, (role, _, _) in (process_tree(server) or {}).items() if role == "worker"}
+            if first:
+                self.late[server] = workers - reported
+                first = False
+            if workers <= reported or time.monotonic() >= deadline:
+                return
+            time.sleep(0.001)
+
+    def session(self, server, resources=None, summary=None, started=None):
+        """The moves of {server}'s workers, and why they weren't all on the CPU."""
+        self.collect()
+        moves = self.moves.pop(server, [])
+        record = {"cpu": self.cpu, "moved": len({m["worker"] for m in moves if m["status"] == "moved"}),
+                  "moved_at_end": len(self.late.pop(server, ())), "moves": moves,
+                  "problems": worker_cpu_problems(self.cpu, moves, resources, summary, started)}
+        self.info["sessions"] += 1
+        self.info["workers_moved"] += record["moved"]
+        self.info["moved_at_end"] += record["moved_at_end"]
+        self.info["problems"] += [{"server": server, "problem": p} for p in record["problems"]]
+        return record
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
+            self.proc.wait()
+        finally:
+            self.out.close()
+
+
+def host_info(affinity, worker=None):
     cpu = platform.processor()
     if sys.platform == "darwin":
         cpu = command("sysctl", "-n", "machdep.cpu.brand_string")
@@ -84,10 +242,11 @@ def host_info(affinity):
         match = re.search(r"^model name\s*:\s*(.*)$", Path("/proc/cpuinfo").read_text(), re.M)
         if match:
             cpu = match[1]
+    cpus = (affinity["effective"] or []) + ([worker["requested"]] if worker else [])
     return {"cpu": cpu, "logical_cores": os.cpu_count(), "kernel": platform.platform(),
-            "python": sys.version, "affinity": affinity,
+            "python": sys.version, "affinity": affinity, **({"worker_affinity": worker} if worker else {}),
             "governors": {str(c): optional_file(f"/sys/devices/system/cpu/cpu{c}/cpufreq/scaling_governor")
-                          for c in affinity["effective"] or []},
+                          for c in cpus},
             "load_average": list(os.getloadavg()) if hasattr(os, "getloadavg") else None}
 
 
@@ -142,13 +301,31 @@ def process_tree(pid):
     return result
 
 
-def resources(pid):
-    """Current RSS for the server and its worker; Linux adds each process's HWM."""
+def resources(pid, cpus=False):
+    """Current RSS for the server and its worker; Linux adds each process's HWM.
+
+    With {cpus}, each process also has its allowed CPUs (None once it has gone).
+    """
     tree = process_tree(pid)
     if tree is None:
         return None
-    return [{"role": role, "pid": process, "rss_bytes": rss, "peak_rss_bytes": hwm}
+    return [{"role": role, "pid": process, "rss_bytes": rss, "peak_rss_bytes": hwm,
+             **({"cpus_allowed": allowed_cpus(process)} if cpus else {})}
             for process, (role, rss, hwm) in sorted(tree.items())]
+
+
+def worker_starts(trace):
+    """The server's completed worker starts in a probed build's trace; None for other builds."""
+    if "BENCH " not in trace:
+        return None
+    return sum(p["process"] == "server" and p["metric"] == "worker_start_us" for p in probes(trace))
+
+
+def worker_pids(trace):
+    """The PIDs of the workers that a probed build's server started; None for other builds."""
+    if "BENCH " not in trace:
+        return None
+    return [p["value"] for p in probes(trace) if p["process"] == "server" and p["metric"] == "worker_pid"]
 
 
 class ResourceSampler:
@@ -159,11 +336,17 @@ class ResourceSampler:
     processes except within one sampling pass. A worker that exits between passes
     is never observed; `unobserved_workers` counts those when completed worker
     starts are known, and their peaks stay unknown.
+
+    With {worker_cpu} (#643), each worker's allowed CPUs are read in every pass
+    too. A worker found on any other CPU in a pass at least GRACE_S after it was
+    first seen is a violation; the grace gives the helper time to move a new worker.
     """
     INTERVAL = 0.05
+    GRACE_S = INTERVAL
 
-    def __init__(self, pid, phase="session", read=None, clock=time.monotonic):
+    def __init__(self, pid, phase="session", read=None, clock=time.monotonic, worker_cpu=None, cpus=None):
         self.read = read or (lambda: process_tree(pid))
+        self.worker_cpu, self.cpus = worker_cpu, cpus or allowed_cpus
         self.clock, self.started = clock, clock()
         self.phase, self.processes, self.passes, self.failed_passes = phase, {}, 0, 0
         self.max_total, self.lock, self.stopping, self.thread = None, threading.Lock(), threading.Event(), None
@@ -194,9 +377,22 @@ class ResourceSampler:
                 phase["max_rss_bytes"] = max(phase["max_rss_bytes"], rss)
                 if hwm is not None:
                     phase["hwm_bytes"] = hwm
+                if self.worker_cpu is not None and role == "worker":
+                    self.check_cpu(record, now)
             total = sum(rss for _, rss, _ in rows.values())
             self.max_total = total if self.max_total is None else max(self.max_total, total)
             return changed
+
+    def check_cpu(self, record, now):
+        allowed = self.cpus(record["pid"])
+        if allowed is None:
+            return  # It has exited since the listing.
+        seen = record.setdefault("cpus_allowed", [])
+        if allowed not in seen:
+            seen.append(allowed)
+        if allowed != [self.worker_cpu] and now - record["first_seen_s"] >= self.GRACE_S:
+            off = record.setdefault("off_cpu", {"samples": 0, "first_at_s": now, "cpus_allowed": allowed})
+            off["samples"] += 1
 
     def mark(self, phase):
         if self.phase != phase:
@@ -225,11 +421,15 @@ class ResourceSampler:
         # A PID gone before the final pass may have grown after its last sample.
         processes = [{**{key: value for key, value in r.items() if key != "live"}, "seen_at_stop": r["live"]}
                      for r in sorted(self.processes.values(), key=lambda r: (r["first_seen_s"], r["pid"]))]
-        return {"interval_ms": self.INTERVAL * 1000, "passes": self.passes, "failed_passes": self.failed_passes,
-                "hwm_available": bool(processes) and all(r["hwm_bytes"] is not None for r in processes),
-                "max_sampled_total_rss_bytes": self.max_total, "worker_starts": worker_starts,
-                "unobserved_workers": None if worker_starts is None else max(0, worker_starts - observed),
-                "processes": processes}
+        summary = {"interval_ms": self.INTERVAL * 1000, "passes": self.passes, "failed_passes": self.failed_passes,
+                   "hwm_available": bool(processes) and all(r["hwm_bytes"] is not None for r in processes),
+                   "max_sampled_total_rss_bytes": self.max_total, "worker_starts": worker_starts,
+                   "unobserved_workers": None if worker_starts is None else max(0, worker_starts - observed),
+                   "processes": processes}
+        if self.worker_cpu is not None:
+            summary["worker_cpu"] = self.worker_cpu
+            summary["cpu_violations"] = [{"pid": r["pid"], **r["off_cpu"]} for r in processes if "off_cpu" in r]
+        return summary
 
 
 def logs(session, offset=0):
@@ -356,8 +556,9 @@ def parse_work_inputs(name, project):
 
 
 class Block:
-    def __init__(self, exe, project, args, row):
-        self.exe, self.p, self.args, self.row = exe, project, args, row
+    def __init__(self, exe, project, args, row, mover=None):
+        self.exe, self.p, self.args, self.row, self.mover = exe, project, args, row, mover
+        self.worker_cpu = mover.cpu if mover else None
         self.uri = (ROOT / project["query"]["path"]).as_uri()
         self.text = (ROOT / project["query"]["path"]).read_text()
         self.version = 1
@@ -517,26 +718,29 @@ class Block:
         self.s = (HintsSession if self.args.inlay_refresh else Session)(self.exe, *self.options)
         if self.args.error_result or self.args.parse_work:
             # Per-process memory for the opt-in workloads; the default run is unsampled.
-            self.sampler = ResourceSampler(self.s.proc.pid).start()
+            self.sampler = ResourceSampler(self.s.proc.pid, worker_cpu=self.worker_cpu).start()
         self.initialize()
         open_document(self.s, ROOT / self.p["query"]["path"], self.text)
 
     def stop_sampler(self):
         if not self.sampler:
             return None
-        trace = logs(self.s)
         # Normal builds emit no probes, so their completed worker starts are unknown.
-        starts = sum(p["process"] == "server" and p["metric"] == "worker_start_us" for p in probes(trace))
-        summary, self.sampler = self.sampler.stop(starts if "BENCH " in trace else None), None
+        summary, self.sampler = self.sampler.stop(worker_starts(logs(self.s))), None
         return summary
 
     def finish_session(self):
         if self.s:
+            if self.mover:
+                self.mover.settle(self.s.proc.pid)
             summary = self.stop_sampler()  # Before shutdown, while the PIDs are still this session's.
             record = {"pid": self.s.proc.pid, "command": self.command,
-                      "resources": resources(self.s.proc.pid), "stderr": logs(self.s)}
+                      "resources": resources(self.s.proc.pid, cpus=bool(self.mover)), "stderr": logs(self.s)}
             if summary:
                 record["resource_summary"] = summary
+            if self.mover:
+                record["worker_cpu"] = self.mover.session(self.s.proc.pid, record["resources"], summary,
+                                                          worker_pids(record["stderr"]))
             self.row["processes"].append(record)
             self.s.shutdown()
             self.s.close()
@@ -585,7 +789,8 @@ class Block:
         self.version, self.command = 1, [str(self.exe), "--stdio"]
         launch = time.perf_counter_ns()
         self.s = Session(self.exe)
-        self.sampler = ResourceSampler(self.s.proc.pid, "warmup" if warmup else scenario).start()
+        self.sampler = ResourceSampler(self.s.proc.pid, "warmup" if warmup else scenario,
+                                       worker_cpu=self.worker_cpu).start()
         started = time.perf_counter_ns()
         self.initialize()
         initialized = time.perf_counter_ns()
@@ -810,6 +1015,7 @@ def main():
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--project", action="append", choices=["small", "util", "aeneas"])
     parser.add_argument("--cpu", default="auto", help="auto pins the first allowed CPU with taskset; none disables")
+    parser.add_argument("--worker-cpu", type=int, help=WORKER_CPU_HELP)
     parser.add_argument("--output", default="-", help="JSON file, or - for stdout")
     parser.add_argument("--smoke", action="store_true", help="small fixture, one block/operation, no warmups")
     parser.add_argument("--require-probes", action="store_true", help="fail unless all phase/GC metrics are present")
@@ -823,6 +1029,9 @@ def main():
     parser.add_argument("--parse-work", action="store_true",
                         help="instead time fixed edits, membership and option changes, and an unchanged control (#359)")
     args = parser.parse_args()
+    problem = worker_cpu_problem(args.cpu, args.worker_cpu)
+    if problem:
+        parser.error(problem)
     if args.first_semantic and (args.error_result or args.typing_burst or args.inlay_refresh or args.parse_work):
         parser.error("--first-semantic runs alone; measure the other workloads separately")
     if args.parse_work and (args.error_result or args.typing_burst or args.inlay_refresh):
@@ -833,12 +1042,13 @@ def main():
     os.chdir(ROOT)
     pinned, checked_projects = corpus.validate(strict=not args.smoke)
     affinity = pin_cpu(args.cpu)
+    mover = WorkerCpu(args.worker_cpu) if args.worker_cpu is not None else None
     executables = [p.resolve() for p in args.exe or [ROOT / "build/virgil-lsp"]]
     result = {"schema": 1, "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "command": [sys.executable, *sys.argv], "root": str(ROOT),
               "server_revision": corpus.git_revision(ROOT, "rev-parse", "HEAD"),
-              "git_status": corpus.git_revision(ROOT, "status", "--short"), "host": host_info(affinity),
-              "corpus_sha256": corpus.sha256(corpus.MANIFEST.read_bytes()), "corpus": pinned,
+              "git_status": corpus.git_revision(ROOT, "status", "--short"),
+              "host": host_info(affinity, mover.info if mover else None), "corpus_sha256": corpus.sha256(corpus.MANIFEST.read_bytes()), "corpus": pinned,
               "configuration": {"blocks": args.blocks, "operations": args.operations, "warmups": args.warmups,
                                 "error_result": args.error_result, "typing_burst": args.typing_burst,
                                 "inlay_refresh": args.inlay_refresh, "first_semantic": args.first_semantic,
@@ -853,8 +1063,10 @@ def main():
                 for build in order:
                     row = {"block": block, "build": build, "project": project, "samples": [], "processes": []}
                     result["blocks"].append(row)
-                    Block(executables[build], pinned["projects"][project], args, row).run()
+                    Block(executables[build], pinned["projects"][project], args, row, mover).run()
                     print(f"block {block + 1}, build {build}, {project}: all semantic checks passed", file=sys.stderr)
+        if mover:
+            check(not mover.info["problems"], ("workers not kept on --worker-cpu", mover.info["problems"]))
         expected = {**pinned, "projects": {name: pinned["projects"][name] for name in checked_projects}}
         check(corpus.generate(checked_projects, pinned["virgil_source_revision"]) == expected,
               "benchmark mutated the corpus")
@@ -939,6 +1151,9 @@ def main():
         if args.output != "-":
             write_json(args.output + ".failure.json", result)
         raise
+    finally:
+        if mover:
+            mover.close()
     write_json(args.output, result)
 
 

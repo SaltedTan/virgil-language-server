@@ -494,8 +494,9 @@ def input_bounds(project):
 
 
 class Soak:
-    def __init__(self, exe, project, queries, result, deadline):
+    def __init__(self, exe, project, queries, result, deadline, mover=None):
         self.exe, self.p, self.queries, self.result, self.deadline = exe, project, queries, result, deadline
+        self.mover = mover
         self.base = project["base"]
         self.config = project["config"]
         self.versions, self.texts = {}, {}
@@ -510,7 +511,8 @@ class Soak:
         self.s = DeadlineSession(exe, self.remaining)  # The default worker limits: no options.
         self.trace_offset = 0
         self.where = {"cycle": None, "action": "start"}
-        self.sampler = bench.ResourceSampler(self.s.proc.pid, "initial", read=self.read).start()
+        self.sampler = bench.ResourceSampler(self.s.proc.pid, "initial", read=self.read,
+                                             worker_cpu=mover.cpu if mover else None).start()
 
     # Protocol
 
@@ -816,6 +818,8 @@ class Soak:
 
     def finish(self):
         """Stop sampling, shut down, and reap any owned worker that outlived the server."""
+        if self.mover:
+            self.mover.settle(self.s.proc.pid)
         trace = bench.logs(self.s)
         starts = sum(m == "worker_start_us" for m, _ in server_probes(trace))
         summary = self.sampler.stop(starts)
@@ -824,6 +828,10 @@ class Soak:
         self.result["observer_cost"] = {"passes": summary["passes"] + summary["failed_passes"],
                                         "seconds": self.observer_s,
                                         "mean_us": 1e6 * self.observer_s / max(1, summary["passes"])}
+        if self.mover:
+            record = self.mover.session(self.s.proc.pid, summary=summary, started=bench.worker_pids(trace))
+            self.result["worker_cpu"] = record
+            self.findings += [{"bound": "worker_cpu", "detail": p} for p in record["problems"]]
         try:
             self.s.shutdown()
         finally:
@@ -925,22 +933,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, default=ROOT / "build/bench/virgil-lsp")
     parser.add_argument("--cpu", default="auto", help="auto pins the first allowed CPU with taskset; none disables")
+    parser.add_argument("--worker-cpu", type=int, help=bench.WORKER_CPU_HELP)
     parser.add_argument("--work-dir", type=Path, default=ROOT / "build/bench-results/soak-work")
     parser.add_argument("--output", default="-", help="JSON file, or - for stdout")
     parser.add_argument("--smoke", action="store_true",
                         help=f"cycles {SMOKE_CYCLES[0]} and {SMOKE_CYCLES[1]} only, without warmups or a build manifest")
     args = parser.parse_args()
+    problem = bench.worker_cpu_problem(args.cpu, args.worker_cpu)
+    if problem:
+        parser.error(problem)
     os.chdir(ROOT)
     args.exe = args.exe.resolve()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     affinity = bench.pin_cpu(args.cpu)
+    mover = bench.WorkerCpu(args.worker_cpu) if args.worker_cpu is not None else None
     cycles = plan(args.smoke)
     began = time.monotonic()
     result = {"schema": 1, "suite": "memory-soak",
               "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "command": [sys.executable, *sys.argv],
               "server_revision": bench.corpus.git_revision(ROOT, "rev-parse", "HEAD"),
-              "git_status": bench.corpus.git_revision(ROOT, "status", "--short"), "host": bench.host_info(affinity),
+              "git_status": bench.corpus.git_revision(ROOT, "status", "--short"),
+              "host": bench.host_info(affinity, mover.info if mover else None),
               "driver_sha256": {p.name: bench.corpus.sha256(p.read_bytes()) for p in (
                   Path(__file__), Path(__file__).with_name("tolerance-sessions.py"),
                   Path(__file__).with_name("bench-lsp.py"))},
@@ -964,7 +978,7 @@ def main():
                                  "inputs": inputs, "queries": queries}
             if not all(v["fits"] for v in inputs.values()):
                 raise Finding(("a context exceeds the project input bound", inputs))
-            soak = Soak(args.exe, project, queries, result, began + RUN_S)
+            soak = Soak(args.exe, project, queries, result, began + RUN_S, mover)
             soak.start()
             if not server_probes(bench.logs(soak.s)):
                 raise Finding("no BENCH probes: build with make bench-build")
@@ -1029,6 +1043,9 @@ def main():
         if args.output != "-":
             bench.write_json(args.output + ".failure.json", result)
         raise
+    finally:
+        if mover:
+            mover.close()
     bench.write_json(args.output, result)
     if result["findings"]:
         print(f"memory soak: {len(result['findings'])} findings; see {args.output}", file=sys.stderr)

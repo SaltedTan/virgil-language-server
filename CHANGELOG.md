@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- For contributors, `scripts/bench-lsp.py`, `scripts/bench-memory-soak.py`, and `scripts/bench-tolerance.py` take `--worker-cpu N` on Linux. It runs every analysis worker, including each replacement, on CPU N, while the client and the server stay on the explicit numeric `--cpu`. A helper process on CPU N at nice 19, `scripts/bench-worker-cpu.py`, moves each worker's threads with `sched_setaffinity` about a millisecond after the worker starts. The capture records the worker CPU next to `host.affinity` and each session's moved workers, and fails if a worker wasn't moved or is found on another CPU. Without the option, workers run on the client's CPU as before. The performance budgets' reference environment, amended in [ADR-0016](docs/decisions/0016-performance-budgets.md#amendment-2026-11-29), is now `--cpu 12 --worker-cpu 14`, so that the worker's collection after an analysis no longer shares a CPU with the server's replies; the adopted targets don't change ([Run](docs/benchmarks.md#run), [#643](https://github.com/SaltedTan/virgil-language-server/issues/643)).
+
 ## [1.0.0] - 2026-11-29
 
 ### Changed

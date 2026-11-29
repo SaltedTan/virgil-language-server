@@ -24,6 +24,36 @@ allowed CPU when available. On macOS, automatic pinning is unavailable; the JSON
 records this, and `--cpu none` explicitly requests an unpinned run. Explicit CPU
 selection requires `taskset`. No governor or system-wide setting is changed.
 
+By default, the server's analysis workers inherit the client's CPU, so a
+worker's collection after an analysis competes with the server's replies. On
+Linux, `--worker-cpu N` runs every worker on CPU N instead, as a user's machine
+runs it on another core; the [reference environment](performance-budgets.md#evidence)
+uses `--cpu 12 --worker-cpu 14`
+([#643](https://github.com/SaltedTan/virgil-language-server/issues/643)). It
+needs an explicit numeric `--cpu`, an N different from it, and an N among the
+CPUs the client may use. Choose a CPU on another physical core, not the
+hyperthread sibling of `--cpu`. `scripts/bench-memory-soak.py` and
+`scripts/bench-tolerance.py` take the option too. A helper process,
+[`scripts/bench-worker-cpu.py`](../scripts/bench-worker-cpu.py), runs on CPU N at
+nice 19, outside the client so that it takes no time from the client's CPU.
+About every millisecond it reads the servers' children from `/proc`, and it
+moves every thread of each new worker, including a replacement after a crash,
+a restart, or a retirement, onto CPU N with `sched_setaffinity`.
+
+A worker therefore runs its first millisecond or so on the client's CPU before
+it moves, and a worker whose whole job is that short, such as a fresh analysis
+of the small project, can finish before it moves. Before a session's final
+checks, the client waits up to half a second for the helper to report each
+worker the server has, and the session's `moved_at_end` counts the workers it
+reported only then. The JSON records the helper next to `host.affinity` as
+`host.worker_affinity`: the requested CPU, the method, the helper's PID and
+affinity, and the run's totals. Each session's record has its moves under
+`worker_cpu`, and its final process listing has each process's
+`cpus_allowed`. The run fails if a worker the client saw, or that a `BENCH=1`
+server reports starting, wasn't moved; if a worker is on another CPU at the end
+of its session; or if the resource sampler finds one on another CPU 50 ms or
+more after it first saw it.
+
 Defaults are three process blocks, two warmups, and five measured operations per
 scenario per block. Adjust them with `--blocks`, `--warmups`, and `--operations` in
 `BENCH_ARGS`. Select projects with repeated `--project small`, `--project util`, or
@@ -361,8 +391,8 @@ thread exits before the session shuts down.
 
 Metadata includes the corpus, both revisions, generated
 BuildInfo, compiler and binary hashes, compilation commands/source hashes, heap
-settings, host CPU, logical cores, kernel, Python, load, affinity, governors when
-readable, and all server command lines. Missing build metadata fails with a request
+settings, host CPU, logical cores, kernel, Python, load, affinity, the worker CPU
+with `--worker-cpu`, governors when readable, and all server command lines. Missing build metadata fails with a request
 to rebuild using `make bench-metadata` with the executable's `BUILD` directory.
 
 ### Unchanged-file parse work (2026-11-01)
@@ -1739,7 +1769,8 @@ python3 scripts/bench-tolerance.py --exe build/bench/virgil-lsp --cpu 4 \
 ```
 
 A normal executable works too, after `make all bench-metadata`; its probe arrays
-are empty. `--suite repair|replay|negative|extra|heldout|session` selects a group, and
+are empty. `--worker-cpu N` runs the workers on their own CPU, as described
+under [Run](#run). `--suite repair|replay|negative|extra|heldout|session` selects a group, and
 `--only TEXT` filters state IDs (session IDs with `--suite session`). Editing
 sessions have a separate inventory and are included in an unfiltered run. These
 filters appear in the recorded command. `--work-dir`
@@ -4266,11 +4297,14 @@ shared benchmark lock:
 make bench-build
 mkdir -p build/bench-results/soak-work
 flock ~/.t3/scratch-virgil/bench.lock python3 scripts/bench-memory-soak.py \
-  --exe build/bench/virgil-lsp --cpu 12 --work-dir build/bench-results/soak-work \
+  --exe build/bench/virgil-lsp --cpu 12 --worker-cpu 14 --work-dir build/bench-results/soak-work \
   --output build/bench-results/soak.json
 python3 scripts/bench-memory-soak.py --smoke --exe build/bench/virgil-lsp --output build/soak-smoke.json
 python3 test/benchmarks/test_memory_soak.py
 ```
+
+`--worker-cpu 14` runs the workers on their own CPU, as in the reference
+environment; see [Run](#run). A worker found on another CPU is a finding.
 
 The fixture is three complete copies of the pinned Aeneas sources and the
 tolerance observer, `first`, `second`, and `third`, as three projects of one

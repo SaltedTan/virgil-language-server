@@ -5,14 +5,16 @@
 
 Opt-in like the soak itself: run by hand, not by `make test`.
 """
+import contextlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -296,6 +298,32 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(result["n"], 20)
         self.assertAlmostEqual(result["slope_per_cycle"], 2)
         self.assertEqual((result["first10_median"], result["last10_median"]), (111, 131))
+
+
+    def test_worker_cpu_needs_an_explicit_other_cpu(self):
+        for argv in (["--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):
+            with patch.object(sys, "argv", ["bench-memory-soak.py", "--smoke", *argv]), \
+                    patch.object(soak.bench, "pin_cpu") as pin, \
+                    contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
+                soak.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--worker-cpu", err.getvalue())
+            pin.assert_not_called()
+
+    def test_workers_off_the_worker_cpu_are_findings(self):
+        summary = {"processes": [], "passes": 1, "failed_passes": 0, "unobserved_workers": 0}
+        for problems in ([], [("workers that weren't moved", [7])]):
+            run = soak.Soak.__new__(soak.Soak)
+            run.s, run.result, run.findings, run.observer_s = Mock(proc=Mock(pid=5)), {}, [], 0.0
+            run.sampler, run.cleanup = Mock(stop=Mock(return_value=summary)), Mock()
+            record = {"cpu": 14, "moved": 0, "moves": [], "problems": problems}
+            run.mover = Mock(session=Mock(return_value=record))
+            with patch.object(soak.bench, "logs", return_value="BENCH server 1 worker_pid 7\n"):
+                run.finish()
+            run.mover.settle.assert_called_once_with(5)
+            run.mover.session.assert_called_once_with(5, summary=summary, started=[7])
+            self.assertIs(run.result["worker_cpu"], record)
+            self.assertEqual(run.findings, [{"bound": "worker_cpu", "detail": p} for p in problems])
 
 
 def stand_in(directory, body):

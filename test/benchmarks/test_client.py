@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Failures must never become successful low-latency samples."""
 import argparse
+import collections
 import copy
 import importlib.util
 import contextlib
@@ -522,6 +523,268 @@ class CorpusPinTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "corpus sources or anchors changed"):
                 self.validate(self.revision, "a" * 40)
 
+
+
+spec = importlib.util.spec_from_file_location("mover", ROOT / "scripts/bench-worker-cpu.py")
+mover = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mover)
+
+
+class FakeProc:
+    """Process and thread listings that a test changes between polls."""
+
+    def __init__(self, children, tasks):
+        self.children, self.tasks, self.moved, self.lines = children, tasks, [], []
+
+    def listdir(self, path):
+        pid = int(path.split("/")[2])
+        tasks = self.tasks.get(pid)
+        if tasks is None:
+            raise FileNotFoundError(path)
+        return [str(t) for t in (tasks.pop(0) if tasks and isinstance(tasks[0], list) else tasks)]
+
+    def setaffinity(self, tid, cpus):
+        self.moved.append((tid, cpus))
+
+    def mover(self, client=100, cpu=14, own=101):
+        return mover.Mover(client, cpu, own=own, children=lambda pid: self.children.get(pid, []),
+                           listdir=self.listdir, setaffinity=self.setaffinity, write=self.lines.append)
+
+
+class WorkerCpuTest(unittest.TestCase):
+    # --worker-cpu (#643): the helper's mover, the client's checks, and the
+    # recorded JSON. The real-process test is at the end.
+
+    def test_worker_cpu_needs_linux_an_explicit_other_cpu_and_an_allowed_one(self):
+        problem = lambda cpu, worker, platform="linux": bench.worker_cpu_problem(
+            cpu, worker, platform=platform, allowed={2, 12, 14})
+        self.assertIsNone(problem("auto", None))
+        self.assertIsNone(problem("12", 14))
+        self.assertIn("Linux", problem("12", 14, "darwin"))
+        for cpu in ("auto", "none", "-1"):
+            self.assertIn("explicit numeric --cpu", problem(cpu, 14))
+        self.assertIn("different CPU", problem("12", 12))
+        self.assertIn("allowed CPUs [2, 12, 14]", problem("12", 15))
+        self.assertIn("allowed CPUs", problem("12", -1))
+
+    def test_cli_refuses_worker_cpu_before_pinning(self):
+        for argv in (["--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"], ["--cpu", "none", "--worker-cpu", "3"]):
+            with mock.patch.object(sys, "argv", ["bench-lsp.py", *argv]), \
+                    mock.patch.object(bench, "pin_cpu") as pin, contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit) as raised:
+                bench.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--worker-cpu", err.getvalue())
+            pin.assert_not_called()
+
+    def test_cpu_lists_use_the_kernel_format(self):
+        self.assertEqual(bench.cpu_list("14"), [14])
+        self.assertEqual(bench.cpu_list("0-2,5,7-8"), [0, 1, 2, 5, 7, 8])
+        with mock.patch.object(bench, "optional_file", return_value="Name:\tw\nCpus_allowed_list:\t12-13\n"):
+            self.assertEqual(bench.allowed_cpus(7), [12, 13])
+        with mock.patch.object(bench, "optional_file", return_value=None):
+            self.assertIsNone(bench.allowed_cpus(7))
+
+    def test_mover_moves_every_thread_of_each_new_worker_once(self):
+        # Client 100 has the helper (101) and server 200; the helper's own
+        # children are never read.
+        proc = FakeProc({100: [101, 200], 101: [999], 200: [300]}, {300: [300, 301]})
+        move = proc.mover()
+        move.poll()
+        self.assertEqual(proc.moved, [(300, {14}), (301, {14})])
+        self.assertEqual(proc.lines, ["moved 200 300 2"])
+        move.poll()
+        self.assertEqual(len(proc.lines), 1)
+
+    def test_mover_moves_replacements_and_a_reused_pid(self):
+        proc = FakeProc({100: [200], 200: [300]}, {300: [300], 310: [310]})
+        move = proc.mover()
+        move.poll()
+        proc.children[200] = [310]  # A replacement after a crash, restart, or retirement.
+        move.poll()
+        proc.children[200] = []
+        move.poll()
+        proc.children[200] = [300]  # A later worker with an old worker's PID.
+        move.poll()
+        self.assertEqual(proc.lines, ["moved 200 300 1", "moved 200 310 1", "moved 200 300 1"])
+
+    def test_mover_follows_threads_started_while_moving(self):
+        proc = FakeProc({100: [200], 200: [300]}, {300: [[300], [300, 302], [300, 302]]})
+        proc.mover().poll()
+        self.assertEqual(proc.moved, [(300, {14}), (302, {14})])
+        self.assertEqual(proc.lines, ["moved 200 300 2"])
+
+    def test_mover_reports_gone_and_failed_workers(self):
+        proc = FakeProc({100: [200, 201], 200: [300], 201: [301, 302]}, {301: [301, 303], 302: [302]})
+
+        def setaffinity(tid, cpus):
+            if tid == 302:
+                raise PermissionError(1, "Operation not permitted")
+            if tid == 303:
+                raise ProcessLookupError(3, "No such process")  # A thread that exited.
+            proc.moved.append((tid, cpus))
+        proc.setaffinity = setaffinity
+        proc.mover().poll()
+        self.assertEqual(proc.lines, ["gone 200 300", "moved 201 301 2", "failed 201 302 Operation not permitted"])
+
+    def test_children_come_from_every_thread(self):
+        files = {"/proc/5/task/5/children": "7 8 ", "/proc/5/task/6/children": "9"}
+
+        def read(path):
+            if path not in files:
+                raise FileNotFoundError(path)
+            return files[path]
+        self.assertEqual(mover.read_children(5, listdir=lambda path: ["5", "6", "10"], read=read), [7, 8, 9])
+        self.assertEqual(mover.read_children(5, listdir=mock.Mock(side_effect=FileNotFoundError)), [])
+
+    def test_problems_name_every_worker_not_moved_or_off_its_cpu(self):
+        moved = [{"status": "moved", "worker": 7, "threads": 1}]
+        self.assertEqual(bench.worker_cpu_problems(14, moved, [{"role": "worker", "pid": 7, "cpus_allowed": [14]}],
+                                                   started=[7]), [])
+        self.assertEqual(bench.worker_cpu_problems(14, [], started=[]), [])
+        self.assertEqual(bench.worker_cpu_problems(14, [], started=[7]), [("workers that weren't moved", [7])])
+        summary = {"processes": [{"role": "server", "pid": 5}, {"role": "worker", "pid": 8}],
+                   "cpu_violations": [{"pid": 7, "samples": 2, "first_at_s": 0.2, "cpus_allowed": [12]}]}
+        self.assertEqual(bench.worker_cpu_problems(14, moved + [{"status": "failed", "worker": 9, "error": "denied"}],
+                                                   [{"role": "worker", "pid": 7, "cpus_allowed": [12]},
+                                                    {"role": "server", "pid": 5, "cpus_allowed": [12]}], summary),
+                         [("worker move failed", {"status": "failed", "worker": 9, "error": "denied"}),
+                          ("workers that weren't moved", [8]),
+                          ("worker on another CPU at the end of the session", 7, [12]),
+                          ("worker on another CPU while sampled", summary["cpu_violations"][0])])
+        self.assertEqual(bench.worker_cpu_problems(14, [{"status": "gone", "worker": 7}], started=[7]),
+                         [("workers that weren't moved", [7])])
+
+    def test_probed_worker_pids(self):
+        self.assertIsNone(bench.worker_pids("virgil-lsp: started\n"))
+        self.assertEqual(bench.worker_pids("BENCH server 1 worker_pid 7\nBENCH worker 1 worker_pid 8\n"
+                                           "BENCH server 2 worker_pid 9\n"), [7, 9])
+
+    def sampler(self, passes, cpus, worker_cpu=14):
+        clock = iter([0, 0, .01, .06, .2, .3])
+        return bench.ResourceSampler(1, read=lambda: passes.pop(0), clock=lambda: next(clock),
+                                     worker_cpu=worker_cpu, cpus=lambda pid: cpus.pop(0))
+
+    def test_sampler_checks_each_worker_after_its_grace(self):
+        rows = {1: ("server", 1, 1), 2: ("worker", 1, 1)}
+        # Seen at 0 on CPU 12 and 0.01 s later still there: within the grace.
+        sampler = self.sampler([rows] * 5, [[12], [12], [14], [14], None])
+        for _ in range(5):
+            sampler.sample()
+        summary = sampler.stop()
+        worker = summary["processes"][1]
+        self.assertEqual((summary["worker_cpu"], summary["cpu_violations"]), (14, []))
+        self.assertEqual(worker["cpus_allowed"], [[12], [14]])
+        # Back on CPU 12 after the grace.
+        sampler = self.sampler([rows] * 4, [[14], [14], [14], [12, 13]])
+        for _ in range(4):
+            sampler.sample()
+        self.assertEqual(sampler.stop()["cpu_violations"], [{"pid": 2, "samples": 1, "first_at_s": .2, "cpus_allowed": [12, 13]}])
+
+    def test_sampler_without_worker_cpu_reads_and_records_no_cpus(self):
+        sampler = self.sampler([{1: ("server", 1, 1), 2: ("worker", 1, 1)}], [], worker_cpu=None)
+        sampler.sample()
+        summary = sampler.stop()
+        self.assertNotIn("worker_cpu", summary)
+        self.assertNotIn("cpu_violations", summary)
+        self.assertNotIn("cpus_allowed", summary["processes"][1])
+
+    def test_host_records_the_worker_cpu_next_to_the_client_affinity(self):
+        affinity = {"requested": "12", "method": "taskset", "before": [12, 14], "effective": [12]}
+        worker = {"requested": 14, "method": bench.WorkerCpu.METHOD, "sessions": 0}
+        host = bench.host_info(affinity, worker)
+        self.assertEqual(list(host).index("worker_affinity"), list(host).index("affinity") + 1)
+        self.assertIs(host["worker_affinity"], worker)
+        self.assertEqual(list(host["governors"]), ["12", "14"])
+        self.assertNotIn("worker_affinity", bench.host_info(affinity))
+
+    def fake_mover(self, *outputs):
+        """A WorkerCpu whose helper printed each list of lines by one more read."""
+        move = bench.WorkerCpu.__new__(bench.WorkerCpu)
+        move.cpu, move.moves, move.late = 14, collections.defaultdict(list), {}
+        move.info = {"sessions": 0, "workers_moved": 0, "moved_at_end": 0, "problems": []}
+        outputs = list(outputs)
+        move.lines = lambda: outputs.pop(0) if outputs else []
+        return move
+
+    def test_session_records_moves_and_final_cpus(self):
+        project = json.loads(bench.corpus.MANIFEST.read_text())["projects"]["small"]
+        # The helper reports worker 7 only on the second read, after the
+        # session's end began: it was moved at the end.
+        move = self.fake_mover([], ["moved 5 7 2", "moved 99 98 1", "gone 5 8"])
+        block = bench.Block(ROOT / "build/virgil-lsp", project, argparse.Namespace(warmups=0, operations=1),
+                            {"processes": []}, move)
+        self.assertEqual(block.worker_cpu, 14)
+        session = mock.Mock(proc=mock.Mock(pid=5))
+        block.s, block.command = session, ["server"]
+        listing = [{"role": "server", "pid": 5, "rss_bytes": 1, "peak_rss_bytes": 1, "cpus_allowed": [12]},
+                   {"role": "worker", "pid": 7, "rss_bytes": 1, "peak_rss_bytes": 1, "cpus_allowed": [14]}]
+        with mock.patch.object(bench, "resources", return_value=listing) as resources, \
+                mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}), \
+                mock.patch.object(bench, "logs", return_value="BENCH server 1 worker_pid 7\n"):
+            block.finish_session()
+        resources.assert_called_once_with(5, cpus=True)
+        record = block.row["processes"][0]["worker_cpu"]
+        self.assertEqual(record, {"cpu": 14, "moved": 1, "moved_at_end": 1, "problems": [],
+                                  "moves": [{"status": "moved", "worker": 7, "threads": 2},
+                                            {"status": "gone", "worker": 8}]})
+        self.assertEqual(move.info, {"sessions": 1, "workers_moved": 1, "moved_at_end": 1, "problems": []})
+        self.assertEqual(dict(move.moves), {99: [{"status": "moved", "worker": 98, "threads": 1}]})
+        session.shutdown.assert_called_once_with()
+
+    def test_settle_gives_up_on_a_worker_the_helper_never_reports(self):
+        move = self.fake_mover(["moved 5 7 1"])
+        with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}):
+            move.settle(5)  # Already reported: no wait.
+        self.assertEqual(move.session(5, started=[7])["moved_at_end"], 0)
+        with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 8: ("worker", 1, 1)}):
+            start = time.monotonic()
+            move.settle(5, timeout=0.05)
+            self.assertGreaterEqual(time.monotonic() - start, 0.05)
+        record = move.session(5, started=[8])
+        self.assertEqual((record["moved_at_end"], record["problems"]), (1, [("workers that weren't moved", [8])]))
+        self.assertEqual(move.info["problems"], [{"server": 5, "problem": ("workers that weren't moved", [8])}])
+
+    @unittest.skipUnless(hasattr(os, "sched_setaffinity") and Path("/proc/self/task").is_dir()
+                         and len(os.sched_getaffinity(0)) > 1, "needs Linux and two allowed CPUs")
+    def test_real_helper_moves_each_worker_and_its_replacement(self):
+        # A stand-in server whose child, and then that child's replacement,
+        # has two threads; both threads of each must end up on the CPU.
+        cpu = max(os.sched_getaffinity(0))
+        move = bench.WorkerCpu(cpu)
+        self.addCleanup(move.close)
+        self.assertEqual(move.info["helper_affinity"], [cpu])
+        worker = ("import threading, time; threading.Thread(target=time.sleep, args=(30,), daemon=True).start(); "
+                  "print('ready', flush=True); time.sleep(30)")
+        server = subprocess.Popen([sys.executable, "-c", f"""import subprocess, sys
+for _ in range(2):
+    worker = subprocess.Popen([sys.executable, "-c", {worker!r}], stdout=subprocess.PIPE, text=True)
+    worker.stdout.readline()
+    print(worker.pid, flush=True)
+    sys.stdin.readline()
+    worker.kill()
+    worker.wait()
+"""], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.communicate)
+        workers = []
+        for _ in range(2):
+            workers.append(int(server.stdout.readline()))
+            deadline = time.monotonic() + 10
+            tasks = Path(f"/proc/{workers[-1]}/task")
+            while not all(os.sched_getaffinity(int(t.name)) == {cpu} for t in tasks.iterdir()):
+                self.assertLess(time.monotonic(), deadline, "the helper didn't move the worker")
+                time.sleep(0.01)
+            self.assertEqual(len(list(tasks.iterdir())), 2)
+            self.assertEqual(bench.allowed_cpus(workers[-1]), [cpu])
+            server.stdin.write("\n")
+            server.stdin.flush()
+        server.wait(10)
+        record = move.session(server.pid, started=workers)
+        # The helper usually moves a worker before its second thread starts,
+        # and that thread inherits the CPU, so either count is right.
+        self.assertEqual([(m["status"], m["worker"]) for m in record["moves"]], [("moved", w) for w in workers])
+        self.assertTrue(all(m["threads"] in (1, 2) for m in record["moves"]), record)
+        self.assertEqual((record["moved"], record["problems"]), (2, []))
 
 if __name__ == "__main__":
     unittest.main()

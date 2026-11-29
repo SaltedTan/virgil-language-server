@@ -1283,5 +1283,45 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(row["cleanup_errors"], ["OSError('failure file unavailable')"])
 
 
+
+class WorkerCpu(unittest.TestCase):
+    # --worker-cpu (#643); scripts/bench-lsp.py's helper and checks are tested
+    # in test_client.py.
+
+    def test_cli_refuses_worker_cpu_without_an_explicit_other_cpu(self):
+        for argv in (["--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):
+            with mock.patch.object(sys, "argv", ["bench-tolerance.py", "--smoke", *argv]), \
+                    mock.patch.object(tolerance.bench, "pin_cpu") as pin, \
+                    contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
+                tolerance.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--worker-cpu", err.getvalue())
+            pin.assert_not_called()
+
+    def test_close_records_each_sessions_moved_workers(self):
+        run = tolerance.Run.__new__(tolerance.Run)
+        run.exe, run.row, run.cursor, run.diagnostics = Path("virgil-lsp"), {}, 0, {}
+        run.s = mock.Mock(transcript=[], proc=mock.Mock(pid=5))
+        listing = [{"role": "worker", "pid": 7, "rss_bytes": 1, "peak_rss_bytes": 1, "cpus_allowed": [14]}]
+        record = {"cpu": 14, "moved": 1, "moves": [{"status": "moved", "worker": 7, "threads": 1}], "problems": []}
+        mover = mock.Mock(session=mock.Mock(return_value=record))
+        with mock.patch.object(tolerance, "worker_mover", mover), \
+                mock.patch.object(tolerance.bench, "resources", return_value=listing) as resources, \
+                mock.patch.object(tolerance.bench, "logs", return_value="BENCH server 1 worker_pid 7\n"):
+            run.close()
+        # The listing comes once the helper has seen the workers, and before
+        # shutdown ends them.
+        mover.settle.assert_called_once_with(5)
+        resources.assert_called_once_with(5, cpus=True)
+        self.assertEqual(mock.call.shutdown(), run.s.mock_calls[0])
+        mover.session.assert_called_once_with(5, listing, started=[7])
+        self.assertIs(run.row["worker_cpu"], record)
+        run.row = {}
+        with mock.patch.object(tolerance.bench, "resources") as resources, \
+                mock.patch.object(tolerance.bench, "logs", return_value=""):
+            run.close()
+        resources.assert_not_called()
+        self.assertNotIn("worker_cpu", run.row)
+
 if __name__ == "__main__":
     unittest.main()
