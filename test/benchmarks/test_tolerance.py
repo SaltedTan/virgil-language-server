@@ -2,20 +2,21 @@
 # Copyright 2026 The Virgil Language Server Authors.
 # SPDX-License-Identifier: Apache-2.0
 """Structural scoring must reject plausible stale protocol answers."""
-import copy
 import contextlib
+import copy
 import importlib.util
-import itertools
 import io
+import itertools
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest import mock
-from worker_cpu_fixture import worker_capture
 
 sys.dont_write_bytecode = True
+from worker_cpu_fixture import worker_capture
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("tolerance", ROOT / "scripts/bench-tolerance.py")
 tolerance = importlib.util.module_from_spec(spec)
@@ -1282,7 +1283,6 @@ class Cleanup(unittest.TestCase):
                 raise OSError("failure file unavailable")
             self.assertIs(sys.exc_info()[1], original)
         self.assertEqual(row["cleanup_errors"], ["OSError('failure file unavailable')"])
-
 
 
 class WorkerCpu(unittest.TestCase):

@@ -9,16 +9,16 @@ import contextlib
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
-from worker_cpu_fixture import fake_mover, worker_capture
 
 sys.dont_write_bytecode = True
+from worker_cpu_fixture import fake_mover, worker_capture
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("soak", ROOT / "scripts/bench-memory-soak.py")
 soak = importlib.util.module_from_spec(spec)
@@ -300,7 +300,6 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(result["n"], 20)
         self.assertAlmostEqual(result["slope_per_cycle"], 2)
         self.assertEqual((result["first10_median"], result["last10_median"]), (111, 131))
-
 
     def test_worker_cpu_needs_a_distinct_client_cpu(self):
         for argv in (["--cpu", "none", "--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):

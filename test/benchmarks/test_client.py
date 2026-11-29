@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Failures must never become successful low-latency samples."""
 import argparse
+import contextlib
 import copy
 import importlib.util
-import contextlib
 import io
 import json
 import os
@@ -19,9 +19,10 @@ import threading
 import time
 import unittest
 from unittest import mock
-from worker_cpu_fixture import fake_mover, worker_capture
 
 sys.dont_write_bytecode = True
+from worker_cpu_fixture import fake_mover, worker_capture
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("bench", ROOT / "scripts/bench-lsp.py")
 bench = importlib.util.module_from_spec(spec)

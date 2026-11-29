@@ -151,7 +151,8 @@ def worker_cpu_problems(cpu, moves, resources=None, summary=None, logged=(), set
     if unmoved:
         problems.append(("workers that weren't moved", sorted(unmoved)))
     problems += [("worker CPU-time bound exceeds move limit", move["worker"], move["cpu_before_move_ns"])
-                 for move in moves if move["status"] == "moved" and move["cpu_before_move_ns"] > MAX_CPU_BEFORE_MOVE_NS]
+                 for move in moves
+                 if move["status"] == "moved" and move["cpu_before_move_ns"] > MAX_CPU_BEFORE_MOVE_NS]
     for r in resources or ():
         if r["role"] == "worker" and r.get("cpus_allowed") not in (None, [cpu]):
             problems.append(("worker on another CPU at the end of the session", r["pid"], r["cpus_allowed"]))
@@ -1084,7 +1085,8 @@ def main():
               "command": [sys.executable, *sys.argv], "root": str(ROOT),
               "server_revision": corpus.git_revision(ROOT, "rev-parse", "HEAD"),
               "git_status": corpus.git_revision(ROOT, "status", "--short"),
-              "host": host_info(affinity, mover.info if mover else None), "corpus_sha256": corpus.sha256(corpus.MANIFEST.read_bytes()), "corpus": pinned,
+              "host": host_info(affinity, mover.info if mover else None),
+              "corpus_sha256": corpus.sha256(corpus.MANIFEST.read_bytes()), "corpus": pinned,
               "configuration": {"blocks": args.blocks, "operations": args.operations, "warmups": args.warmups,
                                 "error_result": args.error_result, "typing_burst": args.typing_burst,
                                 "inlay_refresh": args.inlay_refresh, "first_semantic": args.first_semantic,
