@@ -52,6 +52,6 @@ With all three processes on CPU 12, the worker's forced collection after each Ae
 | All on CPU 12, run 2 | 0 / 1 / 2 | 1.465 ms | 5.97 ms |
 | Worker on CPU 14, run 2 | 0 / 0 / 0 | 0.897 ms | 3.16 ms |
 
-With the worker on its own core, none of the 360 navigation samples was slow, the median of `completion_hit`, which also waited for the collection, halved, and the analysis cells were 2 to 3% faster. `prepareRename` stayed at 11.7 ms, so its wait for the worker isn't caused by sharing the CPU.
+With the worker on its own core, 0 of 180 navigation samples were slow, compared with 8 of 180 with all three processes on CPU 12. The median of `completion_hit`, which also waited for the collection, halved, and the analysis cells were 2 to 3% faster. `prepareRename` stayed at 11.7 ms, so its wait for the worker isn't caused by sharing the CPU.
 
 The amendment changes only where the benchmark runs the worker. The adopted targets, the noise and sample policy, the memory envelope, and the enforcement mode don't change. The measured baselines in [performance-budgets.md](../performance-budgets.md#measured-baselines) were recorded with the worker on CPU 12 and stay so until the next capture refreshes them and the drift tables. `scripts/bench-lsp.py`, `scripts/bench-memory-soak.py`, and `scripts/bench-tolerance.py` take `--worker-cpu`, which moves every worker, including replacements, onto that CPU, records it in the capture, and fails the capture if a worker isn't moved ([Run](../benchmarks.md#run)).

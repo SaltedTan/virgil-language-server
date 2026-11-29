@@ -29,6 +29,10 @@ spec = importlib.util.spec_from_file_location("corpus", ROOT / "scripts/bench-co
 corpus = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(corpus)
 
+spec = importlib.util.spec_from_file_location("worker_affinity", ROOT / "scripts/bench-worker-cpu.py")
+worker_affinity = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker_affinity)
+
 
 def check(condition, detail):
     if not condition:
@@ -78,7 +82,8 @@ def pin_cpu(cpu):
 
 
 WORKER_CPU_HELP = ("Linux only: move every analysis worker, all of its threads, onto this CPU as it starts; "
-                   "needs an explicit numeric --cpu for the client and server, and a different CPU (#643)")
+                   "needs --cpu auto or a numeric --cpu that pins the client and server to a different CPU (#643)")
+MAX_CPU_BEFORE_MOVE_NS = 5_000_000
 
 
 def worker_cpu_problem(cpu, worker_cpu, platform=None, allowed=None):
@@ -90,13 +95,16 @@ def worker_cpu_problem(cpu, worker_cpu, platform=None, allowed=None):
         return None
     if (platform or sys.platform) != "linux" or not hasattr(os, "sched_setaffinity"):
         return "--worker-cpu needs Linux and os.sched_setaffinity; leave it out on macOS"
-    if not cpu.isdigit():
-        return "--worker-cpu needs an explicit numeric --cpu for the client and server"
-    if int(cpu) == worker_cpu:
-        return "--worker-cpu must name a different CPU from --cpu"
+    if cpu != "auto" and not cpu.isdecimal():
+        return "--worker-cpu needs --cpu auto or a numeric --cpu for the client and server"
     allowed = sorted(os.sched_getaffinity(0) if allowed is None else allowed)
     if worker_cpu not in allowed:
         return f"--worker-cpu {worker_cpu} is not one of this process's allowed CPUs {allowed}"
+    selected = allowed[0] if cpu == "auto" else int(cpu)
+    if selected == worker_cpu:
+        return "--worker-cpu must name a different CPU from --cpu"
+    if not shutil.which("taskset"):
+        return "--worker-cpu needs taskset to pin the client and server"
     return None
 
 
@@ -116,21 +124,26 @@ def allowed_cpus(pid):
     return cpu_list(match[1]) if match else None
 
 
-def worker_cpu_problems(cpu, moves, resources=None, summary=None, started=None):
+def worker_cpu_problems(cpu, moves, resources=None, summary=None, started=None, settling=()):
     """Why one session's workers weren't all moved onto and kept on CPU {cpu}.
 
     {moves} are the helper's reports for the session's server, {resources}
     the final process listing with cpus_allowed, {summary} the resource
     sampler's summary, and {started} the PIDs of the workers that a probed
     build reports starting (None for other builds). Every worker that any of
-    them shows must have been moved.
+    them shows must have been moved. {settling} is the set of PIDs still
+    awaiting a report during the session's final wait.
     """
     problems = [("worker move failed", move) for move in moves if move["status"] == "failed"]
     moved = {move["worker"] for move in moves if move["status"] == "moved"}
-    seen = set(started or ()) | {r["pid"] for r in resources or () if r["role"] == "worker"}
+    gone = {move["worker"] for move in moves if move["status"] == "gone"}
+    seen = set(started or ()) | set(settling) | {r["pid"] for r in resources or () if r["role"] == "worker"}
     seen |= {r["pid"] for r in (summary or {}).get("processes", ()) if r["role"] == "worker"}
-    if seen - moved:
-        problems.append(("workers that weren't moved", sorted(seen - moved)))
+    unmoved = (seen - moved) | gone
+    if unmoved:
+        problems.append(("workers that weren't moved", sorted(unmoved)))
+    problems += [("worker used too much CPU before moving", move["worker"], move["cpu_before_move_ns"])
+                 for move in moves if move["status"] == "moved" and move["cpu_before_move_ns"] > MAX_CPU_BEFORE_MOVE_NS]
     for r in resources or ():
         if r["role"] == "worker" and r.get("cpus_allowed") not in (None, [cpu]):
             problems.append(("worker on another CPU at the end of the session", r["pid"], r["cpus_allowed"]))
@@ -150,10 +163,11 @@ class WorkerCpu:
     METHOD = ("sched_setaffinity on every worker thread, by scripts/bench-worker-cpu.py on the worker CPU "
               "at nice 19, polling the servers' children in /proc about every millisecond")
 
-    def __init__(self, cpu, timeout=10):
+    def __init__(self, cpu, executables, timeout=10):
         self.cpu, self.offset, self.moves, self.late = cpu, 0, collections.defaultdict(list), {}
         self.out = tempfile.TemporaryFile()
-        self.proc = subprocess.Popen([sys.executable, "-I", str(self.HELPER), str(os.getpid()), str(cpu)],
+        self.proc = subprocess.Popen([sys.executable, "-I", str(self.HELPER), str(os.getpid()), str(cpu),
+                                      *(str(exe) for exe in executables)],
                                      stdin=subprocess.PIPE, stdout=self.out)
         deadline, ready = time.monotonic() + timeout, None
         while ready is None:
@@ -183,7 +197,7 @@ class WorkerCpu:
             if status in ("moved", "gone", "failed"):
                 move = {"status": status, "worker": int(fields[1])}
                 if status == "moved":
-                    move["threads"] = int(fields[2])
+                    move["threads"], move["cpu_before_move_ns"] = map(int, fields[2].split())
                 elif status == "failed":
                     move["error"] = fields[2]
                 self.moves[int(fields[0])].append(move)
@@ -193,19 +207,17 @@ class WorkerCpu:
 
         The helper polls about every millisecond, so it can't move a worker
         before a shorter session ends; call this before the session's final
-        observations. session() counts the workers that were still waiting
-        here as `moved_at_end`: they did their work on the client's CPU. A
-        worker whose report doesn't come by {timeout} is left for session()
-        to report.
+        observations. session() counts workers whose move was still pending
+        here and later succeeded as `moved_at_end`. It also checks workers
+        that disappear while waiting or whose report doesn't come by {timeout}.
         """
-        deadline, first = time.monotonic() + timeout, True
+        deadline = time.monotonic() + timeout
+        late = self.late.setdefault(server, set())
         while True:
             self.collect()
             reported = {move["worker"] for move in self.moves.get(server, ())}
             workers = {pid for pid, (role, _, _) in (process_tree(server) or {}).items() if role == "worker"}
-            if first:
-                self.late[server] = workers - reported
-                first = False
+            late.update(workers - reported)
             if workers <= reported or time.monotonic() >= deadline:
                 return
             time.sleep(0.001)
@@ -214,9 +226,10 @@ class WorkerCpu:
         """The moves of {server}'s workers, and why they weren't all on the CPU."""
         self.collect()
         moves = self.moves.pop(server, [])
-        record = {"cpu": self.cpu, "moved": len({m["worker"] for m in moves if m["status"] == "moved"}),
-                  "moved_at_end": len(self.late.pop(server, ())), "moves": moves,
-                  "problems": worker_cpu_problems(self.cpu, moves, resources, summary, started)}
+        moved = {move["worker"] for move in moves if move["status"] == "moved"}
+        late = self.late.pop(server, set())
+        record = {"cpu": self.cpu, "moved": len(moved), "moved_at_end": len(moved & late), "moves": moves,
+                  "problems": worker_cpu_problems(self.cpu, moves, resources, summary, started, late)}
         self.info["sessions"] += 1
         self.info["workers_moved"] += record["moved"]
         self.info["moved_at_end"] += record["moved_at_end"]
@@ -338,11 +351,10 @@ class ResourceSampler:
     starts are known, and their peaks stay unknown.
 
     With {worker_cpu} (#643), each worker's allowed CPUs are read in every pass
-    too. A worker found on any other CPU in a pass at least GRACE_S after it was
-    first seen is a violation; the grace gives the helper time to move a new worker.
+    too. A worker found on any other CPU after it has used more than 5 ms of CPU
+    time is a violation.
     """
     INTERVAL = 0.05
-    GRACE_S = INTERVAL
 
     def __init__(self, pid, phase="session", read=None, clock=time.monotonic, worker_cpu=None, cpus=None):
         self.read = read or (lambda: process_tree(pid))
@@ -384,14 +396,16 @@ class ResourceSampler:
             return changed
 
     def check_cpu(self, record, now):
+        cpu_used = worker_affinity.cpu_time_ns(record["pid"])
         allowed = self.cpus(record["pid"])
         if allowed is None:
             return  # It has exited since the listing.
         seen = record.setdefault("cpus_allowed", [])
         if allowed not in seen:
             seen.append(allowed)
-        if allowed != [self.worker_cpu] and now - record["first_seen_s"] >= self.GRACE_S:
-            off = record.setdefault("off_cpu", {"samples": 0, "first_at_s": now, "cpus_allowed": allowed})
+        if allowed != [self.worker_cpu] and cpu_used is not None and cpu_used > MAX_CPU_BEFORE_MOVE_NS:
+            off = record.setdefault("off_cpu", {"samples": 0, "first_at_s": now, "cpus_allowed": allowed,
+                                                "cpu_used_ns": cpu_used})
             off["samples"] += 1
 
     def mark(self, phase):
@@ -1042,8 +1056,8 @@ def main():
     os.chdir(ROOT)
     pinned, checked_projects = corpus.validate(strict=not args.smoke)
     affinity = pin_cpu(args.cpu)
-    mover = WorkerCpu(args.worker_cpu) if args.worker_cpu is not None else None
     executables = [p.resolve() for p in args.exe or [ROOT / "build/virgil-lsp"]]
+    mover = WorkerCpu(args.worker_cpu, executables) if args.worker_cpu is not None else None
     result = {"schema": 1, "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "command": [sys.executable, *sys.argv], "root": str(ROOT),
               "server_revision": corpus.git_revision(ROOT, "rev-parse", "HEAD"),

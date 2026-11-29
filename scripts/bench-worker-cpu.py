@@ -4,17 +4,17 @@
 """Move every analysis worker that a benchmark client's servers start onto one CPU.
 
 The benchmark scripts start this helper for --worker-cpu (#643); see
-docs/benchmarks.md#run. Usage: bench-worker-cpu.py CLIENT_PID CPU
+docs/benchmarks.md#run. Usage: bench-worker-cpu.py CLIENT_PID CPU SERVER_EXE [...]
 
 The helper pins itself to CPU, lowers its priority to nice 19, and polls
-about every millisecond. Each poll reads the client's children (its servers)
-from /proc/CLIENT_PID/task/*/children, and each server's children (its
+about every millisecond. Each poll finds the client's children with the given
+server executables in /proc, then reads each server's children (its
 workers) from /proc/SERVER/task/*/children. It moves every thread of each new
 worker onto CPU with sched_setaffinity, so that a replacement worker after a
 crash, a restart, or a retirement moves too. It writes `ready CPUS` once
 pinned, then one line per worker:
 
-    moved SERVER WORKER THREADS
+    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS
     gone SERVER WORKER        (it exited before any thread could move)
     failed SERVER WORKER ERROR
 
@@ -36,6 +36,13 @@ def read_text(path):
         return file.read()
 
 
+def cpu_time_ns(pid, read=read_text):
+    try:
+        return int(read(f"/proc/{pid}/schedstat").split(maxsplit=1)[0])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
 def read_children(pid, listdir=os.listdir, read=read_text):
     """The direct children of {pid} from every thread's children file; none if it has gone."""
     try:
@@ -52,10 +59,13 @@ def read_children(pid, listdir=os.listdir, read=read_text):
 
 
 class Mover:
-    def __init__(self, client, cpu, own=None, children=read_children, listdir=os.listdir,
-                 setaffinity=getattr(os, "sched_setaffinity", None), write=None):
+    def __init__(self, client, cpu, executables, own=None, children=read_children, listdir=os.listdir,
+                 setaffinity=getattr(os, "sched_setaffinity", None), write=None,
+                 readlink=os.readlink, cpu_time=cpu_time_ns):
         self.client, self.cpu, self.own = client, cpu, os.getpid() if own is None else own
+        self.executables = set(executables)
         self.children, self.listdir, self.setaffinity = children, listdir, setaffinity
+        self.readlink, self.cpu_time = readlink, cpu_time
         self.write = write or (lambda line: (sys.stdout.write(line + "\n"), sys.stdout.flush()))
         # Workers already handled, among the servers' current children. A
         # worker leaves the set once it is no longer a child, so that a later
@@ -67,6 +77,11 @@ class Mover:
         for server in self.children(self.client):
             if server == self.own:
                 continue
+            try:
+                if self.readlink(f"/proc/{server}/exe") not in self.executables:
+                    continue
+            except OSError:
+                continue
             for worker in self.children(server):
                 live.add(worker)
                 if worker not in self.done:
@@ -76,30 +91,39 @@ class Mover:
 
     def move(self, server, worker):
         """Move every thread of {worker}, including threads it starts meanwhile."""
-        moved = set()
+        handled, moved, cpu_before_move = set(), 0, None
         while True:
             try:
-                tasks = {int(task) for task in self.listdir(f"/proc/{worker}/task")} - moved
+                tasks = {int(task) for task in self.listdir(f"/proc/{worker}/task")} - handled
             except OSError:
                 tasks = set()
             if not tasks:
                 break
-            for task in sorted(tasks):
+            tasks = sorted(tasks)
+            if not handled:
+                cpu_before_move = self.cpu_time(worker)
+            for task in tasks:
                 try:
                     self.setaffinity(task, {self.cpu})
                 except ProcessLookupError:
                     pass  # That thread exited.
                 except OSError as error:
                     return f"failed {server} {worker} {error.strerror or error}".replace("\n", " ")
-                moved.add(task)
-        return f"moved {server} {worker} {len(moved)}" if moved else f"gone {server} {worker}"
+                else:
+                    moved += 1
+                handled.add(task)
+        if not moved:
+            return f"gone {server} {worker}"
+        if cpu_before_move is None:
+            return f"failed {server} {worker} could not read worker CPU time before moving"
+        return f"moved {server} {worker} {moved} {cpu_before_move}"
 
 
 def main():
     client, cpu = int(sys.argv[1]), int(sys.argv[2])
     os.sched_setaffinity(0, {cpu})
     os.nice(NICE)
-    mover = Mover(client, cpu)
+    mover = Mover(client, cpu, sys.argv[3:])
     mover.write("ready " + ",".join(map(str, sorted(os.sched_getaffinity(0)))))
     while True:
         mover.poll()

@@ -30,9 +30,9 @@ Linux, `--worker-cpu N` runs every worker on CPU N instead, as a user's machine
 runs it on another core; the [reference environment](performance-budgets.md#evidence)
 uses `--cpu 12 --worker-cpu 14`
 ([#643](https://github.com/SaltedTan/virgil-language-server/issues/643)). It
-needs an explicit numeric `--cpu`, an N different from it, and an N among the
-CPUs the client may use. Choose a CPU on another physical core, not the
-hyperthread sibling of `--cpu`. `scripts/bench-memory-soak.py` and
+needs `--cpu auto` or a numeric `--cpu` that pins the client and server to a
+different CPU, and an N among the CPUs the client may use. Choose a CPU on a
+separate physical core from the client and server. `scripts/bench-memory-soak.py` and
 `scripts/bench-tolerance.py` take the option too. A helper process,
 [`scripts/bench-worker-cpu.py`](../scripts/bench-worker-cpu.py), runs on CPU N at
 nice 19, outside the client so that it takes no time from the client's CPU.
@@ -44,15 +44,19 @@ A worker therefore runs its first millisecond or so on the client's CPU before
 it moves, and a worker whose whole job is that short, such as a fresh analysis
 of the small project, can finish before it moves. Before a session's final
 checks, the client waits up to half a second for the helper to report each
-worker the server has, and the session's `moved_at_end` counts the workers it
-reported only then. The JSON records the helper next to `host.affinity` as
+worker the server has. The session's `moved_at_end` counts successful moves that
+were still pending when this wait began or were first seen during it. The JSON
+records the helper next to `host.affinity` as
 `host.worker_affinity`: the requested CPU, the method, the helper's PID and
 affinity, and the run's totals. Each session's record has its moves under
-`worker_cpu`, and its final process listing has each process's
-`cpus_allowed`. The run fails if a worker the client saw, or that a `BENCH=1`
-server reports starting, wasn't moved; if a worker is on another CPU at the end
-of its session; or if the resource sampler finds one on another CPU 50 ms or
-more after it first saw it.
+`worker_cpu`, with `cpu_before_move_ns` for every successful move. The final
+process listing (`resources` in bench-lsp, `final_resources` in tolerance and
+memory soak) has each process's `cpus_allowed`. The run fails if a worker seen
+by the client or helper, or reported by a `BENCH=1` server, wasn't moved.
+It also fails if a worker used more than 5 ms of CPU time before moving, is on
+another CPU at the end of its session, or is sampled on another CPU after
+using more than 5 ms of CPU time. The limit also applies to moves counted in
+`moved_at_end`.
 
 Defaults are three process blocks, two warmups, and five measured operations per
 scenario per block. Adjust them with `--blocks`, `--warmups`, and `--operations` in

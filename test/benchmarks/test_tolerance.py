@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from worker_cpu_fixture import worker_capture
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -1288,8 +1289,8 @@ class WorkerCpu(unittest.TestCase):
     # --worker-cpu (#643); scripts/bench-lsp.py's helper and checks are tested
     # in test_client.py.
 
-    def test_cli_refuses_worker_cpu_without_an_explicit_other_cpu(self):
-        for argv in (["--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):
+    def test_cli_refuses_worker_cpu_without_a_distinct_client_cpu(self):
+        for argv in (["--cpu", "none", "--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):
             with mock.patch.object(sys, "argv", ["bench-tolerance.py", "--smoke", *argv]), \
                     mock.patch.object(tolerance.bench, "pin_cpu") as pin, \
                     contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
@@ -1298,30 +1299,41 @@ class WorkerCpu(unittest.TestCase):
             self.assertIn("--worker-cpu", err.getvalue())
             pin.assert_not_called()
 
-    def test_close_records_each_sessions_moved_workers(self):
-        run = tolerance.Run.__new__(tolerance.Run)
-        run.exe, run.row, run.cursor, run.diagnostics = Path("virgil-lsp"), {}, 0, {}
-        run.s = mock.Mock(transcript=[], proc=mock.Mock(pid=5))
-        listing = [{"role": "worker", "pid": 7, "rss_bytes": 1, "peak_rss_bytes": 1, "cpus_allowed": [14]}]
-        record = {"cpu": 14, "moved": 1, "moves": [{"status": "moved", "worker": 7, "threads": 1}], "problems": []}
-        mover = mock.Mock(session=mock.Mock(return_value=record))
-        with mock.patch.object(tolerance, "worker_mover", mover), \
-                mock.patch.object(tolerance.bench, "resources", return_value=listing) as resources, \
-                mock.patch.object(tolerance.bench, "logs", return_value="BENCH server 1 worker_pid 7\n"):
-            run.close()
-        # The listing comes once the helper has seen the workers, and before
-        # shutdown ends them.
-        mover.settle.assert_called_once_with(5)
-        resources.assert_called_once_with(5, cpus=True)
-        self.assertEqual(mock.call.shutdown(), run.s.mock_calls[0])
-        mover.session.assert_called_once_with(5, listing, started=[7])
-        self.assertIs(run.row["worker_cpu"], record)
-        run.row = {}
-        with mock.patch.object(tolerance.bench, "resources") as resources, \
-                mock.patch.object(tolerance.bench, "logs", return_value=""):
-            run.close()
-        resources.assert_not_called()
-        self.assertNotIn("worker_cpu", run.row)
+    def test_capture_records_final_masks_and_rejects_bad_placement(self):
+        def execute_session(exe, case, mode, oracle=None):
+            row = {"steps": [], "worker_replacements": 0}
+            if oracle is None:
+                tolerance.Run(exe, {}, row).close()
+            return row
+
+        for mask, used, problems in (
+                (14, 5_000_000, []),
+                (12, 1_000_000, [["worker on another CPU at the end of the session", 7, [12]]]),
+                (14, 5_000_001, [["worker used too much CPU before moving", 7, 5_000_001]])):
+            with self.subTest(mask=mask, cpu_before_move_ns=used), tempfile.TemporaryDirectory(dir=ROOT) as temp:
+                output = Path(temp) / "tolerance.json"
+                bench = tolerance.bench
+                session = mock.Mock(transcript=[], proc=mock.Mock(pid=5))
+                with worker_capture(bench, "bench-tolerance.py", output, mask, used,
+                                    "--work-dir", temp, "--suite", "session"), \
+                        mock.patch.object(bench.corpus, "validate", return_value=({}, None)), \
+                        mock.patch.object(bench, "Session", return_value=session), \
+                        mock.patch.object(tolerance, "worker_mover", None), \
+                        mock.patch.object(tolerance.states, "Corpus", return_value=mock.Mock(inputs={})), \
+                        mock.patch.object(tolerance.sessions, "fixtures", return_value=[{"id": "history", "smoke": True}]), \
+                        mock.patch.object(tolerance, "execute_session", side_effect=execute_session), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    if problems:
+                        with self.assertRaisesRegex(AssertionError, "workers not kept on --worker-cpu"):
+                            tolerance.main()
+                    else:
+                        tolerance.main()
+                capture = output if not problems else output.with_suffix(".json.failure.json")
+                row = json.loads(capture.read_text())["session_oracles"][0]
+                self.assertEqual(row["final_resources"][1]["cpus_allowed"], [mask])
+                self.assertEqual(row["worker_cpu"]["moved_at_end"], 1)
+                self.assertEqual(row["worker_cpu"]["moves"][0]["cpu_before_move_ns"], used)
+                self.assertEqual(row["worker_cpu"]["problems"], problems)
 
 if __name__ == "__main__":
     unittest.main()

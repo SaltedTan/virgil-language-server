@@ -8,6 +8,7 @@ Opt-in like the soak itself: run by hand, not by `make test`.
 import contextlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -15,6 +16,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
+from worker_cpu_fixture import worker_capture
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -300,8 +302,8 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual((result["first10_median"], result["last10_median"]), (111, 131))
 
 
-    def test_worker_cpu_needs_an_explicit_other_cpu(self):
-        for argv in (["--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):
+    def test_worker_cpu_needs_a_distinct_client_cpu(self):
+        for argv in (["--cpu", "none", "--worker-cpu", "3"], ["--cpu", "3", "--worker-cpu", "3"]):
             with patch.object(sys, "argv", ["bench-memory-soak.py", "--smoke", *argv]), \
                     patch.object(soak.bench, "pin_cpu") as pin, \
                     contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
@@ -310,20 +312,42 @@ class ObservationTest(unittest.TestCase):
             self.assertIn("--worker-cpu", err.getvalue())
             pin.assert_not_called()
 
-    def test_workers_off_the_worker_cpu_are_findings(self):
+    def test_capture_records_final_masks_and_rejects_bad_placement(self):
         summary = {"processes": [], "passes": 1, "failed_passes": 0, "unobserved_workers": 0}
-        for problems in ([], [("workers that weren't moved", [7])]):
-            run = soak.Soak.__new__(soak.Soak)
-            run.s, run.result, run.findings, run.observer_s = Mock(proc=Mock(pid=5)), {}, [], 0.0
+
+        def init(run, exe, project, queries, result, deadline, mover):
+            run.s, run.result, run.findings, run.observer_s = Mock(proc=Mock(pid=5)), result, result["findings"], 0.0
+            run.mover, run.publications = mover, Mock(count=0)
             run.sampler, run.cleanup = Mock(stop=Mock(return_value=summary)), Mock()
-            record = {"cpu": 14, "moved": 0, "moves": [], "problems": problems}
-            run.mover = Mock(session=Mock(return_value=record))
-            with patch.object(soak.bench, "logs", return_value="BENCH server 1 worker_pid 7\n"):
-                run.finish()
-            run.mover.settle.assert_called_once_with(5)
-            run.mover.session.assert_called_once_with(5, summary=summary, started=[7])
-            self.assertIs(run.result["worker_cpu"], record)
-            self.assertEqual(run.findings, [{"bound": "worker_cpu", "detail": p} for p in problems])
+            run.workers = Mock(findings=[], summary=Mock(return_value={"started": 1, "reasons": {}}))
+            run.trace, run.record = Mock(return_value=""), Mock()
+
+        bounds = {"text_cache_pressure": {"ok": True}, "inactive_eviction_required": {"ok": True},
+                  "main_completions": {"measured": 0, "expected": 0}}
+        for mask, used, problems in (
+                (14, 5_000_000, []),
+                (12, 1_000_000, [["worker on another CPU at the end of the session", 7, [12]]]),
+                (14, 5_000_001, [["worker used too much CPU before moving", 7, 5_000_001]])):
+            with self.subTest(mask=mask, cpu_before_move_ns=used), tempfile.TemporaryDirectory(dir=ROOT) as temp:
+                output = Path(temp) / "soak.json"
+                project = {"base": Path(temp), "config": {}}
+                with worker_capture(soak.bench, "bench-memory-soak.py", output, mask, used, "--work-dir", temp), \
+                        patch.object(soak.states, "Corpus", return_value=Mock(inputs={})), \
+                        patch.object(soak.sessions, "pressure_project", return_value=(project, None, [], 0)), \
+                        patch.object(soak, "input_bounds", return_value={}), patch.object(soak, "bounds", return_value=bounds), \
+                        patch.object(soak.Soak, "__init__", init), patch.object(soak.Soak, "start"), \
+                        patch.object(soak.Soak, "cycle"), contextlib.redirect_stderr(io.StringIO()):
+                    if problems:
+                        with self.assertRaises(SystemExit) as raised:
+                            soak.main()
+                        self.assertEqual(raised.exception.code, 1)
+                    else:
+                        soak.main()
+                capture = json.loads(output.read_text())
+                self.assertEqual(capture["final_resources"][1]["cpus_allowed"], [mask])
+                self.assertEqual(capture["worker_cpu"]["moved_at_end"], 1)
+                self.assertEqual(capture["worker_cpu"]["moves"][0]["cpu_before_move_ns"], used)
+                self.assertEqual(capture["findings"], [{"bound": "worker_cpu", "detail": p} for p in problems])
 
 
 def stand_in(directory, body):

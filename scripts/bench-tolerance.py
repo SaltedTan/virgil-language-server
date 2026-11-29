@@ -252,6 +252,7 @@ class Run:
                 # before shutdown ends them.
                 worker_mover.settle(self.s.proc.pid)
                 final = bench.resources(self.s.proc.pid, cpus=True)
+                self.row["final_resources"] = final
             self.s.shutdown()
             self.collect()
         finally:
@@ -526,7 +527,7 @@ def main():
     pinned, _ = bench.corpus.validate(strict=not args.smoke)
     affinity = bench.pin_cpu(args.cpu)
     global worker_mover
-    worker_mover = bench.WorkerCpu(args.worker_cpu) if args.worker_cpu is not None else None
+    worker_mover = bench.WorkerCpu(args.worker_cpu, [args.exe]) if args.worker_cpu is not None else None
     result = {"schema": 1, "suite": "tolerance", "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "command": [sys.executable, *sys.argv],
               "capture": {"smoke": args.smoke, "suite": args.suite, "only": args.only,

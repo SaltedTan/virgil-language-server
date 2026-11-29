@@ -829,7 +829,9 @@ class Soak:
                                         "seconds": self.observer_s,
                                         "mean_us": 1e6 * self.observer_s / max(1, summary["passes"])}
         if self.mover:
-            record = self.mover.session(self.s.proc.pid, summary=summary, started=bench.worker_pids(trace))
+            final = bench.resources(self.s.proc.pid, cpus=True)
+            self.result["final_resources"] = final
+            record = self.mover.session(self.s.proc.pid, final, summary, bench.worker_pids(trace))
             self.result["worker_cpu"] = record
             self.findings += [{"bound": "worker_cpu", "detail": p} for p in record["problems"]]
         try:
@@ -946,7 +948,7 @@ def main():
     args.exe = args.exe.resolve()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     affinity = bench.pin_cpu(args.cpu)
-    mover = bench.WorkerCpu(args.worker_cpu) if args.worker_cpu is not None else None
+    mover = bench.WorkerCpu(args.worker_cpu, [args.exe]) if args.worker_cpu is not None else None
     cycles = plan(args.smoke)
     began = time.monotonic()
     result = {"schema": 1, "suite": "memory-soak",
