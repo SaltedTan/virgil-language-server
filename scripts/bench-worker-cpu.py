@@ -24,13 +24,19 @@ outside the client process, so that it takes no time from the client and
 the server and holds no lock in the client.
 
 CPU_BEFORE_MOVE_NS starts with the main thread's accounted CPU time from
-/proc/PID/schedstat, read just before the helper moves it. A running thread
-can have runtime pending the next scheduler update. If the helper's
-involuntary context-switch count increases across the read and move, the
-helper adds wall time from just before the read through the return from
-sched_setaffinity to cover possible CPU time between the read and migration.
-A voluntary wait for the migration can leave the moved worker running on
-the new CPU for about 3 ms before sched_setaffinity returns.
+/proc/PID/schedstat, read just before the helper moves it. Normal scheduler
+tick accounting can lag by up to one tick for a running thread. On the
+reference host, CONFIG_HZ=1000 and no CPUs use nohz_full, so this lag can make
+the 5 ms check miss a late move by up to 1 ms.
+
+If the helper's involuntary context-switch count increases across the read
+and move, the helper adds the elapsed wall time spanning the CPU read and
+affinity call to cover possible pre-migration CPU time. An involuntary switch
+just after sched_setaffinity returns and before the second count also
+triggers this adjustment. It then includes the syscall's wait, during which
+the worker can already be running on the destination CPU for about 3 ms. The
+added time can only make the check stricter and can cause a timely move to
+fail.
 """
 import os
 import resource

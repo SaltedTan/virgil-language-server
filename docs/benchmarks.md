@@ -53,17 +53,25 @@ records the helper next to `host.affinity` as
 affinity, and the run's totals. Each session's record has its moves under
 `worker_cpu`. For each successful move, `cpu_before_move_ns` starts with the
 main thread's accounted CPU time from `/proc/PID/schedstat`, read just before
-the helper moves it. The read can omit time that a running worker has accrued
-since its last scheduler update. If the helper's involuntary context-switch
-count increases across the read and move, it adds wall time from just before
-the read through the return from `sched_setaffinity` to cover possible CPU
-time between the read and migration. A voluntary wait for the migration can
-leave the moved worker running on the new CPU for about 3 ms before
-`sched_setaffinity` returns. The final
-process listing (`resources` in bench-lsp, `final_resources` in tolerance and
-memory soak) has each process's `cpus_allowed`. The run fails if a worker seen
-by the client or helper, reported in the server's retirement or failure logs,
-or reported by a `BENCH=1` start probe wasn't moved.
+the helper moves it. Normal scheduler tick accounting can lag by up to one
+tick for a running thread. On the reference host, `CONFIG_HZ=1000` and no CPUs
+use `nohz_full`, so this lag can make the 5 ms check miss a late move by up to
+1 ms. The resource sampler uses the same source when checking for workers on
+another CPU.
+
+If the helper's involuntary context-switch count increases across the read
+and move, it adds the elapsed wall time spanning the CPU read and affinity
+call to cover possible pre-migration CPU time. An involuntary switch just
+after `sched_setaffinity` returns and before the second count also triggers
+this adjustment. It then includes the syscall's wait, during which the
+worker can already be running on the destination CPU for about 3 ms. The
+added time can only make the check stricter and can cause a timely move to
+fail.
+
+The final process listing (`resources` in bench-lsp, `final_resources` in
+tolerance and memory soak) has each process's `cpus_allowed`. The run fails
+if a worker seen by the client or helper, reported in the server's retirement
+or failure logs, or reported by a `BENCH=1` start probe wasn't moved.
 It also fails if a move's `cpu_before_move_ns` exceeds 5 ms, if a worker is on
 another CPU at the end of its session, or if its sampled affinity is off target
 both before and after an accounted CPU-time reading above 5 ms. The limit also
