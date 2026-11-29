@@ -150,7 +150,7 @@ def worker_cpu_problems(cpu, moves, resources=None, summary=None, logged=(), set
     unmoved = (seen - moved) | gone
     if unmoved:
         problems.append(("workers that weren't moved", sorted(unmoved)))
-    problems += [("worker CPU-time bound exceeds move limit", move["worker"], move["cpu_before_move_ns"])
+    problems += [("worker CPU time before its move exceeds the limit", move["worker"], move["cpu_before_move_ns"])
                  for move in moves
                  if move["status"] == "moved" and move["cpu_before_move_ns"] > MAX_CPU_BEFORE_MOVE_NS]
     for r in resources or ():

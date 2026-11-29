@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Move every analysis worker that a benchmark client's servers start onto one CPU.
 
-The benchmark scripts start this helper for --worker-cpu (#643); see
-docs/benchmarks.md#run. Usage: bench-worker-cpu.py CLIENT_PID CPU SERVER_EXE [...]
+The benchmark scripts start this helper for --worker-cpu (#643).
+
+    bench-worker-cpu.py CLIENT_PID CPU SERVER_EXE [...]
 
 The helper pins itself to CPU, lowers its priority to nice 19, and polls
 about every millisecond. Each poll finds the client's children with the given
@@ -14,7 +15,7 @@ worker onto CPU with sched_setaffinity, so that a replacement worker after a
 crash, a restart, or a retirement moves too. It writes `ready CPUS` once
 pinned, then one line per worker:
 
-    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS (upper bound read after migration)
+    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS
     gone SERVER WORKER        (it exited before any thread could move)
     failed SERVER WORKER ERROR
 
@@ -22,10 +23,14 @@ It exits when its standard input closes, which happens when the client
 closes it or exits. It runs on the worker's CPU, never the client's, and
 outside the client process, so that it takes no time from the client and
 the server and holds no lock in the client.
+
+See cpu_before_move_ns in docs/benchmarks.md#run for the timing estimate.
 """
 import os
+import resource
 import select
 import sys
+import time
 
 INTERVAL_S = 0.001
 NICE = 19
@@ -41,6 +46,10 @@ def cpu_time_ns(pid, read=read_text):
         return int(read(f"/proc/{pid}/schedstat").split(maxsplit=1)[0])
     except (OSError, IndexError, ValueError):
         return None
+
+
+def involuntary_switches():
+    return resource.getrusage(resource.RUSAGE_THREAD).ru_nivcsw
 
 
 def read_children(pid, listdir=os.listdir, read=read_text):
@@ -61,11 +70,13 @@ def read_children(pid, listdir=os.listdir, read=read_text):
 class Mover:
     def __init__(self, client, cpu, executables, own=None, children=read_children, listdir=os.listdir,
                  setaffinity=getattr(os, "sched_setaffinity", None), write=None,
-                 readlink=os.readlink, cpu_time=cpu_time_ns):
+                 readlink=os.readlink, cpu_time=cpu_time_ns,
+                 preemptions=involuntary_switches, clock=time.monotonic_ns):
         self.client, self.cpu, self.own = client, cpu, os.getpid() if own is None else own
         self.executables = set(executables)
         self.children, self.listdir, self.setaffinity = children, listdir, setaffinity
         self.readlink, self.cpu_time = readlink, cpu_time
+        self.preemptions, self.clock = preemptions, clock
         self.write = write or (lambda line: (sys.stdout.write(line + "\n"), sys.stdout.flush()))
         # Workers already handled, among the servers' current children. A
         # worker leaves the set once it is no longer a child, so that a later
@@ -91,7 +102,7 @@ class Mover:
 
     def move(self, server, worker):
         """Move every thread of {worker}, including threads it starts meanwhile."""
-        handled, moved = set(), 0
+        handled, moved, cpu_before_move = set(), 0, None
         while True:
             try:
                 tasks = {int(task) for task in self.listdir(f"/proc/{worker}/task")} - handled
@@ -100,6 +111,10 @@ class Mover:
             if not tasks:
                 break
             for task in sorted(tasks):
+                if task == worker:
+                    started_ns = self.clock()
+                    switches_before = self.preemptions()
+                    cpu_before_move = self.cpu_time(worker)
                 try:
                     self.setaffinity(task, {self.cpu})
                 except ProcessLookupError:
@@ -108,12 +123,16 @@ class Mover:
                     return f"failed {server} {worker} {error.strerror or error}".replace("\n", " ")
                 else:
                     moved += 1
+                if task == worker:
+                    switches_after = self.preemptions()
+                    elapsed_ns = self.clock() - started_ns
+                    if switches_after != switches_before and cpu_before_move is not None:
+                        cpu_before_move += elapsed_ns
                 handled.add(task)
         if not moved:
             return f"gone {server} {worker}"
-        cpu_before_move = self.cpu_time(worker)
         if cpu_before_move is None:
-            return f"failed {server} {worker} could not read worker CPU time after moving"
+            return f"failed {server} {worker} could not read worker CPU time before moving its main thread"
         return f"moved {server} {worker} {moved} {cpu_before_move}"
 
 

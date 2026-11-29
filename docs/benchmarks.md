@@ -51,18 +51,32 @@ were still pending when this wait began or were first seen during it. The JSON
 records the helper next to `host.affinity` as
 `host.worker_affinity`: the requested CPU, the method, the helper's PID and
 affinity, and the run's totals. Each session's record has its moves under
-`worker_cpu`, with `cpu_before_move_ns` for every successful move. The helper
-reads the worker's CPU time after migrating its threads, so that value is an
-upper bound on the CPU time before migration. The final
-process listing (`resources` in bench-lsp, `final_resources` in tolerance and
-memory soak) has each process's `cpus_allowed`. The run fails if a worker seen
-by the client or helper, reported in the server's retirement or failure logs,
-or reported by a `BENCH=1` start probe wasn't moved.
-It also fails if the CPU-time bound exceeds 5 ms, if a worker is on
+`worker_cpu`. For each successful move, `cpu_before_move_ns` starts with the
+main thread's accounted CPU time from `/proc/PID/schedstat`, read just before
+the helper moves it. The sample excludes CPU time the worker can accrue on the
+destination while the helper waits for `sched_setaffinity` to return. The
+sample can omit time accrued since the last scheduler update. A normal tick
+on the reference host (`CONFIG_HZ=1000`, no `nohz_full` CPUs) is 1 ms, so this
+lag can let a move near the 5 ms limit pass. The resource sampler uses the same
+source when checking for workers on another CPU.
+
+The helper samples its involuntary context-switch count before reading the
+worker's CPU time and after `sched_setaffinity` returns. If the count increases,
+the helper adds the elapsed wall time spanning both samples to cover possible
+pre-migration CPU time. A switch after the move and before the second sample
+also triggers the adjustment. The added time can include a scheduler slice
+on the destination CPU and cause a timely move to fail.
+
+The final process listing (`resources` in bench-lsp, `final_resources` in
+tolerance and memory soak) has each process's `cpus_allowed`. The run fails
+if a worker seen by the client or helper, reported in the server's retirement
+or failure logs, or reported by a `BENCH=1` start probe wasn't moved.
+It also fails if a move's `cpu_before_move_ns` exceeds 5 ms, if a worker is on
 another CPU at the end of its session, or if its sampled affinity is off target
-both before and after a CPU-time reading above 5 ms. The limit also applies to moves counted in
-`moved_at_end`. On placement failure, all three scripts emit the placement
-records even when the capture goes to stdout, then exit nonzero.
+both before and after an accounted CPU-time reading above 5 ms. The limit also
+applies to moves counted in `moved_at_end`. On placement failure, all three
+scripts emit the placement records even when the capture goes to stdout,
+then exit nonzero.
 
 Defaults are three process blocks, two warmups, and five measured operations per
 scenario per block. Adjust them with `--blocks`, `--warmups`, and `--operations` in

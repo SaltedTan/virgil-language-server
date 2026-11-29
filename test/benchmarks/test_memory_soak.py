@@ -388,7 +388,7 @@ class ObservationTest(unittest.TestCase):
         for mask, used, problems, output_name, shutdown_fails in (
                 (14, 5_000_000, [], "soak.json", False),
                 (12, 1_000_000, wrong_cpu, "soak.json", False),
-                (14, 5_000_001, [["worker CPU-time bound exceeds move limit", 7, 5_000_001]], "soak.json", False),
+                (14, 5_000_001, [["worker CPU time before its move exceeds the limit", 7, 5_000_001]], "soak.json", False),
                 (12, 1_000_000, wrong_cpu, "soak.json", True),
                 (12, 1_000_000, wrong_cpu, "-", True),
                 (14, 1_000_000, [], "-", True)):

@@ -1309,7 +1309,7 @@ class WorkerCpu(unittest.TestCase):
         for mask, used, output_name, problems in (
                 (14, 5_000_000, "tolerance.json", []),
                 (12, 1_000_000, "-", [["worker on another CPU at the end of the session", 7, [12]]]),
-                (14, 5_000_001, "tolerance.json", [["worker CPU-time bound exceeds move limit", 7, 5_000_001]])):
+                (14, 5_000_001, "tolerance.json", [["worker CPU time before its move exceeds the limit", 7, 5_000_001]])):
             with self.subTest(mask=mask, cpu_before_move_ns=used), tempfile.TemporaryDirectory(dir=ROOT) as temp:
                 output = "-" if output_name == "-" else Path(temp) / output_name
                 bench = tolerance.bench
