@@ -1306,12 +1306,12 @@ class WorkerCpu(unittest.TestCase):
                 tolerance.Run(exe, {}, row).close()
             return row
 
-        for mask, used, problems in (
-                (14, 5_000_000, []),
-                (12, 1_000_000, [["worker on another CPU at the end of the session", 7, [12]]]),
-                (14, 5_000_001, [["worker used too much CPU before moving", 7, 5_000_001]])):
+        for mask, used, output_name, problems in (
+                (14, 5_000_000, "tolerance.json", []),
+                (12, 1_000_000, "-", [["worker on another CPU at the end of the session", 7, [12]]]),
+                (14, 5_000_001, "tolerance.json", [["worker CPU-time bound exceeds move limit", 7, 5_000_001]])):
             with self.subTest(mask=mask, cpu_before_move_ns=used), tempfile.TemporaryDirectory(dir=ROOT) as temp:
-                output = Path(temp) / "tolerance.json"
+                output = "-" if output_name == "-" else Path(temp) / output_name
                 bench = tolerance.bench
                 session = mock.Mock(transcript=[], proc=mock.Mock(pid=5))
                 with worker_capture(bench, "bench-tolerance.py", output, mask, used,
@@ -1322,14 +1322,17 @@ class WorkerCpu(unittest.TestCase):
                         mock.patch.object(tolerance.states, "Corpus", return_value=mock.Mock(inputs={})), \
                         mock.patch.object(tolerance.sessions, "fixtures", return_value=[{"id": "history", "smoke": True}]), \
                         mock.patch.object(tolerance, "execute_session", side_effect=execute_session), \
-                        contextlib.redirect_stderr(io.StringIO()):
+                        contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as stdout:
                     if problems:
                         with self.assertRaisesRegex(AssertionError, "workers not kept on --worker-cpu"):
                             tolerance.main()
                     else:
                         tolerance.main()
-                capture = output if not problems else output.with_suffix(".json.failure.json")
-                row = json.loads(capture.read_text())["session_oracles"][0]
+                if output == "-":
+                    capture = stdout.getvalue()
+                else:
+                    capture = (output if not problems else output.with_suffix(".json.failure.json")).read_text()
+                row = json.loads(capture)["session_oracles"][0]
                 self.assertEqual(row["final_resources"][1]["cpus_allowed"], [mask])
                 self.assertEqual(row["worker_cpu"]["moved_at_end"], 1)
                 self.assertEqual(row["worker_cpu"]["moves"][0]["cpu_before_move_ns"], used)

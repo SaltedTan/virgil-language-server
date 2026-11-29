@@ -26,8 +26,10 @@ selection requires `taskset`. No governor or system-wide setting is changed.
 
 By default, the server's analysis workers inherit the client's CPU, so a
 worker's collection after an analysis competes with the server's replies. On
-Linux, `--worker-cpu N` runs every worker on CPU N instead, as a user's machine
-runs it on another core; the [reference environment](performance-budgets.md#evidence)
+Linux with a native ELF server executable, `--worker-cpu N` runs every worker
+on CPU N instead, as a user's machine runs it on another core. The option
+rejects launchers such as the JVM build's shell script. The
+[reference environment](performance-budgets.md#evidence)
 uses `--cpu 12 --worker-cpu 14`
 ([#643](https://github.com/SaltedTan/virgil-language-server/issues/643)). It
 needs `--cpu auto` or a numeric `--cpu` that pins the client and server to a
@@ -49,14 +51,18 @@ were still pending when this wait began or were first seen during it. The JSON
 records the helper next to `host.affinity` as
 `host.worker_affinity`: the requested CPU, the method, the helper's PID and
 affinity, and the run's totals. Each session's record has its moves under
-`worker_cpu`, with `cpu_before_move_ns` for every successful move. The final
+`worker_cpu`, with `cpu_before_move_ns` for every successful move. The helper
+reads the worker's CPU time after migrating its threads, so that value is an
+upper bound on the CPU time before migration. The final
 process listing (`resources` in bench-lsp, `final_resources` in tolerance and
 memory soak) has each process's `cpus_allowed`. The run fails if a worker seen
-by the client or helper, or reported by a `BENCH=1` server, wasn't moved.
-It also fails if a worker used more than 5 ms of CPU time before moving, is on
+by the client or helper, reported in the server's retirement or failure logs,
+or reported by a `BENCH=1` start probe wasn't moved.
+It also fails if the CPU-time bound exceeds 5 ms, if a worker is on
 another CPU at the end of its session, or is sampled on another CPU after
 using more than 5 ms of CPU time. The limit also applies to moves counted in
-`moved_at_end`.
+`moved_at_end`. On placement failure, all three scripts emit the placement
+records even when the capture goes to stdout, then exit nonzero.
 
 Defaults are three process blocks, two warmups, and five measured operations per
 scenario per block. Adjust them with `--blocks`, `--warmups`, and `--operations` in
@@ -4382,7 +4388,9 @@ which injects the state, and by the helper test of refusal causes.
 Analyses are attributed to the step in whose window the server decoded them,
 so a cancelled completion's analysis, which the worker still finishes, counts
 in the next step. The 50 ms sampler reads `/proc` from the driver, which shares
-the pinned CPU with the server and worker. A sampled RSS is a lower bound of the
+the pinned CPU with the server. `observer_cost` measures complete sampler
+passes, including failed passes and any CPU placement reads.
+A sampled RSS is a lower bound of the
 peak between samples; a worker that ran entirely between two passes would be
 counted in `unobserved_workers`, with an unknown peak, never zero. A flat RSS
 shows that the processes reused memory they had already committed, as the

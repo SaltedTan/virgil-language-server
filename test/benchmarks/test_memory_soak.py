@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
-from worker_cpu_fixture import worker_capture
+from worker_cpu_fixture import fake_mover, worker_capture
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -312,13 +312,53 @@ class ObservationTest(unittest.TestCase):
             self.assertIn("--worker-cpu", err.getvalue())
             pin.assert_not_called()
 
+    def test_observer_cost_covers_the_counted_sampler_passes(self):
+        run = soak.Soak.__new__(soak.Soak)
+        run.s, run.result, run.findings = Mock(proc=Mock(pid=5)), {}, []
+        run.owned, run.cleanup = {7: 1}, Mock()
+        run.mover = fake_mover(soak.bench, ["moved 5 7 1 1000000"])
+        now_us = 0
+        rows = {5: ("server", 1, 1), 7: ("worker", 1, 1)}
+        trees = iter([rows, None, rows, rows, rows])
+        masks = iter([[12], [12], [14]])
+
+        def process_tree(pid):
+            nonlocal now_us
+            now_us += 3
+            return next(trees)
+
+        def allowed_cpus(pid):
+            nonlocal now_us
+            now_us += 4
+            return next(masks)
+
+        def cpu_time(pid):
+            nonlocal now_us
+            now_us += 5
+            return 1_000_000
+
+        with patch.object(soak.bench.time, "perf_counter", side_effect=lambda: now_us / 1e6), \
+                patch.object(soak.bench, "process_tree", side_effect=process_tree), \
+                patch.object(soak.bench, "allowed_cpus", side_effect=allowed_cpus), \
+                patch.object(soak.bench.worker_affinity, "cpu_time_ns", side_effect=cpu_time), \
+                patch.object(soak.bench, "logs", return_value=""):
+            run.sampler = soak.bench.ResourceSampler(5, read=run.read, worker_cpu=14, cpus=allowed_cpus)
+            run.sampler.sample()
+            run.sampler.sample()
+            run.resources()
+            run.finish()
+        cost = run.result["observer_cost"]
+        self.assertEqual(cost["passes"], 2)
+        self.assertAlmostEqual(cost["seconds"], 0.000015)
+        self.assertAlmostEqual(cost["mean_us"], 7.5)
+
     def test_capture_records_final_masks_and_rejects_bad_placement(self):
         summary = {"processes": [], "passes": 1, "failed_passes": 0, "unobserved_workers": 0}
 
         def init(run, exe, project, queries, result, deadline, mover):
-            run.s, run.result, run.findings, run.observer_s = Mock(proc=Mock(pid=5)), result, result["findings"], 0.0
+            run.s, run.result, run.findings = Mock(proc=Mock(pid=5)), result, result["findings"]
             run.mover, run.publications = mover, Mock(count=0)
-            run.sampler, run.cleanup = Mock(stop=Mock(return_value=summary)), Mock()
+            run.sampler, run.cleanup = Mock(stop=Mock(return_value=summary), sample_seconds=0.0), Mock()
             run.workers = Mock(findings=[], summary=Mock(return_value={"started": 1, "reasons": {}}))
             run.trace, run.record = Mock(return_value=""), Mock()
 
@@ -327,7 +367,7 @@ class ObservationTest(unittest.TestCase):
         for mask, used, problems in (
                 (14, 5_000_000, []),
                 (12, 1_000_000, [["worker on another CPU at the end of the session", 7, [12]]]),
-                (14, 5_000_001, [["worker used too much CPU before moving", 7, 5_000_001]])):
+                (14, 5_000_001, [["worker CPU-time bound exceeds move limit", 7, 5_000_001]])):
             with self.subTest(mask=mask, cpu_before_move_ns=used), tempfile.TemporaryDirectory(dir=ROOT) as temp:
                 output = Path(temp) / "soak.json"
                 project = {"base": Path(temp), "config": {}}

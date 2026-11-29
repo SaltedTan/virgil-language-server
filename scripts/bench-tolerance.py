@@ -264,7 +264,7 @@ class Run:
                                      "worker_replacements": len(re.findall(r"replacing analysis worker \d+", log))})
                     if worker_mover:
                         self.row["worker_cpu"] = worker_mover.session(self.s.proc.pid, final,
-                                                                      started=bench.worker_pids(log))
+                                                                      logged=bench.worker_pids(log))
             finally:
                 with cleanup(self.row):
                     self.s.close()
@@ -518,11 +518,11 @@ def main():
     parser.add_argument("--only", help="state ID substring for focused investigation")
     parser.add_argument("--suite", choices=("repair", "replay", "negative", "extra", "heldout", "session"))
     args = parser.parse_args()
-    problem = bench.worker_cpu_problem(args.cpu, args.worker_cpu)
+    args.exe = (ROOT / args.exe).resolve()
+    problem = bench.worker_cpu_problem(args.cpu, args.worker_cpu, [args.exe])
     if problem:
         parser.error(problem)
     os.chdir(ROOT)
-    args.exe = args.exe.resolve()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     pinned, _ = bench.corpus.validate(strict=not args.smoke)
     affinity = bench.pin_cpu(args.cpu)
@@ -651,9 +651,9 @@ def main():
     except BaseException as error:
         result["error"] = repr(error)
         result["failed_record"] = getattr(error, "tolerance_record", None)
-        if args.output != "-":
+        if args.output != "-" or (worker_mover and worker_mover.info["problems"]):
             with cleanup(result["failed_record"] if result["failed_record"] is not None else result):
-                bench.write_json(args.output + ".failure.json", result)
+                bench.write_json("-" if args.output == "-" else args.output + ".failure.json", result)
         raise
     finally:
         if worker_mover:

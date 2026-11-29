@@ -568,7 +568,7 @@ class WorkerCpuTest(unittest.TestCase):
     @mock.patch.object(bench.shutil, "which", return_value="/usr/bin/taskset")
     def test_worker_cpu_needs_linux_and_a_distinct_allowed_cpu(self, which, _setaffinity):
         problem = lambda cpu, worker, platform="linux": bench.worker_cpu_problem(
-            cpu, worker, platform=platform, allowed={2, 12, 14})
+            cpu, worker, [], platform=platform, allowed={2, 12, 14})
         self.assertIsNone(problem("auto", None))
         self.assertIsNone(problem("12", 14))
         self.assertIsNone(problem("auto", 14))
@@ -590,6 +590,25 @@ class WorkerCpuTest(unittest.TestCase):
                 bench.main()
             self.assertEqual(raised.exception.code, 2)
             self.assertIn("--worker-cpu", err.getvalue())
+            pin.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux", "needs a native Linux executable")
+    def test_cli_rejects_a_launcher_in_an_interleaved_run_before_pinning(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            launcher = Path(temp) / "jvm-launcher"
+            launcher.write_text("#!/bin/sh\nexec java -jar virgil-lsp.jar\n")
+            launcher.chmod(0o755)
+            argv = ["bench-lsp.py", "--cpu", "12", "--worker-cpu", "14",
+                    "--exe", sys.executable, "--exe", str(launcher)]
+            with mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(bench.os, "sched_setaffinity", create=True), \
+                    mock.patch.object(bench.os, "sched_getaffinity", return_value={12, 14}, create=True), \
+                    mock.patch.object(bench.shutil, "which", return_value="/usr/bin/taskset"), \
+                    mock.patch.object(bench, "pin_cpu") as pin, contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit) as raised:
+                bench.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn(f"native Linux ELF server executable: {launcher}", err.getvalue())
             pin.assert_not_called()
 
     def test_cpu_lists_use_the_kernel_format(self):
@@ -630,9 +649,9 @@ class WorkerCpuTest(unittest.TestCase):
 
     def test_mover_follows_threads_started_while_moving(self):
         proc = FakeProc({100: [200], 200: [300]}, {300: [[300], [300, 302], [300, 302]]})
-        proc.mover(cpu_time=lambda pid: 2_000_000 if not proc.moved else 7_000_000).poll()
+        proc.mover(cpu_time=lambda pid: 7_000_000 if len(proc.moved) == 2 else 4_000_000).poll()
         self.assertEqual(proc.moved, [(300, {14}), (302, {14})])
-        self.assertEqual(proc.lines, ["moved 200 300 2 2000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 2 7000000"])
 
     def test_mover_reports_gone_and_failed_workers(self):
         proc = FakeProc({100: [200, 201], 200: [300, 304], 201: [301, 302]},
@@ -652,7 +671,7 @@ class WorkerCpuTest(unittest.TestCase):
     def test_mover_cannot_report_success_without_cpu_time(self):
         proc = FakeProc({100: [200], 200: [300]}, {300: [300]})
         proc.mover(cpu_time=lambda pid: None).poll()
-        self.assertEqual(proc.lines, ["failed 200 300 could not read worker CPU time before moving"])
+        self.assertEqual(proc.lines, ["failed 200 300 could not read worker CPU time after moving"])
 
     def test_children_come_from_every_thread(self):
         files = {"/proc/5/task/5/children": "7 8 ", "/proc/5/task/6/children": "9"}
@@ -667,16 +686,16 @@ class WorkerCpuTest(unittest.TestCase):
     def test_problems_name_every_worker_not_moved_or_off_its_cpu(self):
         moved = [{"status": "moved", "worker": 7, "threads": 1, "cpu_before_move_ns": 5_000_000}]
         self.assertEqual(bench.worker_cpu_problems(14, moved, [{"role": "worker", "pid": 7, "cpus_allowed": [14]}],
-                                                   started=[7]), [])
-        self.assertEqual(bench.worker_cpu_problems(14, [], started=[]), [])
-        self.assertEqual(bench.worker_cpu_problems(14, [], started=[7]), [("workers that weren't moved", [7])])
+                                                   logged=[7]), [])
+        self.assertEqual(bench.worker_cpu_problems(14, []), [])
+        self.assertEqual(bench.worker_cpu_problems(14, [], logged=[7]), [("workers that weren't moved", [7])])
         summary = {"processes": [{"role": "server", "pid": 5}, {"role": "worker", "pid": 8}],
                    "cpu_violations": [{"pid": 7, "samples": 2, "first_at_s": 0.2, "cpus_allowed": [12]}]}
         self.assertEqual(bench.worker_cpu_problems(14, moved + [{"status": "failed", "worker": 9, "error": "denied"}],
                                                    [{"role": "worker", "pid": 7, "cpus_allowed": [12]},
                                                     {"role": "server", "pid": 5, "cpus_allowed": [12]}], summary),
                          [("worker move failed", {"status": "failed", "worker": 9, "error": "denied"}),
-                          ("workers that weren't moved", [8]),
+                          ("workers that weren't moved", [8, 9]),
                           ("worker on another CPU at the end of the session", 7, [12]),
                           ("worker on another CPU while sampled", summary["cpu_violations"][0])])
         self.assertEqual(bench.worker_cpu_problems(14, moved + [{"status": "gone", "worker": 7}]),
@@ -684,10 +703,17 @@ class WorkerCpuTest(unittest.TestCase):
         self.assertEqual(bench.worker_cpu_problems(14, [{"status": "gone", "worker": 8}]),
                          [("workers that weren't moved", [8])])
 
-    def test_probed_worker_pids(self):
-        self.assertIsNone(bench.worker_pids("virgil-lsp: started\n"))
+    def test_worker_inventory_from_probes_and_server_lifecycle_logs(self):
+        self.assertEqual(bench.worker_pids("virgil-lsp: started\n"), set())
         self.assertEqual(bench.worker_pids("BENCH server 1 worker_pid 7\nBENCH worker 1 worker_pid 8\n"
-                                           "BENCH server 2 worker_pid 9\n"), [7, 9])
+                                           "BENCH server 2 worker_pid 9\n"), {7, 9})
+        log = ("virgil-lsp: replacing analysis worker 6 after 1 analyses (limit 1)\n"
+               "virgil-lsp: warning: analysis worker 8 crashed during an analysis; it ended with signal 9\n"
+               "virgil-lsp: analysis worker 9 crashed during an analysis; it ended with signal 9\n"
+               "virgil-lsp: replacing analysis worker 10 because its live heap reached 9 bytes (limit 8)\n")
+        move = fake_mover(bench, ["moved 5 6 1 1000000", "moved 5 7 1 1000000"])
+        record = move.session(5, [{"role": "worker", "pid": 7, "cpus_allowed": [14]}], logged=bench.worker_pids(log))
+        self.assertEqual(record["problems"], [("workers that weren't moved", [8, 9, 10])])
 
     def sampler(self, passes, cpus, worker_cpu=14):
         clock = iter([0, 0, .01, .06, .2, .3])
@@ -698,15 +724,22 @@ class WorkerCpuTest(unittest.TestCase):
         rows = {1: ("server", 1, 1), 2: ("worker", 1, 1)}
         sampler = self.sampler([rows] * 5, [[12], [12], [12], [14], None])
         with mock.patch.object(bench.worker_affinity, "cpu_time_ns",
-                               side_effect=[0, 1_000_000, 5_000_000, 6_000_000, None]):
+                               side_effect=[0, 1_000_000, 5_000_000]):
             for _ in range(5):
                 sampler.sample()
         summary = sampler.stop()
         worker = summary["processes"][1]
         self.assertEqual((summary["worker_cpu"], summary["cpu_violations"]), (14, []))
         self.assertEqual(worker["cpus_allowed"], [[12], [14]])
-        sampler = self.sampler([rows], [[12, 13]])
-        with mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=5_000_001):
+        cpu_time = 5_000_000
+
+        def affinity(pid):
+            nonlocal cpu_time
+            cpu_time += 1
+            return [12, 13]
+
+        sampler = bench.ResourceSampler(1, read=lambda: rows, cpus=affinity, worker_cpu=14, clock=lambda: 0)
+        with mock.patch.object(bench.worker_affinity, "cpu_time_ns", side_effect=lambda pid: cpu_time):
             sampler.sample()
         self.assertEqual(sampler.stop()["cpu_violations"], [{"pid": 2, "samples": 1, "first_at_s": 0,
                                                             "cpus_allowed": [12, 13], "cpu_used_ns": 5_000_001}])
@@ -735,23 +768,27 @@ class WorkerCpuTest(unittest.TestCase):
             block.s, block.command = mock.Mock(proc=mock.Mock(pid=5)), ["server"]
             block.finish_session()
 
-        for mask, used, problems in (
-                (14, 5_000_000, []),
-                (12, 1_000_000, [["worker on another CPU at the end of the session", 7, [12]]]),
-                (14, 5_000_001, [["worker used too much CPU before moving", 7, 5_000_001]])):
+        for mask, used, output_name, problems in (
+                (14, 5_000_000, "bench.json", []),
+                (12, 1_000_000, "-", [["worker on another CPU at the end of the session", 7, [12]]]),
+                (14, 5_000_001, "bench.json", [["worker CPU-time bound exceeds move limit", 7, 5_000_001]])):
             with self.subTest(mask=mask, cpu_before_move_ns=used), tempfile.TemporaryDirectory(dir=ROOT) as temp:
-                output = Path(temp) / "bench.json"
+                output = "-" if output_name == "-" else Path(temp) / output_name
                 with worker_capture(bench, "bench-lsp.py", output, mask, used), \
                         mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
                         mock.patch.object(bench.corpus, "generate", return_value=pinned), \
-                        mock.patch.object(bench.Block, "run", run), contextlib.redirect_stderr(io.StringIO()):
+                        mock.patch.object(bench.Block, "run", run), contextlib.redirect_stderr(io.StringIO()), \
+                        contextlib.redirect_stdout(io.StringIO()) as stdout:
                     if problems:
                         with self.assertRaisesRegex(AssertionError, "workers not kept on --worker-cpu"):
                             bench.main()
                     else:
                         bench.main()
-                capture = output if not problems else output.with_suffix(".json.failure.json")
-                process = json.loads(capture.read_text())["blocks"][0]["processes"][0]
+                if output == "-":
+                    capture = stdout.getvalue()
+                else:
+                    capture = (output if not problems else output.with_suffix(".json.failure.json")).read_text()
+                process = json.loads(capture)["blocks"][0]["processes"][0]
                 self.assertEqual(process["resources"][1]["cpus_allowed"], [mask])
                 self.assertEqual(process["worker_cpu"], {
                     "cpu": 14, "moved": 1, "moved_at_end": 1, "problems": problems,
@@ -761,7 +798,7 @@ class WorkerCpuTest(unittest.TestCase):
         move = fake_mover(bench, ["moved 5 7 1 1000000"])
         with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}):
             move.settle(5)  # Already reported: no wait.
-        self.assertEqual(move.session(5, started=[7])["moved_at_end"], 0)
+        self.assertEqual(move.session(5, logged=[7])["moved_at_end"], 0)
         with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 8: ("worker", 1, 1)}):
             start = time.monotonic()
             move.settle(5, timeout=0.05)
@@ -812,7 +849,7 @@ for _ in range(2):
             server.stdin.write("\n")
             server.stdin.flush()
         server.wait(10)
-        record = move.session(server.pid, started=workers)
+        record = move.session(server.pid, logged=workers)
         # The helper usually moves a worker before its second thread starts,
         # and that thread inherits the CPU, so either count is right.
         self.assertEqual([(m["status"], m["worker"]) for m in record["moves"]], [("moved", w) for w in workers])

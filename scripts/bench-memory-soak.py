@@ -506,7 +506,6 @@ class Soak:
         self.cursor = 0
         self.findings = result["findings"]
         self.cycle_findings = 0
-        self.observer_s = 0.0
         self.owned = {}
         self.s = DeadlineSession(exe, self.remaining)  # The default worker limits: no options.
         self.trace_offset = 0
@@ -612,9 +611,7 @@ class Soak:
     # Sampling
 
     def read(self):
-        start = time.perf_counter()
         tree = bench.process_tree(self.s.proc.pid)
-        self.observer_s += time.perf_counter() - start
         for pid, (role, _, _) in (tree or {}).items():
             if role == "worker" and pid not in self.owned:
                 self.owned[pid] = start_time(pid)
@@ -825,13 +822,14 @@ class Soak:
         summary = self.sampler.stop(starts)
         self.result["resources"] = summary
         self.result["peaks"] = peaks(summary)
-        self.result["observer_cost"] = {"passes": summary["passes"] + summary["failed_passes"],
-                                        "seconds": self.observer_s,
-                                        "mean_us": 1e6 * self.observer_s / max(1, summary["passes"])}
+        passes = summary["passes"] + summary["failed_passes"]
+        seconds = self.sampler.sample_seconds
+        self.result["observer_cost"] = {"passes": passes, "seconds": seconds,
+                                        "mean_us": 1e6 * seconds / max(1, passes)}
         if self.mover:
             final = bench.resources(self.s.proc.pid, cpus=True)
             self.result["final_resources"] = final
-            record = self.mover.session(self.s.proc.pid, final, summary, bench.worker_pids(trace))
+            record = self.mover.session(self.s.proc.pid, final, summary, logged=bench.worker_pids(trace))
             self.result["worker_cpu"] = record
             self.findings += [{"bound": "worker_cpu", "detail": p} for p in record["problems"]]
         try:
@@ -941,11 +939,11 @@ def main():
     parser.add_argument("--smoke", action="store_true",
                         help=f"cycles {SMOKE_CYCLES[0]} and {SMOKE_CYCLES[1]} only, without warmups or a build manifest")
     args = parser.parse_args()
-    problem = bench.worker_cpu_problem(args.cpu, args.worker_cpu)
+    args.exe = (ROOT / args.exe).resolve()
+    problem = bench.worker_cpu_problem(args.cpu, args.worker_cpu, [args.exe])
     if problem:
         parser.error(problem)
     os.chdir(ROOT)
-    args.exe = args.exe.resolve()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     affinity = bench.pin_cpu(args.cpu)
     mover = bench.WorkerCpu(args.worker_cpu, [args.exe]) if args.worker_cpu is not None else None

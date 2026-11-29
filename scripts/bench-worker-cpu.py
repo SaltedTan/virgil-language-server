@@ -14,7 +14,7 @@ worker onto CPU with sched_setaffinity, so that a replacement worker after a
 crash, a restart, or a retirement moves too. It writes `ready CPUS` once
 pinned, then one line per worker:
 
-    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS
+    moved SERVER WORKER THREADS CPU_BEFORE_MOVE_NS (upper bound read after migration)
     gone SERVER WORKER        (it exited before any thread could move)
     failed SERVER WORKER ERROR
 
@@ -91,7 +91,7 @@ class Mover:
 
     def move(self, server, worker):
         """Move every thread of {worker}, including threads it starts meanwhile."""
-        handled, moved, cpu_before_move = set(), 0, None
+        handled, moved = set(), 0
         while True:
             try:
                 tasks = {int(task) for task in self.listdir(f"/proc/{worker}/task")} - handled
@@ -99,10 +99,7 @@ class Mover:
                 tasks = set()
             if not tasks:
                 break
-            tasks = sorted(tasks)
-            if not handled:
-                cpu_before_move = self.cpu_time(worker)
-            for task in tasks:
+            for task in sorted(tasks):
                 try:
                     self.setaffinity(task, {self.cpu})
                 except ProcessLookupError:
@@ -114,8 +111,9 @@ class Mover:
                 handled.add(task)
         if not moved:
             return f"gone {server} {worker}"
+        cpu_before_move = self.cpu_time(worker)
         if cpu_before_move is None:
-            return f"failed {server} {worker} could not read worker CPU time before moving"
+            return f"failed {server} {worker} could not read worker CPU time after moving"
         return f"moved {server} {worker} {moved} {cpu_before_move}"
 
 
