@@ -76,13 +76,14 @@ Release archives and platform VSIX payloads that contain a `virgil-lsp` binary m
 
 `clients/vscode/` installs these packages from the npm registry with `npm ci`. Its `package-lock.json` is the record of exact versions: it pins the version and integrity hash of every package, including transitive ones, so dependency updates change it rather than this file. Nothing from these packages is committed or adapted. The Extension Host test also downloads a VS Code build from Microsoft into `clients/vscode/.vscode-test/` when it runs; it isn't committed or redistributed.
 
-Of the npm packages below, the extension package (VSIX) that [`npm run package`](clients/vscode/README.md#packaging) builds includes only the runtime packages, unmodified, each with its own license file: `License.txt` in the `vscode-*` packages, which also carry `thirdpartynotices.txt`, `LICENSE.md` in `minimatch` and `balanced-match`, and `LICENSE` in `brace-expansion` and `semver`. The VSIX also carries the repository's Apache License 2.0. Build tools, type declarations, and test tools aren't bundled. List a VSIX's files with `unzip -l` to check them.
+Of the npm packages below, the extension package (VSIX) that [`npm run package`](clients/vscode/README.md#packaging) builds includes only the runtime packages, unmodified, each with its own license file: `License.txt` in the `vscode-*` packages, which also carry `thirdpartynotices.txt`, `LICENSE.md` in `minimatch`, `@isaacs/nonrecursive-glob-match`, and `balanced-match`, and `LICENSE` in `brace-expansion` and `semver`. The VSIX also carries the repository's Apache License 2.0. Build tools, type declarations, and test tools aren't bundled. List a VSIX's files with `unzip -l` to check them.
 
 | Package | License | Use |
 | --- | --- | --- |
 | [`vscode-languageclient`](https://github.com/microsoft/vscode-languageserver-node) | MIT | Runtime: the LSP client |
 | `vscode-languageserver-protocol`, `vscode-languageserver-types`, `vscode-languageserver-textdocument`, `vscode-jsonrpc` | MIT | Runtime, through `vscode-languageclient` |
 | `minimatch` | BlueOak-1.0.0 | Runtime, through `vscode-languageclient` |
+| `@isaacs/nonrecursive-glob-match` | BlueOak-1.0.0 | Runtime, through `minimatch` |
 | `brace-expansion`, `balanced-match` | MIT | Runtime, through `minimatch` |
 | `semver` | ISC | Runtime, through `vscode-languageclient`; also used by `@vscode/test-electron` |
 | [`typescript`](https://github.com/microsoft/TypeScript), with its platform package `@typescript/typescript-<platform>` | Apache-2.0 | Build tool |

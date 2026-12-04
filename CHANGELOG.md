@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - For contributors, `scripts/bench-lsp.py`, `scripts/bench-memory-soak.py`, and `scripts/bench-tolerance.py` take `--worker-cpu N` with a native ELF server on Linux. It runs every analysis worker, including each replacement, on CPU N, while `--cpu auto` or a numeric `--cpu` pins the client and the server to a different CPU. A helper process on CPU N at nice 19, `scripts/bench-worker-cpu.py`, moves each worker's threads with `sched_setaffinity` about a millisecond after the worker starts. The capture records the worker CPU and each session's moves, and fails for missing moves, workers that used more than 5 ms of CPU time before their move, as the kernel had accounted it just before the move, or workers found on another CPU after that allowance or at session end. Without the option, workers run on the client's CPU as before. The performance budgets' reference environment, amended in [ADR-0016](docs/decisions/0016-performance-budgets.md#amendment-2026-11-29), is now `--cpu 12 --worker-cpu 14`, so the worker's collection after an analysis avoids sharing a CPU with the server's replies. The adopted targets still apply. ([Run](docs/benchmarks.md#run), [#643](https://github.com/SaltedTan/virgil-language-server/issues/643))
 
+### Changed
+
+- The VS Code extension updates `vscode-languageclient` from 11.0.1 to 12.0.0, keeping the VS Code minimum at 1.91.0. Version 12.0.0 moves the library to `minimatch` 11, which it uses to match the glob filters of file-operation, pull-diagnostic, and notebook registrations; this server makes none of those, so the extension behaves as before. The VSIX files gain one bundled package, `@isaacs/nonrecursive-glob-match`, which `minimatch` 11 depends on ([third-party notices](THIRD_PARTY_NOTICES.md#vs-code-client-npm)).
+
 ## [1.0.0] - 2026-11-29
 
 ### Changed
