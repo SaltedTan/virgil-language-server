@@ -841,9 +841,9 @@ def test_discovery_overflow(t: Tester) {
 	w.initialize(params);
 	w.refresh();
 	t.asserti(1, warnings.count);
-	t.assert_string(Strings.format3(
-		"automatic project discovery reached the directory entry limit (%d) while scanning %s and skipped some directories; the project files it finds stay loaded, and opening a file still loads its nearest project file while fewer than %d are loaded",
-		ProjectLimits.MAX_VISITS, wide, w.MAX_CONFIGS), warnings.last);
+	t.assert_string(Strings.format2(
+		"automatic project discovery reached the directory entry limit (%d) while scanning %s and skipped some directories; the project files it finds stay loaded, and opening a file still looks for its nearest project file",
+		ProjectLimits.MAX_VISITS, wide), warnings.last);
 	t.asserti(0, configs.calls);
 	w.refresh();
 	t.asserti(1, warnings.count);
@@ -872,9 +872,9 @@ def test_discovery_depth(t: Tester) {
 	t.asserti(1, configs.paths.length);
 	if (configs.paths.length == 1) t.assert_string(within, configs.paths[0]);
 	t.asserti(1, warnings.count);
-	t.assert_string(Strings.format3(
-		"automatic project discovery reached the directory depth limit (%d) while scanning %s and skipped some directories; the project files it finds stay loaded, and opening a file still loads its nearest project file while fewer than %d are loaded",
-		ProjectLimits.MAX_DEPTH, base, w.MAX_CONFIGS), warnings.last);
+	t.assert_string(Strings.format2(
+		"automatic project discovery reached the directory depth limit (%d) while scanning %s and skipped some directories; the project files it finds stay loaded, and opening a file still looks for its nearest project file",
+		ProjectLimits.MAX_DEPTH, base), warnings.last);
 	w.watched(below);
 	t.asserti(1, configs.paths.length);
 	t.assert_string(below, w.nearest(ProjectFiles.join(deepest, "d/A.v3")));

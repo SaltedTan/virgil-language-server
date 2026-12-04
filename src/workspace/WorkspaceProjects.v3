@@ -141,12 +141,12 @@ class WorkspaceProjects(store: DocumentStore) {
 		roots.put(path);
 	}
 	// Warns once that discovery reached {limit}, naming the workspace folder
-	// being scanned, if any. {more} selects the entry and depth ending.
+	// being scanned, if any. {more} selects the ending about the nearest-file lookup.
 	private def discoveryLimit(limit: string, count: int, more: bool) {
 		if (!scanWarned && warn != null) {
 			var b = StringBuilder.new().put2("automatic project discovery reached the %s limit (%d)", limit, count);
 			if (scanRoot != null) b.put1(" while scanning %s", scanRoot);
-			if (more) b.put1(" and skipped some directories; the project files it finds stay loaded, and opening a file still loads its nearest project file while fewer than %d are loaded", MAX_CONFIGS);
+			if (more) b.puts(" and skipped some directories; the project files it finds stay loaded, and opening a file still looks for its nearest project file");
 			else b.puts("; project files already loaded stay in use, and further project files are not loaded");
 			warn(b.extract());
 		}
