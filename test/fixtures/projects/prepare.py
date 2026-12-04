@@ -712,6 +712,17 @@ other.mkdir(exist_ok=True)
     encoding="utf-8",
 )
 (other / "B.v3").write_text("def b = 1;\n", encoding="utf-8")
+# ProjectExpansionTest's discovery_config_limit scans one project file too many:
+# the workspace holds 128 project files in sibling directories, and discovery
+# stops at the 129th.
+max_configs = 128
+discovery_configs = root / "discovery-configs"
+if discovery_configs.exists():
+    shutil.rmtree(discovery_configs)
+for index in range(max_configs + 1):
+    directory = discovery_configs / f"d{index:03d}"
+    directory.mkdir(parents=True)
+    (directory / ".virgil-lsp.json").write_text('{"version":1,"projects":[]}', encoding="utf-8")
 
 special_fifo = root / "safe" / "fifo.v3"
 if not special_fifo.exists():

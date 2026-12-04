@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The VS Code extension updates `vscode-languageclient` from 11.0.1 to 12.0.0, keeping the VS Code minimum at 1.91.0. Version 12.0.0 moves the library to `minimatch` 11, which it uses to match the glob filters of file-operation, pull-diagnostic, and notebook registrations; this server makes none of those, so the extension behaves as before. The VSIX files gain one bundled package, `@isaacs/nonrecursive-glob-match`, which `minimatch` 11 depends on ([third-party notices](THIRD_PARTY_NOTICES.md#vs-code-client-npm)).
+- The warning for workspace project discovery stopping at a limit now names the limit and the workspace folder, and says what still works: `automatic project discovery stopped at the directory entry limit (10000) in <folder>; project files already found stay loaded, and opening a file still loads its nearest project file`. It names the depth limit (64) or the project file limit (128) in the same way. Before, it named neither and read like a failure ([#632](https://github.com/SaltedTan/virgil-language-server/issues/632)).
 
 ## [1.0.0] - 2026-11-29
 

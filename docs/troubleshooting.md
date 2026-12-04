@@ -91,6 +91,24 @@ Syntax errors and the outline work in any open `.v3` file. Type errors, definiti
 
 Without a `.virgil-lsp.json` that selects it, a file stays in [single-file mode](configuration.md#without-a-project-file): syntax errors, the outline, folding and selection ranges, and keyword completion only. The first time that happens in a session, the server logs `virgil-lsp: warning: Without a project file selecting this document, semantic features are limited; using single-file mode.` A project must select the file through its `sources` or `dependencies`, and the server looks first in the nearest `.virgil-lsp.json` in the file's directory or above it. Add a project file, or add the file to a project's `sources` ([Configuration](configuration.md)).
 
+### Project discovery stopped at a limit
+
+On first use, the server scans each workspace folder for project files within three bounds: 10,000 directory entries and depth 64 for each folder, and 128 project files in all. When a scan reaches one of them, the server logs one warning that names the limit and the workspace folder whose scan stopped:
+
+```text
+virgil-lsp: warning: automatic project discovery stopped at the directory entry limit (10000) in <workspace folder>; project files already found stay loaded, and opening a file still loads its nearest project file
+```
+
+This is a bound on automatic discovery, not an error in your project. Project files found before the limit stay loaded. A project file that the scan missed is still loaded when you open a file that it governs, because the server then looks for the nearest `.virgil-lsp.json` in the file's directory and above it, up to the workspace folder. The warning for the depth limit says `directory depth limit (64)` instead.
+
+At the limit of 128 project files, the warning ends differently, and has no folder if the limit was reached outside a scan, as when opening a file:
+
+```text
+virgil-lsp: warning: automatic project discovery stopped at the project file limit (128) in <workspace folder>; project files already loaded stay in use, and further project files are not loaded
+```
+
+Then a file whose nearest project file isn't loaded stays in [single-file mode](configuration.md#without-a-project-file). Open a narrower workspace folder, so that the scan finds fewer project files ([Workspace folders and active projects](configuration.md#workspace-folders-and-active-projects)).
+
 ### Too much open text
 
 The server keeps the text of open documents in a shared budget of 1 MiB, which also counts some metadata for each document. An open or an edit that would exceed it is rejected: the server keeps the document as it was, or doesn't open it, and logs this warning. For the first such rejection, the editor also shows the message after the `virgil-lsp: warning:` prefix. Later rejections are only logged, until closing a document or a shorter full-text edit frees capacity; the next rejection after that shows the message again:
