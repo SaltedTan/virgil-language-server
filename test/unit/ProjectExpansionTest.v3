@@ -842,7 +842,7 @@ def test_discovery_overflow(t: Tester) {
 	w.refresh();
 	t.asserti(1, warnings.count);
 	t.assert_string(Strings.format2(
-		"automatic project discovery reached the directory entry limit (%d) while scanning %s and skipped some directories; the project files it finds stay loaded, and opening a file still looks for its nearest project file",
+		"automatic project discovery reached the directory entry limit (%d) while scanning %s and did not search all of it; the project files it finds stay loaded, and opening a file still looks for its nearest project file",
 		ProjectLimits.MAX_VISITS, wide), warnings.last);
 	t.asserti(0, configs.calls);
 	w.refresh();
@@ -873,7 +873,7 @@ def test_discovery_depth(t: Tester) {
 	if (configs.paths.length == 1) t.assert_string(within, configs.paths[0]);
 	t.asserti(1, warnings.count);
 	t.assert_string(Strings.format2(
-		"automatic project discovery reached the directory depth limit (%d) while scanning %s and skipped some directories; the project files it finds stay loaded, and opening a file still looks for its nearest project file",
+		"automatic project discovery reached the directory depth limit (%d) while scanning %s and did not search all of it; the project files it finds stay loaded, and opening a file still looks for its nearest project file",
 		ProjectLimits.MAX_DEPTH, base), warnings.last);
 	w.watched(below);
 	t.asserti(1, configs.paths.length);
