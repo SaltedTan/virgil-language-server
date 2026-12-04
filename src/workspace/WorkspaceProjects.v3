@@ -77,6 +77,7 @@ class WorkspaceProjects(store: DocumentStore) {
 	private var nextRevision: int;
 	private var scanEntries: int;
 	private var scanWarned: bool;
+	private var scanRoot: string;	// the workspace folder being scanned, if any
 	private var singleFileWarned: bool;
 
 	// Called with initialize's params once they are known to be an object. Any
@@ -139,15 +140,34 @@ class WorkspaceProjects(store: DocumentStore) {
 		for (i < roots.length) { if (Strings.equal(roots[i], path)) return; }
 		roots.put(path);
 	}
-	private def discoveryLimit() {
-		if (!scanWarned && warn != null) warn("workspace project discovery limit exceeded; open documents still discover their nearest project file");
+	// Warns once that discovery reached {limit}, naming the workspace folder
+	// being scanned, if any. {more} selects the ending that describes the incomplete search.
+	private def discoveryLimit(limit: string, count: int, more: bool) {
+		if (!scanWarned && warn != null) {
+			var b = StringBuilder.new().put2("automatic project discovery reached the %s limit (%d)", limit, count);
+			if (scanRoot != null) b.put1(" while scanning %s", scanRoot);
+			if (more) b.puts(" and did not search all of it; project files already loaded stay in use, and opening a file still looks for its nearest project file");
+			else b.puts("; project files already loaded stay in use, and further project files are not loaded");
+			warn(b.extract());
+		}
 		scanWarned = true;
 	}
+	private def entryLimit() { discoveryLimit("directory entry", ProjectLimits.MAX_VISITS, true); }
+	private def depthLimit() { discoveryLimit("directory depth", ProjectLimits.MAX_DEPTH, true); }
+	private def configLimit() { discoveryLimit("project file", MAX_CONFIGS, false); }
+	// Scans the workspace folder {root}, which a limit's warning names.
+	private def scan(root: string) {
+		scanRoot = root;
+		discover(root, 0);
+		scanRoot = null;
+	}
 	private def discover(dir: string, depth: int) {
-		if (scanEntries >= ProjectLimits.MAX_VISITS || depth > ProjectLimits.MAX_DEPTH || configs.length >= MAX_CONFIGS) { discoveryLimit(); return; }
+		if (scanEntries >= ProjectLimits.MAX_VISITS) { entryLimit(); return; }
+		if (depth > ProjectLimits.MAX_DEPTH) { depthLimit(); return; }
+		if (configs.length >= MAX_CONFIGS) { configLimit(); return; }
 		var listing = ProjectFiles.list(dir, ProjectLimits.MAX_VISITS - scanEntries);
 		scanEntries += listing.examined;
-		if (listing.overflow) { discoveryLimit(); return; }
+		if (listing.overflow) { entryLimit(); return; }
 		if (listing.names == null) {
 			if (warn != null) warn(Strings.format1("cannot enumerate workspace project discovery directory: %s", dir));
 			return;
@@ -375,7 +395,7 @@ class WorkspaceProjects(store: DocumentStore) {
 		if (!discovered) return;
 		for (i < fresh.length) {
 			scanEntries = 0;
-			discover(fresh[i], 0);
+			scan(fresh[i]);
 		}
 	}
 	// The deepest workspace folder containing {path}, or null.
@@ -406,7 +426,7 @@ class WorkspaceProjects(store: DocumentStore) {
 		}
 		if (!discovered) {
 			discovered = true;
-			for (root in folders) discover(root, 0);
+			for (root in folders) scan(root);
 		}
 		for (i < configs.length) update(configs[i], preflight);
 		for (i < configs.length) { if (configs[i].capacityRejected) update(configs[i], false); }
@@ -416,7 +436,7 @@ class WorkspaceProjects(store: DocumentStore) {
 		for (i < configs.length) {
 			if (Strings.equal(configs[i].path, path)) { update(configs[i], false); return configs[i]; }
 		}
-		if (configs.length >= MAX_CONFIGS) { discoveryLimit(); return null; }
+		if (configs.length >= MAX_CONFIGS) { configLimit(); return null; }
 		var config = WorkspaceConfig.new(path);
 		configs.put(config);
 		update(config, false);
