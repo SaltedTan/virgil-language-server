@@ -93,7 +93,7 @@ Without a `.virgil-lsp.json` that selects it, a file stays in [single-file mode]
 
 ### Project discovery reached a limit
 
-On first use, the server scans the workspace folders for project files within three bounds: 10,000 directory entries in all across the workspace folders of the first scan, depth 64 below each folder, and 128 loaded project files. A workspace folder added after that first scan is scanned with 10,000 entries of its own. When a scan reaches a bound, the server logs one warning that names the limit and the workspace folder it was scanning; at the entry limit, the folders scanned before that one count toward the same 10,000:
+On first use, the server scans the workspace folders for project files within three bounds: 10,000 directory entries in all across the workspace folders of the first scan, depth 64 below each folder, and 128 loaded project files. A workspace folder added after that first scan is scanned with 10,000 entries of its own. When a scan reaches a bound, the server logs one warning that names the limit and the workspace folder it was scanning; at the entry limit during the first scan, the folders scanned before that one count toward the same 10,000:
 
 ```text
 virgil-lsp: warning: automatic project discovery reached the directory entry limit (10000) while scanning <workspace folder> and did not search all of it; project files already loaded stay in use, and opening a file still looks for its nearest project file
