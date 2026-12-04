@@ -91,20 +91,20 @@ Syntax errors and the outline work in any open `.v3` file. Type errors, definiti
 
 Without a `.virgil-lsp.json` that selects it, a file stays in [single-file mode](configuration.md#without-a-project-file): syntax errors, the outline, folding and selection ranges, and keyword completion only. The first time that happens in a session, the server logs `virgil-lsp: warning: Without a project file selecting this document, semantic features are limited; using single-file mode.` A project must select the file through its `sources` or `dependencies`, and the server looks first in the nearest `.virgil-lsp.json` in the file's directory or above it. Add a project file, or add the file to a project's `sources` ([Configuration](configuration.md)).
 
-### Project discovery stopped at a limit
+### Project discovery reached a limit
 
-On first use, the server scans the workspace folders for project files within three bounds: 10,000 directory entries in all across the folders it scans at startup, depth 64 below each folder, and 128 loaded project files. A workspace folder added later is scanned with 10,000 entries of its own. When a scan reaches a bound, the server logs one warning that names the limit and the workspace folder it was scanning when it stopped; at the entry limit, the folders scanned before that one count toward the same 10,000:
+On first use, the server scans the workspace folders for project files within three bounds: 10,000 directory entries in all across the folders it scans at startup, depth 64 below each folder, and 128 loaded project files. A workspace folder added later is scanned with 10,000 entries of its own. When a scan reaches a bound, the server logs one warning that names the limit and the workspace folder it was scanning; at the entry limit, the folders scanned before that one count toward the same 10,000:
 
 ```text
-virgil-lsp: warning: automatic project discovery stopped at the directory entry limit (10000) while scanning <workspace folder>; project files already found stay loaded, and opening a file still loads its nearest project file while fewer than 128 are loaded
+virgil-lsp: warning: automatic project discovery reached the directory entry limit (10000) while scanning <workspace folder> and skipped some directories; the project files it finds stay loaded, and opening a file still loads its nearest project file while fewer than 128 are loaded
 ```
 
-This is a bound on automatic discovery, not an error in your project. Project files found before the limit stay loaded. A project file that the scan missed is still loaded when you open a file that it governs, as long as fewer than 128 project files are loaded, because the server then looks for the nearest `.virgil-lsp.json` in the file's directory and above it, up to the workspace folder. The warning for the depth limit says `directory depth limit (64)` instead.
+This is a bound on automatic discovery, not an error in your project. At the entry and depth limits the scan skips the directories beyond the limit and continues with the rest, so project files elsewhere in the folder are still found. Project files that the scan finds stay loaded. A project file that the scan missed is still loaded when you open a file that it governs, as long as fewer than 128 project files are loaded, because the server then looks for the nearest `.virgil-lsp.json` in the file's directory and above it, up to the workspace folder. The warning for the depth limit says `directory depth limit (64)` instead.
 
 At the limit of 128 project files, the warning ends differently, and has no folder if the limit was reached outside a scan, as when opening a file:
 
 ```text
-virgil-lsp: warning: automatic project discovery stopped at the project file limit (128) while scanning <workspace folder>; project files already loaded stay in use, and further project files are not loaded
+virgil-lsp: warning: automatic project discovery reached the project file limit (128) while scanning <workspace folder>; project files already loaded stay in use, and further project files are not loaded
 ```
 
 Then a file whose nearest project file isn't loaded stays in [single-file mode](configuration.md#without-a-project-file). Open a narrower workspace folder, so that the scan finds fewer project files ([Workspace folders and active projects](configuration.md#workspace-folders-and-active-projects)).
