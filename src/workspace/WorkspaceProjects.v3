@@ -141,14 +141,13 @@ class WorkspaceProjects(store: DocumentStore) {
 		roots.put(path);
 	}
 	// Warns once that discovery stopped at {limit}, naming the workspace folder
-	// whose scan reached it, if a scan is running. {more} says whether opening
-	// a document can still load a project file: not at the project-file limit.
+	// being scanned when it stopped, if any. {more} selects the entry and depth ending.
 	private def discoveryLimit(limit: string, count: int, more: bool) {
 		if (!scanWarned && warn != null) {
 			var b = StringBuilder.new().put2("automatic project discovery stopped at the %s limit (%d)", limit, count);
-			if (scanRoot != null) b.put1(" in %s", scanRoot);
-			b.puts(if(more, "; project files already found stay loaded, and opening a file still loads its nearest project file",
-				"; project files already loaded stay in use, and further project files are not loaded"));
+			if (scanRoot != null) b.put1(" while scanning %s", scanRoot);
+			if (more) b.put1("; project files already found stay loaded, and opening a file still loads its nearest project file while fewer than %d are loaded", MAX_CONFIGS);
+			else b.puts("; project files already loaded stay in use, and further project files are not loaded");
 			warn(b.extract());
 		}
 		scanWarned = true;

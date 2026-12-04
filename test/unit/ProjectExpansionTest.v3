@@ -37,6 +37,7 @@ def X = [
 	T("WorkspaceProjects:discovery_overflow", test_discovery_overflow),
 	T("WorkspaceProjects:discovery_depth", test_discovery_depth),
 	T("WorkspaceProjects:discovery_config_limit", test_discovery_config_limit),
+	T("WorkspaceProjects:discovery_root_config_limit", test_discovery_root_config_limit),
 	T("WorkspaceProjects:snapshot_budget", test_snapshot_budget),
 	T("WorkspaceProjects:rename_snapshot_budget", test_rename_snapshot_budget),
 	T("WorkspaceProjects:snapshot_admission_order", test_snapshot_admission_order),
@@ -837,9 +838,9 @@ def test_discovery_overflow(t: Tester) {
 	w.initialize(params);
 	w.refresh();
 	t.asserti(1, warnings.count);
-	t.assert_string(Strings.format2(
-		"automatic project discovery stopped at the directory entry limit (%d) in %s; project files already found stay loaded, and opening a file still loads its nearest project file",
-		ProjectLimits.MAX_VISITS, wide), warnings.last);
+	t.assert_string(Strings.format3(
+		"automatic project discovery stopped at the directory entry limit (%d) while scanning %s; project files already found stay loaded, and opening a file still loads its nearest project file while fewer than %d are loaded",
+		ProjectLimits.MAX_VISITS, wide, w.MAX_CONFIGS), warnings.last);
 	t.asserti(0, configs.calls);
 	w.refresh();
 	t.asserti(1, warnings.count);
@@ -868,9 +869,9 @@ def test_discovery_depth(t: Tester) {
 	t.asserti(1, configs.paths.length);
 	if (configs.paths.length == 1) t.assert_string(within, configs.paths[0]);
 	t.asserti(1, warnings.count);
-	t.assert_string(Strings.format2(
-		"automatic project discovery stopped at the directory depth limit (%d) in %s; project files already found stay loaded, and opening a file still loads its nearest project file",
-		ProjectLimits.MAX_DEPTH, base), warnings.last);
+	t.assert_string(Strings.format3(
+		"automatic project discovery stopped at the directory depth limit (%d) while scanning %s; project files already found stay loaded, and opening a file still loads its nearest project file while fewer than %d are loaded",
+		ProjectLimits.MAX_DEPTH, base, w.MAX_CONFIGS), warnings.last);
 	w.watched(below);
 	t.asserti(1, configs.paths.length);
 	t.assert_string(below, w.nearest(ProjectFiles.join(deepest, "d/A.v3")));
@@ -880,16 +881,26 @@ def test_discovery_depth(t: Tester) {
 // naming the workspace folder and the project-file limit.
 def test_discovery_config_limit(t: Tester) {
 	var base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "project-fixtures/discovery-configs");
+	check_discovery_config_limit(t, base);
+}
+def test_discovery_root_config_limit(t: Tester) {
+	var base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "project-fixtures/discovery-root-config");
+	var configs = check_discovery_config_limit(t, base);
+	var rootConfig = ProjectFiles.join(base, ".virgil-lsp.json");
+	for (i < configs.paths.length) t.assert(!Strings.equal(rootConfig, configs.paths[i]), "discovery did not load the root project file");
+}
+def check_discovery_config_limit(t: Tester, base: string) -> ProjectConfigPaths {
 	var w = WorkspaceProjects.new(DocumentStore.new(null, DocumentLimits.MAX_BYTES));
-	var warnings = ProjectWarningRecorder.new(), configs = ProjectConfigRecorder.new();
+	var warnings = ProjectWarningRecorder.new(), configs = ProjectConfigPaths.new();
 	w.warn = warnings.warn; w.onConfig = configs.update;
 	w.initialize(workspaceParams(base));
 	w.refresh();
 	t.asserti(1, warnings.count);
 	t.assert_string(Strings.format2(
-		"automatic project discovery stopped at the project file limit (%d) in %s; project files already loaded stay in use, and further project files are not loaded",
+		"automatic project discovery stopped at the project file limit (%d) while scanning %s; project files already loaded stay in use, and further project files are not loaded",
 		w.MAX_CONFIGS, base), warnings.last);
-	t.asserti(w.MAX_CONFIGS, configs.calls);
+	t.asserti(w.MAX_CONFIGS, configs.paths.length);
+	return configs;
 }
 def foldersParams(roots: Array<string>) -> HashMap<string, JsonValue> {
 	var params = Strings.newMap<JsonValue>(), folders = Array<JsonValue>.new(roots.length);

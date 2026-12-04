@@ -716,13 +716,19 @@ other.mkdir(exist_ok=True)
 # the workspace holds 128 project files in sibling directories, and discovery
 # stops at the 129th.
 max_configs = 128
-discovery_configs = root / "discovery-configs"
-if discovery_configs.exists():
-    shutil.rmtree(discovery_configs)
-for index in range(max_configs + 1):
-    directory = discovery_configs / f"d{index:03d}"
-    directory.mkdir(parents=True)
-    (directory / ".virgil-lsp.json").write_text('{"version":1,"projects":[]}', encoding="utf-8")
+empty_config = '{"version":1,"projects":[]}'
+for case, prefix, count in [
+    ("discovery-configs", "d", max_configs + 1),
+    ("discovery-root-config", "-", max_configs),
+]:
+    discovery_configs = root / case
+    if discovery_configs.exists():
+        shutil.rmtree(discovery_configs)
+    for index in range(count):
+        directory = discovery_configs / f"{prefix}{index:03d}"
+        directory.mkdir(parents=True)
+        (directory / ".virgil-lsp.json").write_text(empty_config, encoding="utf-8")
+(root / "discovery-root-config" / ".virgil-lsp.json").write_text(empty_config, encoding="utf-8")
 
 special_fifo = root / "safe" / "fifo.v3"
 if not special_fifo.exists():

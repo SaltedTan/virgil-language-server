@@ -93,18 +93,18 @@ Without a `.virgil-lsp.json` that selects it, a file stays in [single-file mode]
 
 ### Project discovery stopped at a limit
 
-On first use, the server scans each workspace folder for project files within three bounds: 10,000 directory entries and depth 64 for each folder, and 128 project files in all. When a scan reaches one of them, the server logs one warning that names the limit and the workspace folder whose scan stopped:
+On first use, the server scans the workspace folders for project files within three bounds: 10,000 directory entries in all across the folders it scans at startup, depth 64 below each folder, and 128 loaded project files. A workspace folder added later is scanned with 10,000 entries of its own. When a scan reaches a bound, the server logs one warning that names the limit and the workspace folder it was scanning when it stopped; at the entry limit, the folders scanned before that one count toward the same 10,000:
 
 ```text
-virgil-lsp: warning: automatic project discovery stopped at the directory entry limit (10000) in <workspace folder>; project files already found stay loaded, and opening a file still loads its nearest project file
+virgil-lsp: warning: automatic project discovery stopped at the directory entry limit (10000) while scanning <workspace folder>; project files already found stay loaded, and opening a file still loads its nearest project file while fewer than 128 are loaded
 ```
 
-This is a bound on automatic discovery, not an error in your project. Project files found before the limit stay loaded. A project file that the scan missed is still loaded when you open a file that it governs, because the server then looks for the nearest `.virgil-lsp.json` in the file's directory and above it, up to the workspace folder. The warning for the depth limit says `directory depth limit (64)` instead.
+This is a bound on automatic discovery, not an error in your project. Project files found before the limit stay loaded. A project file that the scan missed is still loaded when you open a file that it governs, as long as fewer than 128 project files are loaded, because the server then looks for the nearest `.virgil-lsp.json` in the file's directory and above it, up to the workspace folder. The warning for the depth limit says `directory depth limit (64)` instead.
 
 At the limit of 128 project files, the warning ends differently, and has no folder if the limit was reached outside a scan, as when opening a file:
 
 ```text
-virgil-lsp: warning: automatic project discovery stopped at the project file limit (128) in <workspace folder>; project files already loaded stay in use, and further project files are not loaded
+virgil-lsp: warning: automatic project discovery stopped at the project file limit (128) while scanning <workspace folder>; project files already loaded stay in use, and further project files are not loaded
 ```
 
 Then a file whose nearest project file isn't loaded stays in [single-file mode](configuration.md#without-a-project-file). Open a narrower workspace folder, so that the scan finds fewer project files ([Workspace folders and active projects](configuration.md#workspace-folders-and-active-projects)).
