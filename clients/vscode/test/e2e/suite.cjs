@@ -1074,19 +1074,24 @@ async function projectFileOnDisk(failures, bad, words) {
 }
 
 // At the output channel's Trace log level, the channel records the LSP
-// messages. The test sets the level as the Output view's log level menu does,
-// on the channel that VS Code names after the extension and its log file. The
-// menu's commands end in the level's number. VS Code registers these commands
-// in OutputContribution at LifecyclePhase.Restored, which a fast launch such as
-// workspace-recovery can beat, so wait until both are registered.
+// messages. The test sets the level as the Output view's menus do: one command
+// shows the extension's channel, and one sets the level of the shown channel
+// and ends in the level's number. The show command ends in the channel's ID,
+// which is the extension's ID and then the channel's name through VS Code
+// 1.107, and the name of the channel's log file from 1.108. VS Code registers
+// the show command with the channel, which 1.91 does only once the channel's
+// log file exists, checking each second, and the level commands in
+// OutputContribution at LifecyclePhase.Restored. A fast launch such as
+// workspace-recovery can beat both, so wait until both are registered.
 async function level(value, timeout) {
-  const switchCommand = 'workbench.output.action.switchBetweenOutputs';
+  const names = [CHANNEL_LOG, path.basename(CHANNEL_LOG, '.log')];
+  const showCommands = names.map((name) => `workbench.action.output.show.${EXTENSION_ID}.${name}`);
   const levelCommand = `workbench.action.output.activeOutputLogLevel.${value}`;
-  await waitFor(`the output-channel commands (${switchCommand}, ${levelCommand})`, async () => {
+  const showCommand = await waitFor(`the output-channel commands (${showCommands.join(' or ')}, ${levelCommand})`, async () => {
     const commands = await vscode.commands.getCommands();
-    return commands.includes(switchCommand) && commands.includes(levelCommand);
+    return commands.includes(levelCommand) && showCommands.find((command) => commands.includes(command));
   }, timeout);
-  await vscode.commands.executeCommand(switchCommand, `${EXTENSION_ID}.${CHANNEL_LOG}`);
+  await vscode.commands.executeCommand(showCommand);
   await vscode.commands.executeCommand(levelCommand);
 }
 

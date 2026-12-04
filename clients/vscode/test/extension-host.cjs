@@ -261,33 +261,57 @@ test('the retry evidence is the main log\'s unresponsive window or gone renderer
   assert.equal(windowError(path.join(root, 'missing')), undefined);
 });
 
-test('suite.cjs level waits until VS Code registers both output-channel commands before executing them', async () => {
-  const switchCommand = 'workbench.output.action.switchBetweenOutputs';
+// The fake registers nothing for two polls, then the level command, and then
+// the show command of {channel}, and records the commands that level executes.
+function outputCommands(channel) {
+  const showCommand = `workbench.action.output.show.${channel}`;
   const levelCommand = 'workbench.action.output.activeOutputLogLevel.1';
-  let polls = 0;
+  const fake = { polls: 0, executed: [], showCommand, levelCommand };
   let registered = [];
-  const executed = [];
-  const vscode = {
+  fake.vscode = {
     commands: {
       async getCommands() {
-        polls += 1;
-        if (polls === 3) registered = [switchCommand];
-        else if (polls >= 4) registered = [switchCommand, levelCommand];
+        fake.polls += 1;
+        if (fake.polls === 3) registered = [levelCommand];
+        else if (fake.polls >= 4) registered = [levelCommand, showCommand];
         return [...registered];
       },
       async executeCommand(command, ...args) {
         if (!registered.includes(command)) throw new Error(`command '${command}' not found`);
-        executed.push([command, ...args]);
+        fake.executed.push([command, ...args]);
       },
     },
   };
-  const { level } = fakes.load('suite.cjs', { vscode });
+  return fake;
+}
+
+test('suite.cjs level waits until VS Code registers both output-channel commands before executing them', async () => {
+  const fake = outputCommands('virgil-language-server.virgil-lsp-vscode.Virgil Language Server.log');
+  const { level } = fakes.load('suite.cjs', { vscode: fake.vscode });
   await level(1, 1000);
-  assert.equal(polls, 4);
-  assert.deepEqual(executed, [
-    [switchCommand, 'virgil-language-server.virgil-lsp-vscode.Virgil Language Server.log'],
-    [levelCommand],
-  ]);
+  assert.equal(fake.polls, 4);
+  assert.deepEqual(fake.executed, [[fake.showCommand], [fake.levelCommand]]);
+});
+
+test('suite.cjs level shows the channel under the ID that VS Code gives it through 1.107', async () => {
+  const fake = outputCommands('virgil-language-server.virgil-lsp-vscode.Virgil Language Server');
+  const { level } = fakes.load('suite.cjs', { vscode: fake.vscode });
+  await level(1, 1000);
+  assert.equal(fake.polls, 4);
+  assert.deepEqual(fake.executed, [[fake.showCommand], [fake.levelCommand]]);
+});
+
+test('suite.cjs level times out without calling executeCommand if only the level command registers', async () => {
+  const executed = [];
+  const vscode = {
+    commands: {
+      async getCommands() { return ['workbench.action.output.activeOutputLogLevel.1']; },
+      async executeCommand(command, ...args) { executed.push([command, ...args]); },
+    },
+  };
+  const { level } = fakes.load('suite.cjs', { vscode });
+  await assert.rejects(level(1, 60), /timed out waiting for the output-channel commands/);
+  assert.deepEqual(executed, []);
 });
 
 test('suite.cjs level times out without calling executeCommand if output-channel commands never register', async () => {
