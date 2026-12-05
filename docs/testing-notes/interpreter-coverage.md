@@ -123,10 +123,10 @@ The reached function and its callees are reported. The unreached `normalize` isn
 
 ### With the build's sources
 
-This passes the source list of the Makefile's `build/unit-tests` rule to the interpreter, with the arguments `make test-unit ARGS='ProjectExpansion:*'` would give the executable:
+This passes the source list of the Makefile's rule for a unit-test shard to the interpreter (every shard's rule lists every source, and without `-redef-field` `UnitShards` keeps every test), with the arguments `make test-unit ARGS='ProjectExpansion:*'` would give the executable:
 
 ```sh
-SRCS=$(make -s -n -B build/unit-tests | sed -n '/-program-name=unit-tests/{n;p;}')
+SRCS=$(make -s -n -B build/unit-tests | sed -n '/-program-name=unit-tests-0 /{n;p;}')
 $A -run -heap-size=200m -stack-size=2m -output="$SCRATCH" $SRCS 'ProjectExpansion:*'
 ```
 
