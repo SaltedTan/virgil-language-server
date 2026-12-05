@@ -1637,7 +1637,7 @@ def test_project_options(t: Tester) {
 def test_no_analysis(t: Tester) {
 	HostOs.ignoreSigpipe();
 	var supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	var s = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	var s = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
 	var sent = Vector<Array<byte>>.new();
 	s.sendNotification = fun (b: Array<byte>) { sent.put(b); };
 	var root = ProjectTestFiles.repository("test/fixtures/projects/two-file");

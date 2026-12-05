@@ -63,7 +63,7 @@ def GRID_DOC = "Reads cell i.\n\n\\- one";
 
 class HoverTestSession {
 	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
 	def store = server.documents;
 	var base: string;
 	// The responses received, in order.

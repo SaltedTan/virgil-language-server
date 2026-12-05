@@ -46,6 +46,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// analysis, an idle completion, once this long has passed since the last
 	// event that scheduled it and nothing else waits to start (ADR-0021).
 	def IDLE_COMPLETION_MS = 2000;
+	// The idle period in use: IDLE_COMPLETION_MS unless a test or the
+	// --idle-completion-ms option sets it, and 0 for no idle completion.
+	var idleCompletionMs = IDLE_COMPLETION_MS;
 	// Makes an automatic analysis that no request needs to be complete
 	// partial: it collects occurrences only for the open documents of its
 	// context (ADR-0021). Off until requests that read every file can wait for
@@ -141,7 +144,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			if (timeout < 0 || remaining < timeout) timeout = remaining;
 		}
 		for (i < idle.length) {
-			if (!idleReady(idle[i])) continue;
+			if (idleCompletionMs <= 0 || !idleReady(idle[i])) continue;
 			var remaining = idleRemaining(idle[i], now);
 			if (timeout < 0 || remaining < timeout) timeout = remaining;
 		}
@@ -381,13 +384,15 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	}
 	// The milliseconds until {ctx}'s idle period has passed, or 0.
 	private def idleRemaining(ctx: ProjectContext, now: int) -> int {
-		return Ints.max(0, ctx.scheduledMs + IDLE_COMPLETION_MS - now);
+		return Ints.max(0, ctx.scheduledMs + idleCompletionMs - now);
 	}
 	// The first context, in loadedContexts() order, of those in {idle} that
-	// are ready (idleReady) and whose idle period has passed, or null. Drops
-	// the contexts that no longer hold a partial snapshot: only another
-	// automatic analysis can give them one, and adds them again.
+	// are ready (idleReady) and whose idle period has passed, or null, and
+	// null whenever idle completion is off (idleCompletionMs is 0). Drops the
+	// contexts that no longer hold a partial snapshot: only another automatic
+	// analysis can give them one, and adds them again.
 	private def nextIdle(now: int) -> ProjectContext {
+		if (idleCompletionMs <= 0) return null;
 		var k = 0, first: ProjectContext;
 		for (i < idle.length) {
 			var ctx = idle[i];
