@@ -196,7 +196,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// snapshot or analysis is partial, and no context is chosen. Each is
 	// routed as whenAnalyzed routes a request that needs a complete analysis,
 	// except that a stale partial snapshot with nothing waiting or running
-	// gets an urgent complete analysis too. Every wait is registered before
+	// gets an urgent complete analysis too. A context whose completion
+	// failure is latched (ProjectContext.completionFailure) is not chosen:
+	// that failure counts as the request's failed completion, so the context
+	// gets no other complete analysis, and the request waits neither for it
+	// nor for its partial recovery. Every wait is registered before
 	// the next analysis starts, so that admission for one of these contexts
 	// cannot evict another's snapshot before its wait exists. {candidate}
 	// makes a listener for each context; whenAnalyzed describes how a
@@ -208,6 +212,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		if (partialAnalyses) reconcile();
 		var selected = Vector<ProjectContext>.new();
 		for (ctx in projects.loadedContexts()) {
+			if (ctx.completionFailure != null) continue;
 			if ((ctx.snapshot != null && !ctx.snapshot.complete) || pending(ctx)) selected.put(ctx);
 		}
 		if (selected.length == 0) return NO_LISTENERS;

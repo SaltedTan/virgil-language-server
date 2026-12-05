@@ -59,6 +59,7 @@ def X = [
 	T("LspSemanticDiagnostics:partial_failed_every_file_open", test_partial_failed_every_file_open),
 	T("LspSemanticDiagnostics:partial_failed_completion_rescheduled", test_partial_failed_completion_rescheduled),
 	T("LspSemanticDiagnostics:failed_waiter_refreshes_configuration", test_failed_waiter_refreshes_configuration),
+	T("LspSemanticDiagnostics:partial_failed_completion_workspace_symbols", test_partial_failed_completion_workspace_symbols),
 	()
 ];
 class SemanticTestSession {
@@ -1943,6 +1944,7 @@ class CompletionFailureSession(t: Tester) {
 	var warnings: int;	// window/showMessage
 	var nextId = 100;
 	var version = 1;
+	var immediate: bool;	// the last workspace/symbol request was answered at once
 	new() {
 		HostOs.ignoreSigpipe();
 		base = partialBase(t, Strings.format2("// %s\n%s", SyntheticAnalysisWorker.COLLECTED_TOO_LARGE, PARTIAL_C));
@@ -2002,6 +2004,21 @@ class CompletionFailureSession(t: Tester) {
 			.put3("\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":%d,\"character\":%d}", uri(name), line, character)
 			.put1("%s}}", rest).extract());
 		return id;
+	}
+	// Sends a workspace/symbol request for {query} and returns its id.
+	def symbols(query: string) -> int {
+		var id = nextId++;
+		var reply = server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"workspace/symbol\",\"params\":{\"query\":%s}}",
+			id, rendered(JsonValue.String(query))));
+		immediate = reply != null;
+		if (reply != null) receive(reply);
+		return id;
+	}
+	// The number of replies to {id}.
+	def replyCount(id: int) -> int {
+		var n = 0;
+		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) n++;
+		return n;
 	}
 	// The references to Shape from open A.v3, which read every file.
 	def references() -> int { return referencesIn("A.v3"); }
@@ -2211,4 +2228,57 @@ def test_failed_waiter_refreshes_configuration(t: Tester) {
 		s.server.close();
 		s.writeConfig(config);
 	}
+}
+// workspace/symbol and failed completions: a request that waits for a
+// completion that fails is answered once, with success, as soon as it fails,
+// and the partial recovery that follows doesn't make it wait again. Nor does
+// a later request wait, while the failure is latched, for that recovery or for
+// another complete analysis: it is answered at once and starts nothing. The
+// failed context contributes nothing, since its snapshot is partial. The next
+// edit clears the latch, and a request waits for a complete analysis again.
+def test_partial_failed_completion_workspace_symbols(t: Tester) {
+	var s = CompletionFailureSession.new(t), ctx = s.context();
+	var before = s.analyses();
+	s.edit(PARTIAL_A);
+	var id = s.symbols("a");
+	t.assertz(false, s.immediate);
+	var fds = Array<int>.new(4);
+	while (s.reply(id) == null && s.server.analyzing()) {
+		var count = s.supervisor.pollFds(fds, 0);
+		HostOs.poll(fds, count, s.server.pollTimeout());
+		s.server.onPoll();
+	}
+	noSymbols(t, s, id, "the request that waited");
+	t.asserti(before + 1, s.analyses());
+	t.assertz(true, latched(s));
+	t.assert(s.server.analyzing(), "the recovery follows");
+	var during = s.symbols("a");
+	t.assertz(true, s.immediate);
+	noSymbols(t, s, during, "a request during the recovery");
+	s.settle();
+	t.asserti(1, s.replyCount(id));
+	t.asserti(before + 2, s.analyses());
+	t.assert(ctx.snapshot != null && !ctx.snapshot.complete && s.current(), "the recovery's partial snapshot");
+	var after = s.symbols("a");
+	t.assertz(true, s.immediate);
+	noSymbols(t, s, after, "a request after the recovery");
+	t.assertz(false, s.server.analyzing());
+	t.asserti(before + 2, s.analyses());
+	t.assertz(true, latched(s));
+	// The next edit clears the latch, and the request waits again.
+	s.edit(PARTIAL_A);
+	var next = s.symbols("a");
+	t.assertz(false, s.immediate);
+	s.settle();
+	noSymbols(t, s, next, "the request after the edit");
+	t.asserti(1, s.replyCount(next));
+	t.assertz(true, latched(s));
+	s.server.close();
+}
+// Whether {id}'s only reply is a successful, empty SymbolInformation[].
+def noSymbols(t: Tester, s: CompletionFailureSession, id: int, what: string) {
+	var r = s.reply(id);
+	var result = if(r != null && r.has("result"), r["result"], JsonValue.Null);
+	t.assert(JsonValue.JArray.?(result) && JsonValue.JArray.!(result).v.length == 0, Strings.format1("%s: an empty result", what));
+	t.asserti(1, s.replyCount(id));
 }

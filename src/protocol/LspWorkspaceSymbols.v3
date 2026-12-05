@@ -4,14 +4,14 @@
 // workspace/symbol from the declaration sites in the complete snapshots that
 // loaded project contexts hold. A request first waits for a complete analysis
 // of each context whose snapshot is partial or that has an analysis waiting
-// or running while partial analyses are on
-// (LspSemanticDiagnostics.whenComplete), and then replies once, from the
-// snapshots the contexts hold then. It is answered at once when there is no
-// such context, and a project that has not been analyzed and has no pending
-// analysis contributes nothing. A file's symbols are returned only while
-// one of those snapshots still matches its text, and their container names
-// come from an outline of that text, parsed at most once per reply and within
-// a budget. See docs/architecture.md#workspace-symbols.
+// or running while partial analyses are on, unless its completion failure
+// is latched (LspSemanticDiagnostics.whenComplete), and then replies once,
+// from the snapshots the contexts hold then. It is answered at once when
+// there is no such context, and a project that has not been analyzed and has
+// no pending analysis contributes nothing. A file's symbols are returned
+// only while one of those snapshots still matches its text, and their
+// container names come from an outline of that text, parsed at most once per
+// reply and within a budget. See docs/architecture.md#workspace-symbols.
 class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 	// The most symbols a reply holds: the first matches in rank order.
 	def MAX_RESULTS = 1000;
