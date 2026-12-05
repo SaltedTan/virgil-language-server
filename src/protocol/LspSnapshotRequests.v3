@@ -134,6 +134,10 @@ class LspSnapshotRequest(lookup: (LspSnapshotPosition, int) -> (bool, JsonRpcRep
 class LspSnapshotWaiters(owner: LspSnapshotRequests) {
 	def requests = Vector<LspSnapshotRequest>.new();
 	var fired: bool;	// the analysis has ended
+	// Why the analysis failed, if it was a complete analysis of a context
+	// that partial analyses would not analyze completely, or null
+	// (LspSemanticDiagnostics.completes).
+	var failure: string;
 	// Called once the analysis completes, fails, or is dropped.
 	def analyzed() {
 		fired = true;
@@ -347,6 +351,12 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 				partialRefusal, everyFile, needsComplete));
 			return null;
 		}
+		// Until an event schedules the context again, its failed complete
+		// analysis is not tried again for a request.
+		if (needsComplete && ctx.completionFailure != null) {
+			reply(deliver, request.id, requestFailed(ctx.completionFailure));
+			return null;
+		}
 		// Join the waiters of the analysis this request waits for.
 		var candidate = LspSnapshotWaiters.new(this);
 		var waiters = whenAnalyzed(ctx, candidate, needsComplete);
@@ -404,10 +414,18 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			}
 			// The position refers to the text the request was made against.
 			var same = if(doc != null, doc.identity == r.identity, r.identity == null && store.diskStamp(r.uri) == r.disk);
+			if (!same) {
+				finish(r, reject(r.failure, if(r.failure != null, "the document changed while the rename request waited", "the document changed")));
+				continue;
+			}
+			// The complete analysis it waited for failed.
+			if (r.needsComplete && waiters.failure != null) {
+				finish(r, requestFailed(waiters.failure));
+				continue;
+			}
 			if (!active.has(r.uri)) active[r.uri] = projects.forDocument(r.uri).active;
-			finish(r, if(same, locate(r.lookup, r.failure, active[r.uri], r.uri, r.line, r.character, r.anchor,
-					r.partialRefusal, r.everyFile, r.needsComplete),
-				reject(r.failure, if(r.failure != null, "the document changed while the rename request waited", "the document changed"))));
+			finish(r, locate(r.lookup, r.failure, active[r.uri], r.uri, r.line, r.character, r.anchor,
+				r.partialRefusal, r.everyFile, r.needsComplete));
 		}
 		compact();
 	}
@@ -510,7 +528,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		if (!s.complete && (everyFile || !hasData(s, i))) {
 			var refusal = if(partialRefusal != null, partialRefusal(at));
 			if (refusal != null) return reject(failure, refusal);
-			if (needsComplete) return JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED, LspSnapshotReasons.INCOMPLETE));
+			if (needsComplete) return requestFailed(LspSnapshotReasons.INCOMPLETE);
 			return reject(failure, "the project's analysis has no occurrence data for the document");
 		}
 		var found = lookup(at, offset);
@@ -524,6 +542,11 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		}
 		return if(found.0, found.1,
 			reject(failure, "there is no renameable name at this position (an operator, literal, comment, or whitespace)"));
+	}
+	// RequestFailed with {reason}, whatever the method's failure policy, for a
+	// request that needed a complete analysis.
+	private def requestFailed(reason: string) -> JsonRpcReply {
+		return JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED, reason));
 	}
 	// {failure}'s reply for {reason}, or null if the method has no failure.
 	private def reject(failure: string -> JsonRpcReply, reason: string) -> JsonRpcReply {

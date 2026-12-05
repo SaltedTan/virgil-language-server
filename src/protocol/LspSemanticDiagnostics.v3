@@ -4,10 +4,14 @@
 // An automatic analysis the supervisor is running. Inputs keep bounded source
 // bytes until completion so the last-parseable cache can record exact inputs.
 // It is {complete} unless it selected files that leave out one of its
-// distinct paths (AnalysisSnapshot.complete).
-class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAnalysisInputs, complete: bool) {
+// distinct paths (AnalysisSnapshot.complete). It is a {completion} if it is
+// complete where a partial analysis would not be (LspSemanticDiagnostics.completes).
+class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAnalysisInputs, complete: bool,
+		completion: bool) {
 	// The listener of {LspSemanticDiagnostics.whenAnalyzed}, or null.
 	var listener: LspSnapshotWaiters;
+	// An event scheduled the context after this analysis started.
+	var rescheduled: bool;
 }
 // A context waiting to be analyzed once {due} (System.ticksMs) has passed. An
 // urgent wait stays due, whatever later changes schedule, and starts before
@@ -156,7 +160,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// rather than joining it; with nothing waiting or running, it schedules an
 	// urgent complete analysis if the context's snapshot is current and
 	// partial; and its demand analysis is complete. Otherwise a demand
-	// analysis is partial if partial analyses are on (partialAnalyses).
+	// analysis is partial if partial analyses are on (partialAnalyses). Its
+	// caller refuses a request that needs a complete analysis while the
+	// context's completion failure is latched (ProjectContext.completionFailure).
+	// The listener of a completion that fails gets its reason (LspSnapshotWaiters.failure).
 	// Starting any automatic analysis of the context clears the eviction, so a
 	// demand analysis that fails is not repeated until an event schedules the
 	// context again. A demand analysis compares open documents as any analysis
@@ -230,6 +237,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		var now = System.ticksMs(), due = now + if(debounce, DEBOUNCE_MS);
 		for (ctx in contexts) {
 			if (!ctx.config.current) continue;
+			// An event ends a latched completion failure, and one during an
+			// analysis keeps that analysis's failure from latching.
+			ctx.completionFailure = null;
+			if (running != null && running.context == ctx) running.rescheduled = true;
 			// A waiting analysis keeps its completeness, urgency, and listener,
 			// and captures the latest inputs when it starts.
 			var wait: LspSemanticWait;
@@ -271,40 +282,56 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			waiting = rest;
 			// This analysis recovers from any eviction, or fails to.
 			next.context.evicted = false;
-			start(next.context, next.complete);
-			if (running != null) running.listener = next.listener;
-			else finished(next.listener);
+			var failure = start(next.context, next.complete);
+			if (running != null) {
+				running.listener = next.listener;
+			} else {
+				if (next.listener != null) next.listener.failure = failure;
+				finished(next.listener);
+			}
 		}
 	}
 	// Starts an analysis of {ctx}, partial if partial analyses are on unless
-	// it must be {complete}.
-	private def start(ctx: ProjectContext, complete: bool) {
+	// it must be {complete}. Returns the reason if a completion
+	// ({completes}) failed to start, or null.
+	private def start(ctx: ProjectContext, complete: bool) -> string {
 		// A replaced configuration's context has a current successor.
-		if (!ctx.config.current || ctx.sources.length == 0) return;
+		if (!ctx.config.current || ctx.sources.length == 0) return null;
 		var keys = Array<string>.new(ctx.sources.length);
 		for (i < keys.length) {
 			keys[i] = ctx.sources[i].uri;
-			if (keys[i] == null) return failed(ctx, Strings.format1("cannot form a document URI for %s", ctx.sources[i].path));
+			if (keys[i] == null) return failed(ctx, Strings.format1("cannot form a document URI for %s", ctx.sources[i].path), false);
 		}
 		var prepareStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
 		var captured = LspAnalysisCapture.capture(store, keys, true);
-		if (captured.1 != null) return failed(ctx, captured.1);
+		if (captured.1 != null) return failed(ctx, captured.1, false);
 		var inputs = captured.0;
+		var open = if(partialAnalyses, openSources(inputs));
+		var selection = if(!complete, open), completion = completes(open, selection);
 		if (parser != null) {
 			var reason = inputs.substitute(store, ctx, projects.parseableText, parser);
-			if (reason != null) return failed(ctx, reason);
+			if (reason != null) return failed(ctx, reason, completion);
 		}
 		if (!projects.admitSnapshot(ctx, supervisor.snapshot, long.view(AnalysisWire.MAX_RESULT_ALLOCATION) + inputs.snapshotBytes)) {
-			return failed(ctx, "retained analysis snapshots exceed the workspace budget");
+			return failed(ctx, "retained analysis snapshots exceed the workspace budget", completion);
 		}
-		var selection = if(partialAnalyses && !complete, openSources(inputs));
 		if (BenchProbe.enabled) BenchProbe.server(0, "prepare_us", long.view(BenchProbe.now() - prepareStart));
 		var outcome = supervisor.begin(inputs.sources, ctx.definition.compilerArgs, ctx.definition.target,
 			AnalysisWire.WANT_OCCURRENCES, selection);
 		match (outcome) {
-			Failed(failure, reason) => failed(ctx, reason);
-			_ => running = LspSemanticRun.new(ctx, keys, inputs, selection == null);
+			Failed(failure, reason) => return failed(ctx, reason, completion);
+			_ => running = LspSemanticRun.new(ctx, keys, inputs, selection == null, completion);
 		}
+		return null;
+	}
+	// Whether an analysis with {selection}, where partial analyses select
+	// {open} (openSources, or null when they are off or select every distinct
+	// path), is a completion: a complete analysis of a context whose open
+	// documents cover fewer than its distinct paths. Only a completion's
+	// failure is latched, schedules a partial recovery, and fails the
+	// requests that waited for it with its reason (ADR-0021, section 7).
+	private def completes(open: Array<int>, selection: Array<int>) -> bool {
+		return open != null && selection == null;
 	}
 	// The selection of a partial analysis of {inputs}: the indexes, in
 	// increasing order, into the distinct paths of its sources
@@ -365,7 +392,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				publish(run, snapshot);
 				if (BenchProbe.enabled) BenchProbe.server(0, "complete_us", long.view(BenchProbe.now() - completeStart));
 			}
-			Failed(failure, reason) => failed(ctx, reason);
+			Failed(failure, reason) => {
+				failed(ctx, reason, run.completion && !run.rescheduled);
+				// Its waiters learn why, even when a newer event kept it from latching.
+				if (run.completion && run.listener != null) run.listener.failure = reason;
+			}
 			Pending => ;
 		}
 		finished(run.listener);
@@ -431,7 +462,30 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	private def discard(ctx: ProjectContext, snapshot: AnalysisSnapshot, why: string) {
 		log(info, Strings.format3("discarded analysis %d of project %s: %s", snapshot.generation, ctx.definition.name, why));
 	}
-	private def failed(ctx: ProjectContext, reason: string) {
+	// Reports the failure of an automatic analysis of {ctx}, and, if it was a
+	// {completion} that no event has scheduled {ctx} since it started, latches
+	// it (completionFailed). Returns {reason} for a completion, or null.
+	private def failed(ctx: ProjectContext, reason: string, completion: bool) -> string {
+		warnFailed(ctx, reason);
+		if (completion) completionFailed(ctx, reason);
+		return if(completion, reason);
+	}
+	// Latches {reason} for {ctx} until the next event schedules it
+	// (ProjectContext.completionFailure). If {ctx} then has no current
+	// snapshot, freed by admission or stale, it schedules one ordinary partial
+	// analysis at once, which publishes diagnostics and gives the open
+	// documents their data, and leaves the latch set. That recovery isn't a
+	// completion, so nothing follows if it fails.
+	private def completionFailed(ctx: ProjectContext, reason: string) {
+		if (!ctx.config.current) return;
+		ctx.completionFailure = reason;
+		if (ctx.snapshot != null && LspAnalysisCapture.current(store, ctx, ctx.snapshot)) return;
+		for (i < waiting.length) { if (waiting[i].context == ctx) return; }
+		var recovery = LspSemanticWait.new(ctx);
+		recovery.due = System.ticksMs();
+		waiting.put(recovery);
+	}
+	private def warnFailed(ctx: ProjectContext, reason: string) {
 		log(warn, Strings.format2("automatic analysis of project %s failed: %s; published diagnostics are kept", ctx.definition.name, reason));
 		if (failureReported) return;
 		failureReported = true;
