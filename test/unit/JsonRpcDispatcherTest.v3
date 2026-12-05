@@ -12,6 +12,7 @@ def X = [
 	T("JsonRpcDispatcher:unknown_notification", test_unknown_notification),
 	T("JsonRpcDispatcher:notification_not_answered", test_notification_not_answered),
 	T("JsonRpcDispatcher:kinds_are_separate", test_kinds_are_separate),
+	T("JsonRpcDispatcher:deferrable_request", test_deferrable_request),
 	T("JsonRpcDispatcher:parse_error", test_dispatch_parse_error),
 	T("JsonRpcDispatcher:too_many_values", test_dispatch_too_many_values),
 	T("JsonRpcDispatcher:invalid_request", test_dispatch_invalid_request),
@@ -166,6 +167,33 @@ def test_kinds_are_separate(t: Tester) {
 	expectError(t, d, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialized\"}", "1", JsonRpcErrorCode.METHOD_NOT_FOUND);
 	t.asserti(0, rec.requests);
 	t.asserti(0, rec.notifications);
+}
+
+// A deferrable handler's reply is returned unless it defers the request, and
+// registering another kind of handler for its method replaces it.
+class DeferringRecorder {
+	var defer: bool;
+	var requests: int;
+	def onRequest(r: JsonRpcMessage.Request) -> (bool, JsonRpcReply) {
+		requests++;
+		return (!defer, JsonRpcReply.Result(JsonValue.Int(7)));
+	}
+}
+def test_deferrable_request(t: Tester) {
+	var rec = DeferringRecorder.new(), d = JsonRpcDispatcher.new().onDeferrableRequest("workspace/symbol", rec.onRequest);
+	var request = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"workspace/symbol\",\"params\":{\"query\":\"\"}}";
+	expectReply(t, d, request, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":7}");
+	rec.defer = true;
+	expectReply(t, d, request, null);
+	t.asserti(2, rec.requests);
+	var other = DispatchRecorder.new();
+	d.onRequest("workspace/symbol", other.onRequest);
+	expectReply(t, d, request, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":42}");
+	t.asserti(2, rec.requests);
+	d.onDeferrableRequest("workspace/symbol", rec.onRequest);
+	expectReply(t, d, request, null);
+	t.asserti(3, rec.requests);
+	t.asserti(1, other.requests);
 }
 
 def test_dispatch_parse_error(t: Tester) {

@@ -16,6 +16,8 @@ type JsonRpcReply {
 // - A request gets exactly one response with its original ID: the handler's
 //   result or error, or MethodNotFound if no handler is registered. A deferred
 //   handler owns sending its response exactly once through its injected sink.
+//   A deferrable handler either returns its result or error, or defers the
+//   request and then owns its response as a deferred handler does.
 // - A notification never gets a response. Unknown notifications are ignored.
 // - An invalid payload gets a ParseError or InvalidRequest error response.
 // - A response from the client completes the server request it answers in
@@ -24,21 +26,31 @@ type JsonRpcReply {
 class JsonRpcDispatcher {
 	private def requestHandlers = Strings.newMap<JsonRpcMessage.Request -> JsonRpcReply>();
 	private def deferredHandlers = Strings.newMap<JsonRpcMessage.Request -> void>();
+	private def deferrableHandlers = Strings.newMap<JsonRpcMessage.Request -> (bool, JsonRpcReply)>();
 	private def notificationHandlers = Strings.newMap<JsonRpcMessage.Notification -> void>();
 	private var ignoredResponseHandler: string -> void;
 	// The requests the server has sent to the client. Send them with
 	// {pending.send}, so that their responses are matched.
 	def pending = JsonRpcPendingRequests.new();
 
-	// A method has one request handler, immediate or deferred: the last
-	// registered.
+	// A method has one request handler, immediate, deferred, or deferrable:
+	// the last registered.
 	def onRequest(method: string, handler: JsonRpcMessage.Request -> JsonRpcReply) -> this {
 		requestHandlers[method] = handler;
 		deferredHandlers.remove(method);
+		deferrableHandlers.remove(method);
 	}
 	def onDeferredRequest(method: string, handler: JsonRpcMessage.Request -> void) -> this {
 		deferredHandlers[method] = handler;
 		requestHandlers.remove(method);
+		deferrableHandlers.remove(method);
+	}
+	// {handler} returns true and the reply, or false if it deferred the
+	// request, whose response it then sends itself.
+	def onDeferrableRequest(method: string, handler: JsonRpcMessage.Request -> (bool, JsonRpcReply)) -> this {
+		deferrableHandlers[method] = handler;
+		requestHandlers.remove(method);
+		deferredHandlers.remove(method);
 	}
 	def onNotification(method: string, handler: JsonRpcMessage.Notification -> void) -> this {
 		notificationHandlers[method] = handler;
@@ -75,7 +87,8 @@ class JsonRpcDispatcher {
 	private def answer(request: JsonRpcMessage.Request, unsupportedNumbers: bool) -> Array<byte> {
 		var handler = requestHandlers[request.method];
 		var deferred = deferredHandlers[request.method];
-		if (handler == null && deferred == null) {
+		var deferrable = deferrableHandlers[request.method];
+		if (handler == null && deferred == null && deferrable == null) {
 			return error(request.id, JsonRpcErrorCode.METHOD_NOT_FOUND,
 				Strings.format1("method not found: %s", request.method));
 		}
@@ -87,7 +100,15 @@ class JsonRpcDispatcher {
 			deferred(request);
 			return null;
 		}
-		match (handler(request)) {
+		var reply: JsonRpcReply;
+		if (deferrable != null) {
+			var answered = deferrable(request);
+			if (!answered.0) return null;
+			reply = answered.1;
+		} else {
+			reply = handler(request);
+		}
+		match (reply) {
 			Result(v) => return JsonRpcMessage.Response(request.id, v).encode();
 			ResultJson(r) => return JsonRpcMessage.RawResponse(request.id, r).encode();
 			Error(e) => return JsonRpcMessage.ErrorResponse(request.id, e).encode();
