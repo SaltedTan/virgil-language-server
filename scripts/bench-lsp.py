@@ -10,7 +10,9 @@ import json
 import os
 from pathlib import Path
 import platform
+import random
 import re
+import select
 import shutil
 import statistics
 import subprocess
@@ -548,6 +550,34 @@ GC_CPU_TRIPLES = (
 )
 GC_CPU_METRICS = tuple(metric for _, fields in GC_CPU_TRIPLES for metric in fields)
 
+# --editor-session: a recorded Neovim pattern, replayed at a fixed speed.
+EDITOR_CHANGE_MS = 150
+EDITOR_TOKEN_MS = 200
+EDITOR_WORD_WAIT_MS = 2000
+EDITOR_HINT_RESEND_MS = 50
+EDITOR_SEED = 20261205
+EDITOR_NUMERIC_METRICS = ("keys", "changes", "completion_requests", "completion_names",
+                          "completion_keywords_only", "completion_empty_incomplete", "completion_empty",
+                          "completion_cancelled", "hints_ms", "tokens_ms", "analyses_discarded")
+
+
+def editor_session_input(name, project, text):
+    """The lines --editor-session inserts before the query anchor, and their split.
+
+    The caller types {typed} at byte {prefix}; the final text is
+    prefix + typed + suffix, with the project's semantic edit appended. All
+    three corpus tokens are ASCII, so a byte index is also a key index.
+    """
+    site, token, begin = project["query"], project["query"]["token"], project["query"]["offset"]
+    check(token and token.isascii(), (name, "editor-session needs an ASCII query token", token))
+    data = text.encode()
+    check(data[begin:begin + len(token)] == token.encode(), (name, "query token moved", token))
+    line_start = data.rfind(b"\n", 0, begin) + 1
+    indent = re.match(rb"[ \t]*", data[line_start:])[0]
+    typed = (indent + f"var benchA = {token};\n".encode() + indent + b"var benchB = benchA;\n")
+    return {"prefix": data[:line_start], "suffix": data[line_start:], "typed": typed,
+            "line": site["range"]["start"]["line"]}
+
 
 def capture_split_problem(split_build, server_metrics):
     """Why a sample's capture-split probes are inconsistent, or None.
@@ -676,14 +706,333 @@ class Block:
             if params["uri"] == self.uri and params.get("version") == self.version and params["diagnostics"]:
                 return params
 
-    def validate_diagnostic(self, kind, result):
+    def validate_diagnostic(self, kind, result, line_shift=0):
+        expected = self.p["edits"][kind]["expected"]
+        if line_shift:
+            expected = json.loads(json.dumps(expected))
+            for end in ("start", "end"):
+                expected["range"][end]["line"] += line_shift
         check(result == {"uri": self.uri, "version": self.version,
-                         "diagnostics": [self.p["edits"][kind]["expected"]]}, (kind, result))
+                         "diagnostics": [expected]}, (kind, result))
 
     def validate_completion(self, result):
         check(isinstance(result, dict) and any(item["label"] == self.p["completion_label"] and
               item.get("kind") != 14 and item.get("detail") == self.p["hover_prefix"]
               for item in result["items"]), ("semantic completion", result))
+
+    def editor_message(self, timeout):
+        """The next server message, or None if none arrives within {timeout} seconds.
+
+        Session.receive has no timeout result, so a known read deadline is
+        treated as no message; the event loop is waiting for typing events too.
+        """
+        header, sep, body = self.s.buffer.partition(b"\r\n\r\n")
+        complete = bool(sep) and len(body) >= int(header.removeprefix(b"Content-Length: "))
+        if not complete and not select.select([self.s.proc.stdout], [], [], max(timeout, 0))[0]:
+            return None
+        try:
+            return self.s.receive(time.monotonic() + max(timeout, 0.001))
+        except AssertionError as error:
+            if "timed out waiting for a protocol reply" in str(error) or \
+                    "server did not answer before the deadline" in str(error):
+                return None
+            raise
+
+    def editor_session(self, iteration):
+        """Replay the recorded Neovim pattern while typing fixed text.
+
+        A didChange carries the whole text and is sent at once after 150 ms
+        without one, or held and sent 150 ms after the last; a request first
+        sends a held change. An inlay hint follows every change unless hints
+        are hidden in Insert mode, completion follows identifier keys for the
+        current word, and semantic tokens start 200 ms after the last change.
+        """
+        self.restore()
+        inputs = editor_session_input(self.row["project"], self.p, self.text)
+        typed, prefix, suffix = inputs["typed"], inputs["prefix"], inputs["suffix"]
+        append = self.p["edits"]["semantic"]["append"].encode()
+        token = self.p["query"]["token"]
+        token_word, bench_word = typed.find(token.encode()), typed.rfind(b"benchA")
+        check(token_word >= 0 and bench_word >= 0 and token != "benchA",
+              ("editor-session words", token, token_word, bench_word))
+        self.mark("editor_session", iteration)
+        offset = os.fstat(self.s.err.fileno()).st_size
+        start = time.perf_counter_ns()
+        rng = random.Random(EDITOR_SEED)
+        targets = [start + int((i * self.args.key_ms + rng.uniform(-.3, .3) * self.args.key_ms) * 1e6)
+                   for i in range(len(typed))]
+        current_text = (prefix + suffix + append).decode()
+        key_times = []
+        sent, replies, publications = {}, {}, collections.defaultdict(list)
+        completion_owners, completion_order, hint_order, token_order = {}, [], [], []
+        cancelled_ids = set()
+        hint_sends, token_sends = {}, {}
+        completion_requests = cancelled = changes = 0
+        last_change_ns = held_due = token_due = None
+        last_hint_send_ns, last_hint_refresh = 0, len(self.s.refreshes)
+        held, word = None, None
+
+        def identifier(value):
+            return value == 95 or 48 <= value <= 57 or 65 <= value <= 90 or 97 <= value <= 122
+
+        def position_at(count):
+            done = typed[:count]
+            return {"line": inputs["line"] + done.count(b"\n"),
+                    "character": len(done.rsplit(b"\n", 1)[-1])}
+
+        def begin_word(index):
+            end = index
+            while end < len(typed) and identifier(typed[end]):
+                end += 1
+            return {"start": index, "end": end, "label": typed[index:end].decode(),
+                    "pending": None, "requested": False, "incomplete": False}
+
+        def send_hint(now):
+            nonlocal last_hint_send_ns, last_hint_refresh
+            lines = current_text.count("\n") + 1
+            request = self.s.send("textDocument/inlayHint", {
+                "textDocument": {"uri": self.uri},
+                "range": {"start": {"line": 0, "character": 0},
+                          "end": {"line": lines, "character": 0}}})
+            sent[request] = ("textDocument/inlayHint", now)
+            hint_sends[request], last_hint_send_ns = now, now
+            hint_order.append(request)
+            last_hint_refresh = len(self.s.refreshes)
+
+        def send_change(text, now):
+            nonlocal changes, last_change_ns, held, held_due, token_due
+            self.change(text)
+            changes += 1
+            last_change_ns, held, held_due = now, None, None
+            token_due = now + EDITOR_TOKEN_MS * 1_000_000
+            if self.args.editor_hints == "every-change":
+                send_hint(now)
+
+        def send_tokens(now):
+            nonlocal token_due
+            if held is not None:
+                send_change(held, now)
+                return
+            request = self.s.send("textDocument/semanticTokens/full", {"textDocument": {"uri": self.uri}})
+            sent[request] = ("textDocument/semanticTokens/full", now)
+            token_sends[request] = now
+            token_order.append(request)
+            token_due = None
+
+        def send_completion(now, kind=1, character=None):
+            nonlocal completion_requests
+            context = {"triggerKind": kind}
+            if character is not None:
+                context["triggerCharacter"] = character
+            request = self.s.send("textDocument/completion", {
+                "textDocument": {"uri": self.uri}, "position": position_at(len(key_times)), "context": context})
+            sent[request] = ("textDocument/completion", now)
+            completion_order.append(request)
+            completion_requests += 1
+            return request
+
+        def handle(msg):
+            if "id" in msg:
+                replies[msg["id"]] = (msg, time.perf_counter_ns())
+                owner = completion_owners.get(msg["id"])
+                if owner is not None and owner["pending"] == msg["id"]:
+                    owner["pending"] = None
+                    result = msg.get("result")
+                    owner["incomplete"] = bool(isinstance(result, dict) and result.get("isIncomplete"))
+            else:
+                params = msg["params"]
+                if params["uri"] == self.uri:
+                    publications[params.get("version")].append((params, time.perf_counter_ns()))
+
+        def type_key(index, now):
+            nonlocal changes, last_change_ns, held, held_due, token_due, current_text, word, cancelled
+            current_text = (prefix + typed[:index + 1] + suffix + append).decode()
+            key_times.append(now)
+            value = typed[index]
+            is_ident = identifier(value)
+            # Neovim coalesces changes to one per 150 ms.
+            if last_change_ns is None or now - last_change_ns >= EDITOR_CHANGE_MS * 1_000_000:
+                send_change(current_text, now)
+            else:
+                held = current_text
+                held_due = last_change_ns + EDITOR_CHANGE_MS * 1_000_000
+            if is_ident:
+                if word is None or index >= word["end"]:
+                    word = begin_word(index)
+                if word["pending"] is None and (not word["requested"] or word["incomplete"]):
+                    if held is not None:
+                        send_change(current_text, now)
+                    request = send_completion(now)
+                    word.update(requested=True, pending=request, incomplete=False)
+                    completion_owners[request] = word
+            elif value == 46 and index and identifier(typed[index - 1]):
+                # A member trigger asks for the word after the dot.
+                if held is not None:
+                    send_change(current_text, now)
+                end = index + 1
+                while end < len(typed) and identifier(typed[end]):
+                    end += 1
+                request = send_completion(now, 2, ".")
+                word = {"start": index + 1, "end": end, "label": typed[index + 1:end].decode(),
+                        "pending": request, "requested": True, "incomplete": False}
+                completion_owners[request] = word
+            elif word is not None:
+                if word["pending"] is not None and word["pending"] not in replies:
+                    notify(self.s, "$/cancelRequest", {"id": word["pending"]})
+                    cancelled_ids.add(word["pending"])
+                    cancelled += 1
+                word = None
+            if index + 1 == len(typed):
+                if held is not None:
+                    send_change(current_text, now)
+                if self.args.editor_hints == "after-typing":
+                    send_hint(now)
+                check(token_due is not None, "editor-session final change was not sent")
+
+        next_key = 0
+        while True:
+            now = time.perf_counter_ns()
+            due = []
+            if next_key < len(targets):
+                due.append((targets[next_key], 0))
+            if held_due is not None:
+                due.append((held_due, 1))
+            if token_due is not None:
+                due.append((token_due, 2))
+            if not due:
+                break
+            at, kind = min(due)
+            if at > now:
+                msg = self.editor_message((at - now) / 1e9)
+                if msg is not None:
+                    handle(msg)
+                    continue
+                if time.perf_counter_ns() < at:
+                    continue
+            if kind == 0:
+                type_key(next_key, time.perf_counter_ns())
+                next_key += 1
+            elif kind == 1 and held is not None:
+                send_change(held, time.perf_counter_ns())
+            elif kind == 1:
+                held_due = None
+            else:
+                send_tokens(time.perf_counter_ns())
+
+        final_change_ns, last_key_ns = last_change_ns, key_times[-1]
+
+        def completion_result(msg):
+            result = msg.get("result")
+            if isinstance(result, dict):
+                return result.get("items") or [], bool(result.get("isIncomplete"))
+            if isinstance(result, list):
+                return result, False
+            return [], False
+
+        def hint_ready():
+            for request in hint_order:
+                msg = replies.get(request)
+                if hint_sends[request] >= final_change_ns and msg and "result" in msg[0] and msg[0]["result"]:
+                    return msg[1]
+            return None
+
+        hint_ns, token_ns, diagnostic_ns = None, None, None
+        hint_deadline = time.monotonic() + 30
+        settlement = time.monotonic() + 60
+        while True:
+            now = time.perf_counter_ns()
+            if hint_ns is None:
+                hint_ns = hint_ready()
+                if hint_ns is None:
+                    latest = next((request for request in reversed(hint_order)
+                                   if hint_sends[request] >= final_change_ns), None)
+                    if latest is None:
+                        send_hint(now)
+                    else:
+                        msg = replies.get(latest)
+                        if msg is not None and "result" in msg[0] and not msg[0]["result"]:
+                            refreshed = len(self.s.refreshes) > last_hint_refresh
+                            if refreshed or now - last_hint_send_ns >= EDITOR_HINT_RESEND_MS * 1_000_000:
+                                send_hint(now)
+            if token_ns is None:
+                token_ns = next((replies[request][1] for request in token_order
+                                 if token_sends[request] >= final_change_ns and
+                                 request in replies and "result" in replies[request][0]), None)
+            if diagnostic_ns is None:
+                for params, received in publications.get(self.version, ()):
+                    if params["diagnostics"]:
+                        self.validate_diagnostic("semantic", params, line_shift=typed.count(b"\n"))
+                        diagnostic_ns = received
+                        break
+            missing = [request for request in sent if request not in replies]
+            if hint_ns is not None and token_ns is not None and diagnostic_ns is not None and not missing:
+                break
+            now_mono = time.monotonic()
+            check(now_mono < settlement, ("editor session did not settle", self.version,
+                                          len(missing), hint_ns, token_ns, diagnostic_ns))
+            if hint_ns is None:
+                check(now_mono < hint_deadline, ("no inlay hint for the final version", self.version))
+            timeout = settlement - now_mono
+            if hint_ns is None:
+                # Only an empty reply starts the 50 ms retry clock; a pending
+                # request must still be read, not polled to the deadline.
+                latest = next((request for request in reversed(hint_order)
+                               if hint_sends[request] >= final_change_ns), None)
+                reply = replies.get(latest) if latest is not None else None
+                if reply is not None and "result" in reply[0] and not reply[0]["result"]:
+                    timeout = min(timeout, max(0.001, (last_hint_send_ns +
+                                  EDITOR_HINT_RESEND_MS * 1_000_000 - now) / 1e9))
+            msg = self.editor_message(timeout)
+            if msg is not None:
+                handle(msg)
+
+        names = keywords_only = empty = empty_incomplete = 0
+        names_latency_ms = []
+        for request in completion_order:
+            msg = replies[request][0]
+            if "error" in msg:
+                check(request in cancelled_ids and msg["error"]["code"] == -32800,
+                      ("cancelled completion reply", request, msg))
+                continue
+            items, incomplete = completion_result(msg)
+            has_names = any(item.get("kind") != 14 for item in items)
+            if has_names:
+                names += 1
+                names_latency_ms.append((replies[request][1] - sent[request][1]) / 1e6)
+                owner = completion_owners[request]
+                if owner["start"] == token_word:
+                    self.validate_completion(msg["result"])
+                if owner["start"] == bench_word:
+                    check(any(item.get("label") == "benchA" for item in items), ("benchA completion", msg))
+            elif items:
+                keywords_only += 1
+            if not items:
+                empty += 1
+                empty_incomplete += incomplete
+        named = sorted((received, items) for request, (msg, received) in replies.items()
+                       if request in completion_owners and "result" in msg
+                       for items in [completion_result(msg)[0]] if any(item.get("kind") != 14 for item in items))
+        word_first_names_ms = {}
+        for label, begin in ((token, token_word), ("benchA", bench_word)):
+            last_ns = key_times[begin + len(label) - 1]
+            found = next((received for received, items in named
+                          if any(item.get("label") == label for item in items)
+                          and key_times[begin] <= received <= last_ns + EDITOR_WORD_WAIT_MS * 1_000_000), None)
+            word_first_names_ms[label] = None if found is None else (found - key_times[begin]) / 1e6
+        trace = logs(self.s, offset)
+        self.row["samples"].append({
+            "scenario": "editor_session", "iteration": iteration,
+            "warmup": iteration < self.args.warmups, "version": self.version,
+            "server_pid": self.s.proc.pid, "keys": len(typed), "changes": changes,
+            "completion_requests": completion_requests, "completion_names": names,
+            "completion_keywords_only": keywords_only, "completion_empty_incomplete": empty_incomplete,
+            "completion_empty": empty, "completion_cancelled": cancelled,
+            "names_latency_ms": names_latency_ms, "word_first_names_ms": word_first_names_ms,
+            "hints_ms": (hint_ns - last_key_ns) / 1e6, "tokens_ms": (token_ns - last_key_ns) / 1e6,
+            "diagnostic_latency_ms": (diagnostic_ns - last_key_ns) / 1e6,
+            "analyses_discarded": len(re.findall(r"^virgil-lsp: discarded analysis ", trace, re.M)),
+            "worker_replacements": len(re.findall(r"^virgil-lsp: replacing analysis worker ", trace, re.M)),
+            "request_ids": list(sent), "probes": probes(trace)})
 
     def typing_burst(self, iteration):
         """Four edits 20 ms apart, cancelling the preceding completion each time.
@@ -757,7 +1106,7 @@ class Block:
     def initialize(self):
         initialized = self.request("initialize", {"initializationOptions": {"virgilRoot": str(ROOT / "vendor/virgil")},
                      "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True},
-                                     "inlayHint": {"refreshSupport": self.args.inlay_refresh}},
+                                     "inlayHint": {"refreshSupport": self.args.inlay_refresh or self.args.editor_session}},
                                       "textDocument": {"hover": {"contentFormat": ["plaintext"]}}}})
         self.has_inlay_hints = initialized['capabilities'].get('inlayHintProvider', False)
         notify(self.s, "initialized", {})
@@ -765,7 +1114,8 @@ class Block:
     def session(self):
         self.analysis_generation = 0
         self.command = [str(self.exe), "--stdio", *self.options]
-        self.s = (HintsSession if self.args.inlay_refresh else Session)(self.exe, *self.options)
+        self.s = (HintsSession if self.args.inlay_refresh or self.args.editor_session else Session)(
+            self.exe, *self.options)
         if self.args.error_result or self.args.parse_work:
             # Per-process memory for the opt-in workloads; the default run is unsampled.
             self.sampler = ResourceSampler(self.s.proc.pid, worker_cpu=self.worker_cpu).start()
@@ -1007,6 +1357,9 @@ class Block:
             if self.args.typing_burst:
                 for i in range(count):
                     self.typing_burst(i)
+            if self.args.editor_session:
+                for i in range(count):
+                    self.editor_session(i)
             self.finish_session()
         except BaseException:
             if self.s:
@@ -1027,11 +1380,18 @@ def summaries(blocks):
             if sample["warmup"]:
                 continue
             key = (block["build"], block["project"], sample["scenario"])
-            groups[key + ("latency_ms",)].append(sample["latency_ms"])
+            if "latency_ms" in sample:
+                groups[key + ("latency_ms",)].append(sample["latency_ms"])
             for metric in ("diagnostic_latency_ms", "worker_replacements", "worker_starts", "open_latency_ms",
-                           "config_open_latency_ms", "initialize_ms", "discarded_analyses"):
+                           "config_open_latency_ms", "initialize_ms", "discarded_analyses",
+                           *EDITOR_NUMERIC_METRICS):
                 if metric in sample:
                     groups[key + (metric,)].append(sample[metric])
+            for value in sample.get("names_latency_ms", ()):
+                groups[key + ("names_latency_ms",)].append(value)
+            for word, value in sample.get("word_first_names_ms", {}).items():
+                if value is not None:
+                    groups[key + ("word_first_names_ms." + word,)].append(value)
             # Preserve each worker transaction, even if an operation runs several.
             for probe in sample["probes"]:
                 groups[key + (probe["process"] + "." + probe["metric"],)].append(probe["value"])
@@ -1074,6 +1434,13 @@ def main():
                         help="also repeat Aeneas analyses with an unresolved name and 900 extra functions (#240)")
     parser.add_argument("--typing-burst", action="store_true",
                         help="also type four letters 20 ms apart, cancelling obsolete completions (#262)")
+    parser.add_argument("--editor-session", action="store_true",
+                        help="also replay a recorded editor session: type fixed text key by key with "
+                             "coalesced changes, inlay hints, completion and semantic tokens")
+    parser.add_argument("--editor-hints", choices=("every-change", "after-typing"), default="every-change",
+                        help="with --editor-session: inlay hints after every change, or one after typing")
+    parser.add_argument("--key-ms", type=float, default=100,
+                        help="with --editor-session: mean milliseconds between typed keys (default 100)")
     parser.add_argument("--first-semantic", action="store_true",
                         help="instead time fresh launches to the first semantic diagnostic, in both open orders (#338)")
     parser.add_argument("--parse-work", action="store_true",
@@ -1083,10 +1450,13 @@ def main():
     problem = worker_cpu_problem(args.cpu, args.worker_cpu, executables)
     if problem:
         parser.error(problem)
-    if args.first_semantic and (args.error_result or args.typing_burst or args.inlay_refresh or args.parse_work):
+    if args.first_semantic and (args.error_result or args.typing_burst or args.inlay_refresh or
+                                args.parse_work or args.editor_session):
         parser.error("--first-semantic runs alone; measure the other workloads separately")
-    if args.parse_work and (args.error_result or args.typing_burst or args.inlay_refresh):
+    if args.parse_work and (args.error_result or args.typing_burst or args.inlay_refresh or args.editor_session):
         parser.error("--parse-work runs alone; measure the other workloads separately")
+    if not args.key_ms > 0:
+        parser.error("--key-ms must be positive")
     if args.smoke:
         args.blocks, args.operations, args.warmups, args.project = 1, 1, 0, ["small"]
     check(args.blocks > 0 and args.operations > 0 and args.warmups >= 0, "invalid sample counts")
@@ -1103,7 +1473,8 @@ def main():
               "configuration": {"blocks": args.blocks, "operations": args.operations, "warmups": args.warmups,
                                 "error_result": args.error_result, "typing_burst": args.typing_burst,
                                 "inlay_refresh": args.inlay_refresh, "first_semantic": args.first_semantic,
-                                "parse_work": args.parse_work},
+                                "parse_work": args.parse_work, "editor_session": args.editor_session,
+                                "editor_hints": args.editor_hints, "key_ms": args.key_ms},
               "builds": [binary_info(p, args.smoke) for p in executables], "blocks": []}
     try:
         for block in range(args.blocks):
@@ -1146,7 +1517,7 @@ def main():
                     for probe in sample["probes"]:
                         measured[probe["process"]].append(probe["metric"])
                     scenario = sample["scenario"]
-                    if scenario == "typing_burst":
+                    if scenario in ("typing_burst", "editor_session"):
                         # Cancelled transactions need not finish or emit a full probe set.
                         # The last useful completion and semantic publication must finish.
                         check(measured["server"].count("roundtrip_us") >= 2,
@@ -1191,12 +1562,27 @@ def main():
 
         for row in result["summary"]:
             first = row["scenario"].startswith("first_semantic_")
-            if row["metric"] == "latency_ms" or first and row["metric"] in ("open_latency_ms", "initialize_ms"):
+            if row["scenario"] == "editor_session":
+                print(f"build {row['build']} {row['project']} {row['scenario']} {row['metric']}: "
+                      f"median {row['median']:.3f}, p10–p90 {row['p10']:.3f}–{row['p90']:.3f}, "
+                      f"MAD {row['mad']:.3f}", file=sys.stderr)
+            elif row["metric"] == "latency_ms" or first and row["metric"] in ("open_latency_ms", "initialize_ms"):
                 metric = f" {row['metric']}" if row["metric"] != "latency_ms" else ""
                 tail = f", p50 {row['p50']:.3f}, p95 {row['p95']:.3f}" if first else ""
                 print(f"build {row['build']} {row['project']} {row['scenario']}{metric}: "
                       f"median {row['median']:.3f} ms, p10–p90 {row['p10']:.3f}–{row['p90']:.3f}, "
                       f"MAD {row['mad']:.3f}{tail}", file=sys.stderr)
+        editor = collections.defaultdict(lambda: [0, 0])
+        for block in result["blocks"]:
+            for sample in block["samples"]:
+                if sample["scenario"] == "editor_session" and not sample["warmup"]:
+                    counts = editor[(block["build"], block["project"])]
+                    counts[0] += sample["completion_names"]
+                    counts[1] += sample["completion_requests"]
+        for (build, project), (names, requests) in sorted(editor.items()):
+            ratio = "n/a" if not requests else f"{names / requests:.1%}"
+            print(f"build {build} {project} editor_session completion names/requests: "
+                  f"{names}/{requests} ({ratio})", file=sys.stderr)
     except BaseException as error:
         result["error"] = repr(error)
         if args.output != "-" or (mover and mover.info["problems"]):
