@@ -117,7 +117,9 @@ class LspSnapshotPosition(store: DocumentStore, snapshot: AnalysisSnapshot, inde
 // its reply goes, and the state of its document when it arrived: the identity
 // of the open overlay, or null and the disk stamp. None retains the
 // document's text. It reads {everyFile} or only its named file, and it waits
-// for a complete analysis if it {needsComplete}.
+// for a complete analysis if it {needsComplete}. A request with a {search},
+// such as workspace/symbol, names no document: it waits for {pending}
+// analyses, and its reply is the search's once all have ended.
 class LspSnapshotRequest(lookup: (LspSnapshotPosition, int) -> (bool, JsonRpcReply),
 	failure: string -> JsonRpcReply, deliver: JsonRpcReply -> void, id: JsonRpcId, uri: string,
 	line: int, character: int, identity: DocumentVersionIdentity, disk: DocumentVersionIdentity) {
@@ -127,10 +129,13 @@ class LspSnapshotRequest(lookup: (LspSnapshotPosition, int) -> (bool, JsonRpcRep
 	var partialRefusal: LspSnapshotPosition -> string;
 	var everyFile: bool;
 	var needsComplete: bool;
+	var search: void -> JsonRpcReply;
+	var pending: int;
 }
 // The requests waiting for one pending analysis, in arrival order. It is that
 // analysis's listener (LspSemanticDiagnostics.whenAnalyzed), so a context has
-// at most two: for its waiting and its running analysis.
+// at most two: for its waiting and its running analysis. A request with a
+// search can wait in several.
 class LspSnapshotWaiters(owner: LspSnapshotRequests) {
 	def requests = Vector<LspSnapshotRequest>.new();
 	var fired: bool;	// the analysis has ended
@@ -169,6 +174,11 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	// (LspSemanticDiagnostics.whenAnalyzed). Without it, a missing or stale
 	// snapshot is answered through the method's failure policy at once.
 	var whenAnalyzed: (ProjectContext, LspSnapshotWaiters, bool) -> LspSnapshotWaiters;
+	// Returns the listeners of the complete analyses that a search waits for,
+	// registering a listener that the function makes where an analysis has
+	// none, or none if it needs none (LspSemanticDiagnostics.whenComplete).
+	// Without it, a search is answered at once.
+	var whenComplete: (void -> LspSnapshotWaiters) -> Array<LspSnapshotWaiters>;
 	// Every waiting request in arrival order, after some answered ones, which
 	// {compact} removes.
 	private var arrivals = Vector<LspSnapshotRequest>.new();
@@ -244,7 +254,8 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	def waiting() -> int {
 		return waitingCount;
 	}
-	// The number of request records held, answered or not, for tests.
+	// The number of request records held, answered or not, for tests. A
+	// search's record counts once for each analysis it waits for.
 	def recorded() -> int {
 		var n = arrivals.length;
 		for (i < batches.length) n += batches[i].requests.length;
@@ -386,6 +397,39 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		compact();
 		return if(r.answered, null, r);
 	}
+	// Defers {request}, which names no document, until the complete
+	// analyses that whenComplete returns have ended, and then answers it once
+	// with {search}. Returns false, without deferring it, if there are none or
+	// all have ended, so that the caller answers it at once. While it waits,
+	// it takes one of the MAX_WAITING slots, and if it loses that slot, it is
+	// answered with {failure}; cancelling it or closing answers it with
+	// RequestCancelled.
+	def submitSearch(request: JsonRpcMessage.Request, search: void -> JsonRpcReply,
+			failure: string -> JsonRpcReply) -> bool {
+		if (whenComplete == null) return false;
+		var listeners = whenComplete(newWaiters), pending = 0;
+		for (waiters in listeners) { if (waiters != null && !waiters.fired) pending++; }
+		if (pending == 0) return false;
+		var evicted = if(waitingCount >= MAX_WAITING, takeOldest());
+		var r = LspSnapshotRequest.new(null, failure, null, request.id, null, 0, 0, null, null);
+		r.search = search;
+		r.pending = pending;
+		for (waiters in listeners) {
+			if (waiters == null || waiters.fired) continue;
+			var held = false;
+			for (i < batches.length) held = held || batches[i] == waiters;
+			if (!held) batches.put(waiters);
+			waiters.requests.put(r);
+		}
+		arrivals.put(r);
+		waitingCount++;
+		if (evicted != null) reply(evicted.deliver, evicted.id, reject(evicted.failure, "too many requests are waiting"));
+		compact();
+		return true;
+	}
+	private def newWaiters() -> LspSnapshotWaiters {
+		return LspSnapshotWaiters.new(this);
+	}
 	// Drops {r}, deferred by {submit}, without answering it, as a rename that
 	// its submitter answered on cancellation is. Its record goes at once, with
 	// the answer function and reply sink that keep the request's parameters.
@@ -398,7 +442,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	// Answers the requests of {waiters} once their analysis has ended. Each is
 	// answered from the snapshot of its document's active context now, which
 	// a configuration change may have made another context, without waiting
-	// again.
+	// again. A search is answered once the last analysis it waits for ends.
 	def answer(waiters: LspSnapshotWaiters) {
 		var rest = Vector<LspSnapshotWaiters>.new();
 		for (i < batches.length) { if (batches[i] != waiters) rest.put(batches[i]); }
@@ -407,6 +451,10 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		for (i < requests.length) {
 			var r = requests[i];
 			if (r.answered) continue;
+			if (r.search != null) {
+				if (--r.pending == 0) finish(r, r.search());
+				continue;
+			}
 			var doc = store.overlay(r.uri);
 			var refusal = if(doc != null && r.documentRefusal != null, r.documentRefusal(r.uri));
 			if (refusal != null) {
