@@ -161,10 +161,11 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		if (waiting == r) waiting = null;
 		if (r.answered) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the request was answered");
 		running = r;
-		if (!current(r)) {
-			if (!served(r)) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document changed");
-			r.typedAhead = true;
+		var overlay = store.overlay(r.uri);
+		if (overlay == null || (overlay.identity != r.identity && !r.serves(overlay.text)) || !inCurrentProject(r)) {
+			return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document changed");
 		}
+		r.typedAhead = overlay.identity != r.identity;
 		if (r.refusal() != JsonValue.Null) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document is out of sync");
 		var ctx = r.context;
 		// The sources are captured now, in this generation.
@@ -202,17 +203,9 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		// No occurrences: the result holds only the answer's declarations.
 		return supervisor.beginTemporary(inputs.sources, ctx.definition.compilerArgs, ctx.definition.target, 0, query);
 	}
-	// Whether {r}'s document is open in the same current project with a text
-	// that {r}'s answer still serves (LspQueryRequest.serves).
-	private def served(r: LspQueryRequest) -> bool {
-		var overlay = store.overlay(r.uri), ctx = projects.forDocument(r.uri).active;
-		return overlay != null && ctx == r.context && ctx.config.current && r.serves(overlay.text);
-	}
-	// Whether {r}'s document is open with the identity it was requested at,
-	// including across version-only changes, in the same current project.
-	private def current(r: LspQueryRequest) -> bool {
-		var overlay = store.overlay(r.uri), ctx = projects.forDocument(r.uri).active;
-		return overlay != null && overlay.identity == r.identity && ctx == r.context && ctx.config.current;
+	private def inCurrentProject(r: LspQueryRequest) -> bool {
+		var ctx = projects.forDocument(r.uri).active;
+		return ctx == r.context && ctx.config.current;
 	}
 	// Replies to {r} once its analysis ends: with its answer, or, if it
 	// failed, did not start, or has no answer, its fallback reply. An
@@ -231,11 +224,14 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		var refused = r.refusal();
 		if (refused != JsonValue.Null) return finish(r, JsonRpcReply.Result(refused));
 		if (AnalysisOutcome.Completed.?(outcome) && r.generation != generation) {
-			if (!served(r) || r.foreign != foreign) {
-				if (!r.rerun && waiting == null && current(r)) {
-					r.rerun = true;
-					return submit(r);
-				}
+			var overlay = store.overlay(r.uri);
+			var sameIdentity = overlay != null && overlay.identity == r.identity;
+			if (sameIdentity && !r.rerun && waiting == null && inCurrentProject(r)) {
+				r.rerun = true;
+				return submit(r);
+			}
+			if (r.foreign != foreign || overlay == null || sameIdentity || !r.serves(overlay.text)
+				|| !inCurrentProject(r) || r.foreign != foreign) {
 				return finish(r, r.fallback());
 			}
 			r.typedAhead = true;
