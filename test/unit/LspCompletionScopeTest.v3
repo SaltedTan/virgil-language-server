@@ -47,7 +47,7 @@ def X = [
 	T("LspCompletionTyped:while_running", test_typed_while_running),
 	T("LspCompletionTyped:backspace", test_typed_backspace),
 	T("LspCompletionTyped:while_waiting", test_typed_while_waiting),
-	T("LspCompletionTyped:save_while_waiting", test_typed_save_while_waiting),
+	T("LspCompletionTyped:foreign_while_waiting", test_typed_foreign_while_waiting),
 	T("LspCompletionTyped:close_and_reopen", test_typed_close_and_reopen),
 	T("LspCompletionTyped:members", test_typed_members),
 	T("LspCompletionTyped:other_edits", test_typed_other_edits),
@@ -1056,16 +1056,21 @@ def test_typed_while_running(t: Tester) {
 
 def test_typed_backspace(t: Tester) {
 	var s = session(t);
-	var analyses = s.server.completion.analyses;
-	var id = request(t, s, inScale(TYPED_FROM));
-	t.asserti(analyses + 1, s.server.completion.analyses);
-	var shorter = inScale("\t\tvar x = fac$;");
-	edit(s, shorter);
-	edit(s, inScale("\t\tvar x = fact$;"));
-	edit(s, shorter);
-	s.settle();
-	assertScopeNames(t, s.result(t, id));
-	t.asserti(analyses + 1, s.server.completion.analyses);
+	for (changed in ["\t\tvar x = fac$;", "\t\tvar x = faxxx$;"]) {
+		var analyses = s.server.completion.analyses, marked = inScale(TYPED_FROM);
+		var running = request(t, s, marked);
+		var waiting = request(t, s, marked);
+		t.assert(s.reply(running) == null && s.reply(waiting) == null, "one runs and one waits");
+		t.asserti(analyses + 1, s.server.completion.analyses);
+		edit(s, inScale("\t\tvar x = fac$;"));
+		edit(s, inScale("\t\tvar x = fact$;"));
+		// Delete or replace already typed bytes while keeping the original "fa".
+		edit(s, inScale(changed));
+		s.settle();
+		t.assert(keywordsOnly(t, s, running, true), "the running completion is stale");
+		t.assert(keywordsOnly(t, s, waiting, true), "the waiting completion is stale");
+		t.asserti(analyses + 1, s.server.completion.analyses);
+	}
 	s.server.close();
 }
 
@@ -1090,23 +1095,26 @@ def test_typed_while_waiting(t: Tester) {
 	s.server.close();
 }
 
-def test_typed_save_while_waiting(t: Tester) {
+def test_typed_foreign_while_waiting(t: Tester) {
 	var s = session(t);
-	var analyses = s.server.completion.analyses;
 	var marked = inScale(TYPED_FROM);
-	var running = request(t, s, marked);
-	var waiting = request(t, s, marked);
-	edit(s, inScale("\t\tvar x = fac$;"));
-	s.write(t, "Other.v3", FRESH);
-	saveMain(s);
-	t.assert(s.reply(running) == null && s.reply(waiting) == null, "one runs and one waits at the save");
-	t.asserti(analyses + 1, s.server.completion.analyses);
-	s.settle();
-	t.assert(keywordsOnly(t, s, running, true), "the save invalidates the running analysis");
-	var result = s.result(t, waiting);
-	assertScopeNames(t, result);
-	t.assert(itemOf(result, "Fresh") != JsonValue.Null, "the waiting analysis sees the current file on disk");
-	t.asserti(analyses + 2, s.server.completion.analyses);
+	for (event in [(saveMain, "save", false), (fileEvent, "watched file", false), (editOther, "sibling edit", true)]) {
+		if (event.2) {
+			openOther(s);
+			s.settle();
+		}
+		var analyses = s.server.completion.analyses;
+		var running = request(t, s, marked);
+		var waiting = request(t, s, marked);
+		edit(s, inScale("\t\tvar x = fac$;"));
+		event.0(s);
+		t.assert(s.reply(running) == null && s.reply(waiting) == null, "one runs and one waits at the event");
+		t.asserti(analyses + 1, s.server.completion.analyses);
+		s.settle();
+		if (!keywordsOnly(t, s, running, true)) t.fail1("running completion has names after %s", event.1);
+		if (!keywordsOnly(t, s, waiting, true)) t.fail1("waiting completion has names after %s", event.1);
+		t.asserti(analyses + 1, s.server.completion.analyses);
+	}
 	s.server.close();
 }
 

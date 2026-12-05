@@ -12,6 +12,9 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 	var job: LspAnalysisJob;
 	var refused: bool;
 	var documentClosed: bool;
+	// The last overlay accepted for typing ahead, initially the request's
+	// own. An invalidation clears it for the rest of the request.
+	var typingIdentity: DocumentVersionIdentity;
 	// The open document as the request found it, its project, the text to
 	// analyze for it, as typed or repaired, and the query's offset, kinds,
 	// and prefix (AnalysisScopeRequest).
@@ -28,15 +31,12 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 	// {text}. They hold no text but that of another document's substitution.
 	var versions: Array<AnalysisDocumentVersion>;
 	var index: int;
-	// The owner's invalidation generation when its analysis began, its count
-	// of the invalidations other than an edit of the running request's own
-	// document then (LspQueryRequests.textChanged), and whether it has run
-	// again because the sources changed while it ran.
+	// The owner's invalidation generation when its analysis began, and
+	// whether it has run again because the sources changed while it ran.
 	var generation: int;
-	var foreign: int;
 	var rerun: bool;
 	// Its document's text changed after it arrived, to one that its answer
-	// still serves ({serves}): the answer is for the text that it arrived at,
+	// still serves: the answer is for the text that it arrived at,
 	// so it is not cached, and its document's declarations are not
 	// documented, since their offsets are not those of the current text.
 	var typedAhead: bool;
@@ -75,12 +75,9 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 	def refusal() -> JsonValue {
 		return JsonValue.Null;
 	}
-	// Whether the answer for the document's text as the request found it is
-	// still the reply wanted at {current}, the document's text now, with the
-	// edit ranges of the text it arrived at. By default an edit makes the
-	// answer stale. Completion serves a text with one or more identifier
-	// bytes inserted at the cursor.
-	def serves(current: Array<byte>) -> bool {
+	// Accepts an edit that extends the identifier at the typing cursor.
+	// Only completion enables this.
+	def acceptTyping(current: Array<byte>) -> bool {
 		return false;
 	}
 }
@@ -96,11 +93,9 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 // projects' analyses. One request waits for the worker,
 // and one runs: a newer request replaces the one that waits, which gets its
 // fallback reply. The analysis captures its other sources when it begins.
-// At the start and end, the query checks the document's current text against
-// the requested text (LspQueryRequest.serves), so an intermediate edit
-// undone before a check does not affect it. While the analysis runs, any
-// invalidation other than an edit of its own document makes it stale. The
-// last reply with an answer for its document's current text is kept for
+// A changed overlay can still be served if every invalidation since the
+// request arrived was a continuation of the identifier at its own cursor.
+// The last reply with an answer for its document's current text is kept for
 // that identity and cursor, including across version-only changes. See
 // docs/architecture.md#completion and docs/architecture.md#signature-help.
 class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: Array<byte> -> void, what: string) {
@@ -116,9 +111,6 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 	// Counts the events that can change a request's sources or project
 	// (invalidate): an analysis that began in an older generation is stale.
 	private var generation: int;
-	// Counts those events except an edit of the running request's own
-	// document, whose answer may still serve it (LspQueryRequest.serves).
-	private var foreign: int;
 	// The last reply with an answer, for its document identity and cursor.
 	private var cachedUri: string;
 	private var cachedIdentity: DocumentVersionIdentity;
@@ -163,16 +155,17 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		if (r.answered) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the request was answered");
 		running = r;
 		var overlay = store.overlay(r.uri);
-		if (r.documentClosed || overlay == null || (overlay.identity != r.identity && !r.serves(overlay.text))
-			|| !inCurrentProject(r)) {
+		var changed = overlay != null && overlay.identity != r.identity;
+		// Looking up the current project can invalidate the typing history.
+		if (r.documentClosed || overlay == null || (changed && overlay.identity != r.typingIdentity)
+			|| !inCurrentProject(r) || (changed && overlay.identity != r.typingIdentity)) {
 			return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document changed");
 		}
-		r.typedAhead = overlay.identity != r.identity;
+		r.typedAhead = changed;
 		if (r.refusal() != JsonValue.Null) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document is out of sync");
 		var ctx = r.context;
 		// The sources are captured now, in this generation.
 		r.generation = generation;
-		r.foreign = foreign;
 		var keys = Array<string>.new(ctx.sources.length), index = -1;
 		for (i < keys.length) {
 			keys[i] = ctx.sources[i].uri;
@@ -211,17 +204,16 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 	}
 	// Replies to {r} once its analysis ends: with its answer, or, if it
 	// failed, did not start, or has no answer, its fallback reply. An
-	// analysis invalidated while it ran is stale unless the invalidations
-	// were all edits of its own document and its current text at completion
-	// is still served. A stale analysis runs again, once, if its document is
-	// unchanged and no newer request waits. Otherwise it gets the fallback.
+	// analysis invalidated while it ran is stale unless the typing history
+	// still permits its reply. A stale analysis runs again, once, if its
+	// document is unchanged and no newer request waits. Otherwise it gets
+	// the fallback.
 	// A reply for a text that its document no longer has is sent without
 	// caching it. An analysis that completed without an answer gets the
 	// permanent fallback: the project as it stands has none there. A request
 	// that {LspQueryRequest.refusal} refuses gets that reply, and nothing is
 	// kept.
 	def complete(r: LspQueryRequest, outcome: AnalysisOutcome) {
-		if (running == r) running = null;
 		if (r.answered) return;
 		var refused = r.refusal();
 		if (refused != JsonValue.Null) return finish(r, JsonRpcReply.Result(refused));
@@ -231,10 +223,11 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 			var sameIdentity = overlay != null && overlay.identity == r.identity;
 			if (sameIdentity && !r.rerun && waiting == null && inCurrentProject(r)) {
 				r.rerun = true;
+				if (running == r) running = null;
 				return submit(r);
 			}
-			if (r.foreign != foreign || overlay == null || sameIdentity || !r.serves(overlay.text)
-				|| !inCurrentProject(r) || r.foreign != foreign) {
+			if (overlay == null || sameIdentity || overlay.identity != r.typingIdentity
+				|| !inCurrentProject(r) || overlay.identity != r.typingIdentity) {
 				return finish(r, r.fallback());
 			}
 			r.typedAhead = true;
@@ -291,20 +284,21 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		}
 		invalidate();
 	}
-	// Forgets the last reply, and makes the running analysis stale: the
-	// sources or the configuration may have changed. Called for document
-	// saves and closes, configuration changes, which replace contexts, and
-	// file and folder events.
+	// Forgets the last reply, invalidates a running analysis and disallows
+	// typing ahead on either pending request. The sources or configuration
+	// may have changed.
 	def invalidate() {
-		foreign++;
+		for (r in [waiting, running]) if (r != null) r.typingIdentity = null;
 		forget();
 	}
-	// As {invalidate}, for a change of the text of the open document {uri}.
-	// Edits of the running request's own document leave the foreign count
-	// alone. The request checks the document's current text when its analysis
-	// begins and ends (LspQueryRequest.serves).
-	def textChanged(uri: string) {
-		if (running == null || !Strings.equal(running.uri, uri)) foreign++;
+	// As {invalidate}, except that each pending completion can accept a
+	// continuation at its own typing cursor.
+	def textChanged(doc: DocumentOverlay) {
+		for (r in [waiting, running]) {
+			if (r != null && r.typingIdentity != null) {
+				r.typingIdentity = if(Strings.equal(r.uri, doc.uri) && r.acceptTyping(doc.text), doc.identity);
+			}
+		}
 		forget();
 	}
 	private def forget() {

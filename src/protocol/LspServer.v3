@@ -217,9 +217,12 @@ class LspServer {
 		semanticTokens.scopesChanged();
 	}
 	private def documentOpened(doc: DocumentOverlay) {
+		invalidateQueries();
 		documentUpdated(doc, false);
 	}
 	private def documentChanged(doc: DocumentOverlay) {
+		completion.textChanged(doc);
+		signatureHelp.invalidate();
 		documentUpdated(doc, true);
 	}
 	// A didChange with no content changes. The text is byte-for-byte the same,
@@ -236,11 +239,7 @@ class LspServer {
 		if (!parserDiagnostics.versioned(doc, mapping.active) || semanticDiagnostics == null) return;
 		semanticDiagnostics.schedule(mapping.contexts, false);
 	}
-	// A running completion's answer can still serve an edit of its own
-	// document (LspCompletionRequest.serves); a signature help's can't.
 	private def documentUpdated(doc: DocumentOverlay, debounce: bool) {
-		completion.textChanged(doc.uri);
-		signatureHelp.invalidate();
 		if (reloadProjectFile(doc)) return;
 		var mapping = projects.forDocument(doc.uri);
 		parserDiagnostics.update(doc, mapping.compilerArgs());
