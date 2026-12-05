@@ -1096,6 +1096,12 @@ class MutationSession(Session):
         except ProcessLookupError:
             pass
         for process in (self.proc, self.sentinel):
+            # A cancellation raised in Popen.poll() after it takes its waitpid
+            # lock, and before its try, leaves the lock held, and wait() would
+            # block on it forever (#659). The harness has one thread, so a
+            # held lock is such a leak.
+            if process._waitpid_lock.locked():
+                process._waitpid_lock.release()
             process.wait()
         try:
             self.sentinel.stdin.close()
