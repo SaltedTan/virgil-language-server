@@ -582,6 +582,21 @@ def editor_session_input(name, project, text):
             "line": site["range"]["start"]["line"]}
 
 
+def editor_final_analysis_probed(sample):
+    trace = [(probe["process"], probe["metric"], probe["analysis_id"]) for probe in sample["probes"]]
+    edits = [index for index, event in enumerate(trace) if event == ("server", "parser_diagnostics_us", 0)]
+    if not edits or len(edits) != sample["changes"]:
+        return False
+    for index in range(len(trace) - 1, edits[-1], -1):
+        role, metric, analysis_id = trace[index]
+        if (role, metric) == ("server", "request_encode_us"):
+            transaction = iter(trace[index + 1:])
+            return (any(event[:2] == ("worker", "result_encode_us") for event in transaction) and
+                    ("server", "roundtrip_us", analysis_id) in transaction and
+                    ("server", "complete_us", 0) in transaction)
+    return False
+
+
 def capture_split_problem(split_build, server_metrics):
     """Why a sample's capture-split probes are inconsistent, or None.
 
@@ -725,7 +740,8 @@ class Block:
 
     def editor_message(self, deadline_ns):
         try:
-            return self.s.receive(deadline_ns / 1e9, wake_on_refresh=True)
+            deadline = None if deadline_ns is None else deadline_ns / 1e9
+            return self.s.receive(deadline, wake_on_refresh=True)
         except AssertionError as error:
             if error.args in (("timed out waiting for a protocol reply",),
                               ("server did not answer before the deadline",)):
@@ -944,13 +960,13 @@ class Block:
                     retry = sent[last_hint][1] + EDITOR_HINT_RESEND_MS * 1_000_000
                     due.append((now if len(self.s.refreshes) > last_hint_refresh else retry, 3))
             at, kind = min(due)
-            if at > now:
-                msg = self.editor_message(at)
-                if msg is not None:
+            msg = self.editor_message(at if at > now else None)
+            if msg is not None:
+                if msg.get("method") != "workspace/inlayHint/refresh":
                     handle(msg)
-                    continue
-                if time.monotonic_ns() < at:
-                    continue
+                continue
+            if at > now:
+                continue
             if kind == 0:
                 type_key(next_key, time.monotonic_ns())
                 next_key += 1
@@ -1510,8 +1526,7 @@ def main():
                         check(measured["worker"].count("result_encode_us") >= 2,
                               (scenario, "missing worker results"))
                     elif scenario == "editor_session":
-                        check(measured["server"].count("complete_us") > sample["discarded_analyses"] and
-                              "roundtrip_us" in measured["server"] and "result_encode_us" in measured["worker"],
+                        check(editor_final_analysis_probed(sample),
                               (scenario, "missing completed automatic analysis"))
                     elif scenario.startswith("first_semantic_"):
                         # A discarded or single-file analysis may precede the project's.
@@ -1552,6 +1567,8 @@ def main():
         for row in result["summary"]:
             first = row["scenario"].startswith("first_semantic_")
             if row["scenario"] == "editor_session":
+                if row["metric"].startswith(("server.", "worker.")):
+                    continue
                 print(f"build {row['build']} {row['project']} {row['scenario']} {row['metric']}: "
                       f"median {row['median']:.3f}, p10–p90 {row['p10']:.3f}–{row['p90']:.3f}, "
                       f"MAD {row['mad']:.3f}", file=sys.stderr)

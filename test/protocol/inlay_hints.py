@@ -29,7 +29,7 @@ class HintsSession(Session):
             payload = json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': None}).encode()
             self.raw(f'Content-Length: {len(payload)}\r\n\r\n'.encode() + payload)
             if wake_on_refresh:
-                return None
+                return msg
             return self.receive(deadline)
         return msg
 

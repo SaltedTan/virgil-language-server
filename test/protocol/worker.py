@@ -99,8 +99,8 @@ class Session:
                         assert msg["method"] in self.NOTIFICATIONS, msg
                     self.last_content_length = size
                     return msg
-            remaining = deadline - time.monotonic()
-            assert remaining > 0, "timed out waiting for a protocol reply"
+            remaining = 0 if deadline is None else deadline - time.monotonic()
+            assert deadline is None or remaining > 0, "timed out waiting for a protocol reply"
             ready, _, _ = select.select([self.proc.stdout], [], [], remaining)
             assert ready, "server did not answer before the deadline"
             data = os.read(self.proc.stdout.fileno(), 65536)

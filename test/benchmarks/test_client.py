@@ -207,13 +207,14 @@ class ValidationTest(unittest.TestCase):
             bench.editor_session_input("bad", {**self.project, "query": {**self.project["query"], "token": "é"}},
                                        "é")
 
-    def replay_editor_session(self, mode, invalid=None, query_reply=None, *, key_ms=100, events=None, hint_retry=None):
+    def replay_editor_session(self, mode, invalid=None, query_reply=None, *, key_ms=100, events=None,
+                              hint_retry=None, completion_stall=False):
         block = self.block
         block.args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", str(key_ms)])
         block.row = {"project": "small", "samples": []}
         now = 0
         messages, requested, cancelled = [], [], []
-        late_id = None
+        stalled_notification = None
         final_text_sent = False
         empty_final_hint = hint_retry is not None
         expected = copy.deepcopy(self.project["edits"]["semantic"]["expected"])
@@ -222,15 +223,19 @@ class ValidationTest(unittest.TestCase):
 
         def receive(_session, deadline):
             nonlocal now
+            limit = now if deadline is None else round(deadline * 1e9)
             messages.sort(key=lambda entry: entry[0])
-            if messages and messages[0][0] <= round(deadline * 1e9):
-                now, msg = messages.pop(0)
+            if messages and messages[0][0] <= limit:
+                received, msg = messages.pop(0)
+                now = max(now, received)
+                if msg is stalled_notification:
+                    now += 70_000_000
                 return msg
-            now = round(deadline * 1e9)
+            now = max(now, limit)
             raise AssertionError("server did not answer before the deadline")
 
         def send(method, params, request=True):
-            nonlocal late_id, final_text_sent, empty_final_hint
+            nonlocal stalled_notification, final_text_sent, empty_final_hint
             if events is not None:
                 events.append((method, now))
             if method == "textDocument/didChange":
@@ -244,7 +249,7 @@ class ValidationTest(unittest.TestCase):
             if method == "$/cancelRequest":
                 id = params["id"]
                 cancelled.append(id)
-                if id != late_id:
+                if not any(msg.get("id") == id for _, msg in messages):
                     messages.append((now + 10_000_000, {"id": id, "error": {"code": -32800, "message": "cancelled"}}))
                 return
             id = len(requested) + 1
@@ -258,10 +263,17 @@ class ValidationTest(unittest.TestCase):
                     if query_reply is None:
                         return id
                     result = query_reply
+                    if completion_stall:
+                        stalled_notification = {"method": "textDocument/publishDiagnostics", "params": {
+                            "uri": block.uri, "version": block.version, "diagnostics": []}}
+                        messages.append((now + 1_000_000, stalled_notification))
+                        delay = 1_000_000
+                elif completion_stall and site == (5, 17):
+                    delay = 0
                 elif site == (6, 3):
                     result = [{"label": "total", "kind": 6, "detail": "var total: int"}]
                 elif site == (6, 16):
-                    late_id, delay = id, 3_000_000_000
+                    delay = 3_000_000_000
                     result = [{"label": "benchA", "kind": 6}]
             elif method == "textDocument/inlayHint":
                 result = [{"position": {"line": 5, "character": 11}, "label": ": int", "kind": 1}]
@@ -341,6 +353,30 @@ class ValidationTest(unittest.TestCase):
                     self.assertLess(hints[-1], tokens)
                     acks = [at for method, at in events if method == "refresh acknowledgement"]
                     self.assertEqual(acks, [hints[-1]] if wake == "refresh" else [])
+
+    def test_overdue_keys_process_ready_completion_before_retry_or_cancel(self):
+        for incomplete in (False, True):
+            with self.subTest(incomplete=incomplete):
+                reply = {"isIncomplete": incomplete, "items": []}
+                sample, _, cancelled = self.replay_editor_session("after-typing", query_reply=reply,
+                                                                 key_ms=10, completion_stall=True)
+                self.assertEqual(sample["completion_requests"], 7 if incomplete else 6)
+                self.assertEqual(len(cancelled), 1)
+
+    def test_editor_poll_reads_ready_frames_without_waiting_for_missing_bytes(self):
+        session = bench.HintsSession.__new__(bench.HintsSession)
+        session.buffer, session.transcript, session.answered = b"", [], set()
+        self.block.s = session
+        message = {"jsonrpc": "2.0", "id": 1, "result": []}
+        payload = json.dumps(message).encode()
+        header = f"Content-Length: {len(payload)}\r\n\r\n".encode()
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb") as stdout, os.fdopen(write_fd, "wb", buffering=0) as server:
+            session.proc = mock.Mock(stdout=stdout)
+            server.write(header + payload[:4])
+            self.assertIsNone(self.block.editor_message(None))
+            server.write(payload[4:])
+            self.assertEqual(self.block.editor_message(None), message)
 
     def test_editor_process_reserves_worker_analyses_and_only_editor_capabilities(self):
         args, _ = bench.parse_args(["--editor-session", "--error-result", "--key-ms", "400"])
@@ -490,6 +526,45 @@ class SummaryTest(unittest.TestCase):
         self.assertNotIn("word_first_names_ms.benchA", rows)
         self.assertEqual(rows["discarded_analyses"]["median"], 7)
         self.assertEqual(rows["worker_replacements"]["median"], 1)
+
+    def test_editor_capture_requires_final_analysis_and_keeps_probes_in_json(self):
+        pinned = json.loads(bench.corpus.MANIFEST.read_text())
+        earlier = ("BENCH server 0 parser_diagnostics_us 100\n"
+                   "BENCH server 41 request_encode_us 110\n"
+                   "BENCH worker 9 result_encode_us 120\n"
+                   "BENCH server 41 roundtrip_us 130\n"
+                   "BENCH server 0 complete_us 140\n")
+        final_edit = "BENCH server 0 parser_diagnostics_us 150\n"
+        final = ["BENCH server 42 request_encode_us 160\n", "BENCH worker 10 result_encode_us 170\n",
+                 "BENCH server 42 roundtrip_us 180\n", "BENCH server 0 complete_us 190\n"]
+        argv = ["bench-lsp.py", "--editor-session", "--require-probes", "--cpu", "none", "--project", "small",
+                "--blocks", "1", "--operations", "1", "--warmups", "0", "--key-ms", "400"]
+
+        def capture(trace):
+            sample = {"scenario": "editor_session", "warmup": False, "changes": 2, "hints_ms": 200,
+                      "discarded_analyses": 0, "completion_names": 1, "completion_requests": 2,
+                      "probes": bench.probes(trace)}
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "binary_info", return_value={}), \
+                    mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
+                    mock.patch.object(bench.corpus, "generate", return_value=pinned), \
+                    mock.patch.object(bench.Block, "run", lambda block: block.row["samples"].append(sample)), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()) as stderr:
+                bench.main()
+            return json.loads(stdout.getvalue()), stderr.getvalue()
+
+        for bad in ("", final_edit, *(final_edit + "".join(final[:index] + final[index + 1:])
+                                     for index in range(len(final)))):
+            with self.subTest(trace=bad), self.assertRaisesRegex(AssertionError, "missing completed automatic analysis"):
+                capture(earlier + bad)
+
+        result, stderr = capture(earlier + final_edit + "".join(final))
+        self.assertEqual(result["blocks"][0]["samples"][0]["probes"][-1],
+                         {"process": "server", "analysis_id": 0, "metric": "complete_us", "value": 190})
+        self.assertIn("worker.result_encode_us", {row["metric"] for row in result["summary"]})
+        self.assertIn("editor_session hints_ms: median 200.000", stderr)
+        self.assertIn("editor_session completion names/requests: 1/2 (50.0%)", stderr)
+        self.assertNotIn("server.", stderr)
+        self.assertNotIn("worker.", stderr)
 
 
 class ResourceTest(unittest.TestCase):
