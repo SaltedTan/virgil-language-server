@@ -207,18 +207,20 @@ class ValidationTest(unittest.TestCase):
             bench.editor_session_input("bad", {**self.project, "query": {**self.project["query"], "token": "é"}},
                                        "é")
 
-    def replay_editor_session(self, mode, invalid=None, query_reply=None):
+    def replay_editor_session(self, mode, invalid=None, query_reply=None, *, key_ms=100, events=None, hint_retry=None):
         block = self.block
-        block.args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode])
+        block.args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", str(key_ms)])
         block.row = {"project": "small", "samples": []}
         now = 0
         messages, requested, cancelled = [], [], []
         late_id = None
+        final_text_sent = False
+        empty_final_hint = hint_retry is not None
         expected = copy.deepcopy(self.project["edits"]["semantic"]["expected"])
         for end in ("start", "end"):
             expected["range"][end]["line"] += 2
 
-        def receive(deadline):
+        def receive(_session, deadline):
             nonlocal now
             messages.sort(key=lambda entry: entry[0])
             if messages and messages[0][0] <= round(deadline * 1e9):
@@ -228,9 +230,12 @@ class ValidationTest(unittest.TestCase):
             raise AssertionError("server did not answer before the deadline")
 
         def send(method, params, request=True):
-            nonlocal late_id
+            nonlocal late_id, final_text_sent, empty_final_hint
+            if events is not None:
+                events.append((method, now))
             if method == "textDocument/didChange":
                 if "\t\tvar benchB = benchA;\n\t\treturn" in params["contentChanges"][0]["text"]:
+                    final_text_sent = True
                     messages.append((now + 25_000_000, {"method": "textDocument/publishDiagnostics", "params": {
                         **params["textDocument"], "diagnostics": [expected]}}))
                     log.write(b"virgil-lsp: discarded analysis 1 of project small: its input changed\n")
@@ -260,6 +265,11 @@ class ValidationTest(unittest.TestCase):
                     result = [{"label": "benchA", "kind": 6}]
             elif method == "textDocument/inlayHint":
                 result = [{"position": {"line": 5, "character": 11}, "label": ": int", "kind": 1}]
+                if final_text_sent and empty_final_hint:
+                    empty_final_hint = False
+                    result = []
+                    if hint_retry == "refresh":
+                        messages.append((now + 30_000_000, {"id": "refresh-1", "method": "workspace/inlayHint/refresh"}))
             else:
                 self.assertEqual(method, "textDocument/semanticTokens/full")
                 result = {"data": [5, 6, 6, 1, 0]}
@@ -269,10 +279,17 @@ class ValidationTest(unittest.TestCase):
             messages.append((now + delay, msg))
             return id
 
+        def acknowledge(frame):
+            reply = json.loads(frame.split(b"\r\n\r\n", 1)[1])
+            self.assertEqual(reply, {"jsonrpc": "2.0", "id": "refresh-1", "result": None})
+            events.append(("refresh acknowledgement", now))
+
         with tempfile.TemporaryFile(dir=ROOT) as log, mock.patch.object(block, "restore"), \
+                mock.patch.object(bench.Session, "receive", receive), \
                 mock.patch.object(bench, "time", monotonic_ns=lambda: now):
-            block.s = mock.Mock(err=log, refreshes=[], send=send, receive=receive)
-            block.s.proc.pid = 127
+            block.s = bench.HintsSession.__new__(bench.HintsSession)
+            block.s.err, block.s.proc, block.s.refreshes = log, mock.Mock(pid=127), []
+            block.s.send, block.s.raw = send, acknowledge
             block.editor_session(0)
         return block.row["samples"][0], requested, cancelled
 
@@ -294,7 +311,59 @@ class ValidationTest(unittest.TestCase):
                 self.assertEqual(sample["request_ids"], list(range(1, len(requested) + 1)))
                 self.assertEqual(requested.count("textDocument/inlayHint"), sample["changes"] if mode == "every-change" else 1)
                 self.assertEqual(sample["word_first_names_ms"], {"total": None, "benchA": 3000.0})
-                self.assertEqual((sample["hints_ms"], sample["tokens_ms"], sample["diagnostic_latency_ms"]), (10.0, 210.0, 25.0))
+                self.assertAlmostEqual(sample["tokens_ms"] - sample["hints_ms"], 200.0)
+                self.assertAlmostEqual(sample["diagnostic_latency_ms"] - sample["hints_ms"], 15.0)
+
+    def test_editor_session_coalesces_final_change_unless_the_final_hint_needs_it(self):
+        for mode in ("every-change", "after-typing"):
+            with self.subTest(mode=mode):
+                events = []
+                self.replay_editor_session(mode, key_ms=10, events=events)
+                changes = [at for method, at in events if method == "textDocument/didChange"]
+                hints = [at for method, at in events if method == "textDocument/inlayHint"]
+                tokens = [at for method, at in events if method == "textDocument/semanticTokens/full"]
+                if mode == "every-change":
+                    self.assertEqual(changes[-1] - changes[-2], 150_000_000)
+                else:
+                    self.assertLess(changes[-1] - changes[-2], 150_000_000)
+                self.assertEqual(hints[-1], changes[-1])
+                self.assertEqual(tokens, [changes[-1] + 200_000_000])
+
+    def test_empty_final_hint_retries_before_the_token_timer(self):
+        for mode in ("every-change", "after-typing"):
+            for wake, retry_ms in (("timer", 50), ("refresh", 30)):
+                with self.subTest(mode=mode, wake=wake):
+                    events = []
+                    self.replay_editor_session(mode, key_ms=10, events=events, hint_retry=wake)
+                    hints = [at for method, at in events if method == "textDocument/inlayHint"]
+                    tokens = next(at for method, at in events if method == "textDocument/semanticTokens/full")
+                    self.assertEqual(hints[-1] - hints[-2], retry_ms * 1_000_000)
+                    self.assertLess(hints[-1], tokens)
+                    acks = [at for method, at in events if method == "refresh acknowledgement"]
+                    self.assertEqual(acks, [hints[-1]] if wake == "refresh" else [])
+
+    def test_editor_process_reserves_worker_analyses_and_only_editor_capabilities(self):
+        args, _ = bench.parse_args(["--editor-session", "--error-result", "--key-ms", "400"])
+        block = bench.Block(self.block.exe, self.project, args, {"project": "small"})
+        with mock.patch.object(bench, "HintsSession") as editor, mock.patch.object(bench, "Session") as legacy, \
+                mock.patch.object(bench, "ResourceSampler") as sampler:
+            for factory in (editor, legacy):
+                factory.return_value.result.return_value = {"capabilities": {}}
+            block.session(editor=True)
+            editor_option = editor.call_args.args[1]
+            self.assertTrue(editor_option.startswith("--worker-max-analyses="))
+            self.assertGreater(int(editor_option.split("=")[1]), 7 * 45)
+            params = editor.return_value.send.call_args_list[0].args[1]["capabilities"]
+            self.assertEqual(params["textDocument"]["completion"], {"contextSupport": True})
+            self.assertEqual(params["workspace"]["inlayHint"], {"refreshSupport": True})
+            sampler.assert_not_called()
+
+            block.session()
+            self.assertEqual(legacy.call_args.args[1:], ("--worker-max-analyses=190",))
+            params = legacy.return_value.send.call_args_list[0].args[1]["capabilities"]
+            self.assertNotIn("completion", params["textDocument"])
+            self.assertEqual(params["workspace"]["inlayHint"], {"refreshSupport": False})
+            sampler.assert_called_once()
 
     def test_editor_query_completion_accepts_array_with_expected_label_and_detail(self):
         item = {"label": "total", "kind": 6, "detail": "var total: int"}

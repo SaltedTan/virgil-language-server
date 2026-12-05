@@ -725,7 +725,7 @@ class Block:
 
     def editor_message(self, deadline_ns):
         try:
-            return self.s.receive(deadline_ns / 1e9)
+            return self.s.receive(deadline_ns / 1e9, wake_on_refresh=True)
         except AssertionError as error:
             if error.args in (("timed out waiting for a protocol reply",),
                               ("server did not answer before the deadline",)):
@@ -749,7 +749,6 @@ class Block:
         token_word, bench_word = typed.find(token.encode()), typed.rfind(b"benchA")
         check(token_word >= 0 and bench_word >= 0 and token != "benchA",
               ("editor-session words", token, token_word, bench_word))
-        self.mark("editor_session", iteration)
         offset = os.fstat(self.s.err.fileno()).st_size
         start = time.monotonic_ns()
         rng = random.Random(EDITOR_SEED)
@@ -774,10 +773,10 @@ class Block:
                     "character": len(done.rsplit(b"\n", 1)[-1])}
 
         def begin_word(index):
-            end = index
-            while end < len(typed) and identifier(typed[end]):
-                end += 1
-            return {"start": index, "end": end, "pending": None, "requested": False, "incomplete": False}
+            return {"start": index, "pending": None, "requested": False, "incomplete": False}
+
+        def final_change_sent():
+            return len(key_times) == len(typed) and held is None
 
         def send_hint(now):
             nonlocal last_hint, last_hint_refresh
@@ -801,12 +800,9 @@ class Block:
 
         def send_tokens(now):
             nonlocal token_due, final_token
-            if held is not None:
-                send_change(held, now)
-                return
             request = self.s.send("textDocument/semanticTokens/full", {"textDocument": {"uri": self.uri}})
             sent[request] = ("textDocument/semanticTokens/full", now)
-            if len(key_times) == len(typed):
+            if final_change_sent():
                 final_token = request
             token_due = None
 
@@ -858,7 +854,7 @@ class Block:
             if "id" not in msg:
                 check(msg.get("method") == "textDocument/publishDiagnostics", ("editor notification", msg))
                 params = msg["params"]
-                if (len(key_times) == len(typed) and params["uri"] == self.uri and
+                if (final_change_sent() and params["uri"] == self.uri and
                         params.get("version") == self.version and params["diagnostics"]):
                     self.validate_diagnostic("semantic", params, line_shift=typed.count(b"\n"))
                     if diagnostic_ns is None:
@@ -902,7 +898,7 @@ class Block:
                 held = current_text
                 held_due = last_change_ns + EDITOR_CHANGE_MS * 1_000_000
             if is_ident:
-                if word is None or index >= word["end"]:
+                if word is None:
                     word = begin_word(index)
                 if word["pending"] is None and (not word["requested"] or word["incomplete"]):
                     if held is not None:
@@ -918,14 +914,13 @@ class Block:
                         send_change(current_text, now)
                     word = begin_word(index + 1)
                     send_completion({"triggerKind": 2, "triggerCharacter": "."}, word)
-            if index + 1 == len(typed):
+            if index + 1 == len(typed) and self.args.editor_hints == "after-typing":
                 if held is not None:
                     send_change(current_text, now)
-                if self.args.editor_hints == "after-typing":
-                    send_hint(now)
-                check(token_due is not None, "editor-session final change was not sent")
+                send_hint(now)
 
         next_key = 0
+        settlement = None
         while True:
             now = time.monotonic_ns()
             due = []
@@ -935,8 +930,19 @@ class Block:
                 due.append((held_due, 1))
             if token_due is not None:
                 due.append((token_due, 2))
-            if not due:
-                break
+            if final_change_sent():
+                hint_reply = replies.get(last_hint)
+                if (hint_reply and hint_reply[0] and final_token in replies and diagnostic_ns is not None and
+                        len(sent) == len(replies)):
+                    break
+                if settlement is None:
+                    settlement = now + 60_000_000_000
+                check(now < settlement, ("editor session did not settle", self.version,
+                      [request for request in sent if request not in replies], hint_reply, diagnostic_ns))
+                due.append((settlement, 4))
+                if hint_reply and not hint_reply[0]:
+                    retry = sent[last_hint][1] + EDITOR_HINT_RESEND_MS * 1_000_000
+                    due.append((now if len(self.s.refreshes) > last_hint_refresh else retry, 3))
             at, kind = min(due)
             if at > now:
                 msg = self.editor_message(at)
@@ -950,30 +956,12 @@ class Block:
                 next_key += 1
             elif kind == 1:
                 send_change(held, time.monotonic_ns())
-            else:
+            elif kind == 2:
                 send_tokens(time.monotonic_ns())
+            elif kind == 3:
+                send_hint(time.monotonic_ns())
 
         last_key_ns = key_times[-1]
-        settlement = time.monotonic_ns() + 60_000_000_000
-        while True:
-            now = time.monotonic_ns()
-            hint_reply = replies.get(last_hint)
-            if (hint_reply and hint_reply[0] and final_token in replies and diagnostic_ns is not None and
-                    len(sent) == len(replies)):
-                break
-            check(now < settlement, ("editor session did not settle", self.version,
-                  [request for request in sent if request not in replies], hint_reply, diagnostic_ns))
-            deadline = settlement
-            if hint_reply and not hint_reply[0]:
-                retry = sent[last_hint][1] + EDITOR_HINT_RESEND_MS * 1_000_000
-                if now >= retry or len(self.s.refreshes) > last_hint_refresh:
-                    send_hint(now)
-                else:
-                    deadline = min(deadline, retry)
-            msg = self.editor_message(deadline)
-            if msg is not None:
-                handle(msg)
-
         names = keywords_only = empty = empty_incomplete = 0
         names_latency_ms = []
         first_names = {}
@@ -1079,24 +1067,33 @@ class Block:
                 actual.append({"uri": document["uri"], "range": edit["range"]})
         check(sorted(actual, key=lambda value: json.dumps(value, sort_keys=True)) == sorted(map(location, self.p["references"]), key=lambda value: json.dumps(value, sort_keys=True)), result)
 
-    def initialize(self, inlay_refresh=False):
+    def initialize(self, inlay_refresh=False, *, editor=False):
+        document_capabilities = {"hover": {"contentFormat": ["plaintext"]}}
+        if editor:
+            document_capabilities["completion"] = {"contextSupport": True}
         initialized = self.request("initialize", {"initializationOptions": {"virgilRoot": str(ROOT / "vendor/virgil")},
                      "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True},
                                      "inlayHint": {"refreshSupport": inlay_refresh}},
-                                      "textDocument": {"hover": {"contentFormat": ["plaintext"]}}}})
+                                      "textDocument": document_capabilities}})
         self.has_inlay_hints = initialized['capabilities'].get('inlayHintProvider', False)
         notify(self.s, "initialized", {})
 
     def session(self, editor=False):
         self.version = 1
         self.analysis_generation = 0
-        self.command = [str(self.exe), "--stdio", *self.options]
+        options = self.options
+        if editor:
+            keys = len(editor_session_input(self.row["project"], self.p, self.text)["typed"])
+            analyses_per_replay = 3 * keys + 1
+            count = self.args.warmups + self.args.operations
+            options = [f"--worker-max-analyses={50 + analyses_per_replay * count}"]
+        self.command = [str(self.exe), "--stdio", *options]
         inlay_refresh = self.args.inlay_refresh or editor
-        self.s = (HintsSession if inlay_refresh else Session)(self.exe, *self.options)
-        if self.args.error_result or self.args.parse_work:
+        self.s = (HintsSession if inlay_refresh else Session)(self.exe, *options)
+        if not editor and (self.args.error_result or self.args.parse_work):
             # Per-process memory for the opt-in workloads; the default run is unsampled.
             self.sampler = ResourceSampler(self.s.proc.pid, worker_cpu=self.worker_cpu).start()
-        self.initialize(inlay_refresh)
+        self.initialize(inlay_refresh, editor=editor)
         open_document(self.s, ROOT / self.p["query"]["path"], self.text)
 
     def stop_sampler(self):
