@@ -21,13 +21,15 @@ class HintsSession(Session):
         super().__init__(*args)
         self.refreshes = []
 
-    def receive(self, deadline):
+    def receive(self, deadline, *, wake_on_refresh=False):
         msg = super().receive(deadline)
         if msg.get('method') == 'workspace/inlayHint/refresh':
             assert 'params' not in msg or msg['params'] is None, msg
             self.refreshes.append(msg)
             payload = json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': None}).encode()
             self.raw(f'Content-Length: {len(payload)}\r\n\r\n'.encode() + payload)
+            if wake_on_refresh:
+                return msg
             return self.receive(deadline)
         return msg
 

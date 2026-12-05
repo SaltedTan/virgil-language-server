@@ -120,7 +120,8 @@ the checkout differs from a matching gitlink (the advisory Virgil-master
 workflow), or there is no Git metadata, they print one notice and skip vendor
 corpus projects while checking the small fixture. Strict benchmarks always
 require matching pins and hashes.
-Outside the [typing-burst](#cancelled-completion-typing-burst) and
+Outside the [typing-burst](#cancelled-completion-typing-burst),
+[editor-session](#editor-session), and
 [first-semantic](#first-semantic-diagnostics) scenarios,
 `--require-probes` requires one complete phase transaction for each
 analysis, completion miss, rename preflight, and semantic publication, and no
@@ -166,10 +167,12 @@ Every measured operation checks its answer before accepting the sample. Analyses
 require the scenario's expected diagnostics, the exact source list, current
 document versions, and an advancing generation. Navigation checks the definition's
 exact location, hover's signature prefix and range, and every reference location.
-Completion requires the named semantic item and its detail, so a keyword-only
-fallback fails. Rename requires every expected edit, the new name, and each
-document's expected version; the returned edits are never applied. Diagnostics
-must have the exact code, message, range, source, severity, URI, and edited version.
+`completion_miss` and `completion_hit` require the named semantic item and its
+detail, so a keyword-only fallback fails. See [Editor session](#editor-session) for
+completion checks during the replay. Rename requires every expected edit, the
+new name, and each document's expected version. The client never applies the
+returned edits. Diagnostics must have the exact code, message, range, source,
+severity, URI, and edited version.
 
 ## Scenarios and boundaries
 
@@ -193,7 +196,8 @@ analyses in one worker; process command lines record the override. The separate
 [memory soak](#memory-soak) covers default worker retirement; members and broader
 cursor distributions need separate benchmarks. The
 [typing-burst scenario](#cancelled-completion-typing-burst) covers a fixed burst
-of cancelled completions.
+of cancelled completions. See [Editor session](#editor-session) for the typing
+replay.
 
 ### Error-result regression
 
@@ -237,12 +241,146 @@ transactions; `--require-probes` requires the final useful query and automatic
 analysis to finish. These metrics describe a fixed burst followed by a pause,
 not continuous typing or a general cancellation latency budget.
 
+### Editor session
+
+With `--editor-session`, each block also replays a message pattern recorded
+while typing into a method body in Neovim 0.11.6 with LazyVim and blink.cmp.
+The operation first restores a current project, then types the following text
+key by key before the line that holds the pinned query anchor, using that
+line's indentation.
+
+```text
+var benchA = {token};
+var benchB = benchA;
+```
+
+The replay requires an ASCII `query.token` for `{token}`. `--key-ms` sets the
+nominal gap between keys (default 100 ms) and must be positive and finite. A
+fixed-seed generator moves each scheduled key by up to 30% of that gap.
+`--editor-hints` chooses whether every change is followed by an inlay-hint
+request (`every-change`, the default) or only the last key is
+(`after-typing`, for an editor that hides hints in Insert mode).
+`--editor-session` can't be combined with `--first-semantic`, `--parse-work`,
+or `--smoke`. The two editor options apply only to this scenario. The replay
+uses a separate server session in each block that advertises completion context
+and inlay-hint refresh support.
+
+The recorded pattern models four messages:
+
+- `textDocument/didChange` carries the whole text. It is sent at once when at
+  least 150 ms have passed since the last change; otherwise the latest text is
+  held and sent when the 150 ms interval elapses. A completion request or the
+  `after-typing` hint request sends any held change first.
+- `textDocument/inlayHint` requests hints for the whole document.
+- `textDocument/completion` has `triggerKind` 1 after an identifier character
+  when no completion was requested for the current word, and `triggerKind` 3
+  after another identifier character if the last reply for that word was
+  `isIncomplete: true`. An unanswered request for the word suppresses
+  further identifier requests. A `.` after an identifier sends `triggerKind` 2
+  with `triggerCharacter` ".". Any non-identifier character ends the word and
+  cancels an unanswered request for it with `$/cancelRequest`.
+- `textDocument/semanticTokens/full` is scheduled 200 ms after the last change
+  is sent. Sending another change restarts the timer.
+
+After the last key and any held change, the operation waits for exactly one
+reply to every request, a nonempty inlay-hint reply for the final text, a
+successful reply to the semantic-tokens request sent after the last change, and
+the final version's exact semantic diagnostic. As in the other edit scenarios, the
+corpus's appended unresolved name makes that diagnostic observable, and an
+empty parser publication cannot finish the interval. After an empty hint reply
+for the final text, the client retries once a `workspace/inlayHint/refresh`
+has arrived or 50 ms have elapsed since sending the hint request.
+Every reply to a cancelled completion must be `RequestCancelled` (-32800) or
+a normal result. Token requests before the final change may return
+`ContentModified` (-32801). The sample retains every probe emitted during the
+replay, including those from cancelled transactions. `--require-probes`
+checks for the final automatic analysis's worker result, server round trip,
+and completion probes after the final change's parser diagnostics probe.
+Names for the query token must contain the completion label and its
+hover detail. Names for `benchA` must contain `benchA`. The run does not require
+that names arrive: whether they do, and how soon, is what the scenario measures.
+
+| Sample field | Meaning |
+| --- | --- |
+| `keys` | Keys typed, including the inserted indentation. |
+| `changes` | `didChange` notifications sent. |
+| `completion_requests` | Completion requests sent. |
+| `completion_names` | Replies with at least one item whose `kind` is not 14 (keyword). |
+| `completion_keywords_only` | Nonempty replies with only keyword items. |
+| `completion_empty_incomplete`, `completion_empty` | Empty replies with `isIncomplete: true`, and empty replies that are not incomplete. |
+| `completion_cancelled` | Unanswered requests cancelled with `$/cancelRequest`; a later normal reply still counts in the reply fields. |
+| `names_latency_ms` | Request to reply, for every reply with names; summaries pool the values. |
+| `word_first_names_ms` | From the first key of `{token}` and of the second `benchA` to the first names reply to a request for that word, or null if none arrived. Summaries add one row per word that has a value. |
+| `hints_ms`, `tokens_ms`, `diagnostic_latency_ms` | From the last key to the final nonempty hint reply, the final semantic-tokens reply, and the exact diagnostic publication. |
+| `discarded_analyses`, `worker_replacements` | Server log lines that say `discarded analysis` and `replacing analysis worker` during the operation. |
+| `request_ids`, `probes` | Every request sent, and every emitted probe, as the typing burst records them. |
+
+Summaries report each numeric field as the other scenarios report `latency_ms`;
+`names_latency_ms` is pooled, and the human summary adds the pooled
+`completion_names / completion_requests` ratio. Benchmark comparison and
+resource reports skip `editor_session` rows. This is a model of one editor's
+message pattern at one speed with fixed text. It does not measure an editor,
+other completion clients, navigation, folding, or document highlights, and a
+different typing speed, hint setting, or text changes the mix. It measures how
+often this server answers with names at all, not that it must. It is not part of
+`--smoke`: typing the small project's 45 keys at the default 100 ms takes about
+4.5 s before any wait, over the smoke case's one-second budget.
+
+Measured on 2026-12-05 at revision `0ccae3c0`, on the Intel Core i7-14700KF
+reference host (28 logical CPUs, Linux `7.0.0-44-generic`, Python 3.14.4), with
+the pinned Virgil compiler and the default 384 MiB worker heap. Other jobs ran
+on the host's other CPUs. Both runs used `--project aeneas --cpu 12 --worker-cpu 14`, three
+process blocks, two warmups, and five measured operations per block, for 15
+measured sessions per mode:
+
+```sh
+python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --require-probes \
+  --project aeneas --editor-session --editor-hints every-change \
+  --cpu 12 --worker-cpu 14 --output build/bench-results/editor-session-every-change.json
+python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --require-probes \
+  --project aeneas --editor-session --editor-hints after-typing \
+  --cpu 12 --worker-cpu 14 --output build/bench-results/editor-session-after-typing.json
+```
+
+Counts are medians over the 15 measured sessions; latencies are **median
+(p10–p90), in milliseconds**, with the number of values when it differs from 15.
+
+| Sample field | `every-change` | `after-typing` |
+| --- | ---: | ---: |
+| `keys` | 52 | 52 |
+| `changes` | 39 | 39 |
+| `completion_requests` | 6 | 6 |
+| `completion_names` | 4 | 4 |
+| names / requests (pooled) | 60/90 (66.7%) | 60/90 (66.7%) |
+| `completion_keywords_only` | 0 | 0 |
+| `completion_empty`, `completion_empty_incomplete` | 2, 0 | 2, 0 |
+| `completion_cancelled` | 0 | 0 |
+| `names_latency_ms` | 262.452 (239.455–281.823), n=60 | 133.242 (124.199–143.444), n=60 |
+| `word_first_names_ms.explicitName` | 252.766 (219.085–269.345) | 131.491 (125.520–135.694) |
+| `word_first_names_ms.benchA` | 274.081 (257.102–291.171) | 128.162 (120.628–133.829) |
+| `hints_ms` | 458.698 (448.298–486.911) | 305.145 (301.429–313.878) |
+| `tokens_ms` | 458.894 (448.511–487.244) | 305.469 (301.765–314.148) |
+| `diagnostic_latency_ms` | 458.437 (448.026–485.992) | 304.512 (300.815–313.680) |
+| `discarded_analyses` | 16 | 0 |
+| `worker_replacements` | 0 | 0 |
+
+The typed text has six words. Two are the names of the declarations being
+typed, where the empty list is the answer, so four requests per session need
+names, and all four got them in both modes. With hints only after typing, the
+names arrived about 130 ms after the request, no analysis was discarded, and
+the final hint, tokens, and diagnostic settled together about 0.31 s after the
+last key. With hints after every change, each hint request makes the pending
+analysis urgent, so the debounce does not apply and the next change makes the
+started analysis stale: 16 analyses per session were discarded, a completion's
+analysis waited behind them, the names arrived after about 260 ms, and the
+final hint, tokens, and diagnostic settled about 0.46 s after the last key.
+
 ### First semantic diagnostics
 
-With `--first-semantic`, each block runs fresh launches instead of the scenarios
-above; the option can't be combined with `--error-result`, `--typing-burst`, or
-`--inlay-refresh`. Every sample, warmups included, starts a new server with no
-extra options, and that server starts its own worker. After `initialize` and
+With `--first-semantic`, each block runs fresh launches. Select this workload
+by itself and leave `--inlay-refresh` unset. Every sample, warmups included,
+starts a new server with no extra options, and that server starts its own
+worker. After `initialize` and
 `initialized`, the client opens the project's unsaved configuration and the
 query file with the pinned unresolved-name edit already appended, at version 1.
 `first_semantic_config_first` opens the configuration first, and
@@ -401,9 +539,10 @@ measured operations; use raw block IDs when comparing correlated samples.
 Process records include current RSS, and Linux adds process peak RSS when
 readable; macOS uses `ps` and leaves peak RSS null.
 
-[First-semantic](#first-semantic-diagnostics) sessions and every session of an
-`--error-result` or [`--parse-work`](#parse-work) run also keep a
-`resource_summary`; the default run isn't sampled. A sampler thread reads the server and its child processes every 50 ms,
+[First-semantic](#first-semantic-diagnostics) and [`--parse-work`](#parse-work)
+sessions also keep a `resource_summary`. With `--error-result`, sessions for
+the ordinary scenarios and error-result workload keep it too. A sampler thread
+reads the server and its child processes every 50 ms,
 when the session starts and stops, when the scenario changes, and again at once
 when it sees the set of processes change. On Linux it reads `/proc` without
 starting a process, about 33 µs per pass on the reference host, and that time

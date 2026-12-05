@@ -271,6 +271,26 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(result.stdout, text)
         self.assertEqual(result.stderr.count("::warning title=Resource check::"), 1)
 
+    def test_resource_reports_ignore_editor_transactions_and_worker_metadata(self):
+        expected_report = report.resources(self.result, self.policy)
+        expected_baseline = report.resource_baseline(self.result, self.policy)
+        block = next(block for block in self.result["blocks"] if block["build"] == 1)
+        editor = {"scenario": "editor_session", "server_pid": 7000, "completion_requests": 6}
+        block["samples"] += [
+            {**editor, "iteration": 0, "warmup": True, "probes": bench.probes(
+                f"BENCH server 1 worker_heap_bytes {HEAP}\n"
+                "BENCH server 1 worker_pid 7001\n"
+                "BENCH worker 7 allocated_bytes 10000\n"
+                f"BENCH server 8 worker_heap_bytes {HEAP * 2}\n"
+                "BENCH server 8 worker_pid 7002\n"
+                "BENCH worker 1 allocated_bytes 10000\n")},
+            {**editor, "iteration": 1, "warmup": False, "probes": bench.probes(
+                "BENCH worker 7 allocated_bytes 11000\n")},
+        ]
+        self.result["summary"] = bench.summaries(self.result["blocks"])
+        self.assertEqual(report.resources(self.result, self.policy), expected_report)
+        self.assertEqual(report.resource_baseline(self.result, self.policy), expected_baseline)
+
     def test_result_bytes_are_reported_only_and_pending_is_always_a_warning(self):
         set_worker(self.result, 1, "aeneas", "fresh_analysis", "result_bytes", lambda v: v * 3)
         _, verdicts, _ = self.check(policy=approved(self.policy), enforce=True)

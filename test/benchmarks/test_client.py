@@ -183,6 +183,272 @@ class ValidationTest(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "must occur once"):
                     bench.parse_work_inputs(name, {**project, "edits": {"semantic": {"append": PARSE_WORK_DUPLICATE[name]}}})
 
+    def test_editor_session_input_inserts_corpus_text_before_the_anchor(self):
+        projects = json.loads(bench.corpus.MANIFEST.read_text())["projects"]
+        for name, project in projects.items():
+            with self.subTest(project=name):
+                path = ROOT / project["query"]["path"]
+                if not path.exists():
+                    self.skipTest("vendor/virgil is not initialized")
+                text = path.read_text()
+                inputs = bench.editor_session_input(name, project, text)
+                data = text.encode()
+                token = project["query"]["token"].encode()
+                self.assertEqual(inputs["prefix"] + inputs["suffix"], data)
+                self.assertEqual(inputs["line"], project["query"]["range"]["start"]["line"])
+                self.assertEqual(inputs["prefix"].count(b"\n"), project["query"]["range"]["start"]["line"])
+                self.assertTrue(inputs["prefix"].endswith(b"\n"))
+                rest = data.splitlines(keepends=True)[inputs["line"]]
+                indent = rest[:len(rest) - len(rest.lstrip(b"\t "))]
+                self.assertEqual(inputs["typed"],
+                                 indent + b"var benchA = " + token + b";\n" +
+                                 indent + b"var benchB = benchA;\n")
+        with self.assertRaisesRegex(AssertionError, "ASCII"):
+            bench.editor_session_input("bad", {**self.project, "query": {**self.project["query"], "token": "é"}},
+                                       "é")
+
+    def replay_editor_session(self, mode, invalid=None, query_reply=None, *, key_ms=100, events=None,
+                              hint_retry=None, completion_stall=False, contexts=None, write_ms=None):
+        block = self.block
+        block.args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", str(key_ms)])
+        block.row = {"project": "small", "samples": []}
+        now = 0
+        messages, requested, cancelled = [], [], []
+        stalled_notification = None
+        final_text_sent = False
+        empty_final_hint = hint_retry is not None
+        expected = copy.deepcopy(self.project["edits"]["semantic"]["expected"])
+        for end in ("start", "end"):
+            expected["range"][end]["line"] += 2
+
+        def receive(_session, deadline):
+            nonlocal now
+            limit = now if deadline is None else round(deadline * 1e9)
+            messages.sort(key=lambda entry: entry[0])
+            if messages and messages[0][0] <= limit:
+                received, msg = messages.pop(0)
+                now = max(now, received)
+                if msg is stalled_notification:
+                    now += 70_000_000
+                return msg
+            now = max(now, limit)
+            raise AssertionError("server did not answer before the deadline")
+
+        def send(method, params, request=True):
+            nonlocal now, stalled_notification, final_text_sent, empty_final_hint
+            if write_ms is not None:
+                now += write_ms.get(method, 0) * 1_000_000
+            if events is not None:
+                events.append((method, now))
+            if method == "textDocument/didChange":
+                if "\t\tvar benchB = benchA;\n\t\treturn" in params["contentChanges"][0]["text"]:
+                    final_text_sent = True
+                    messages.append((now + 25_000_000, {"method": "textDocument/publishDiagnostics", "params": {
+                        **params["textDocument"], "diagnostics": [expected]}}))
+                    log.write(b"virgil-lsp: discarded analysis 1 of project small: its input changed\n")
+                    log.flush()
+                return
+            if method == "$/cancelRequest":
+                id = params["id"]
+                cancelled.append(id)
+                if not any(msg.get("id") == id for _, msg in messages):
+                    messages.append((now + 10_000_000, {"id": id, "error": {"code": -32800, "message": "cancelled"}}))
+                return
+            id = len(requested) + 1
+            requested.append(method)
+            delay = 10_000_000
+            if method == "textDocument/completion":
+                if contexts is not None:
+                    contexts.append(params["context"])
+                position = params["position"]
+                site = (position["line"], position["character"])
+                result = {"isIncomplete": False, "items": []}
+                if site == (5, 16):
+                    if query_reply is None:
+                        return id
+                    result = query_reply
+                    if completion_stall:
+                        stalled_notification = {"method": "textDocument/publishDiagnostics", "params": {
+                            "uri": block.uri, "version": block.version, "diagnostics": []}}
+                        messages.append((now + 1_000_000, stalled_notification))
+                        delay = 1_000_000
+                elif completion_stall and site == (5, 17):
+                    delay = 0
+                elif site == (6, 3):
+                    result = [{"label": "total", "kind": 6, "detail": "var total: int"}]
+                elif site == (6, 16):
+                    delay = 3_000_000_000
+                    result = [{"label": "benchA", "kind": 6}]
+            elif method == "textDocument/inlayHint":
+                result = [{"position": {"line": 5, "character": 11}, "label": ": int", "kind": 1}]
+                if final_text_sent and empty_final_hint:
+                    empty_final_hint = False
+                    result = []
+                    if hint_retry == "refresh":
+                        messages.append((now + 30_000_000, {"id": "refresh-1", "method": "workspace/inlayHint/refresh"}))
+            else:
+                self.assertEqual(method, "textDocument/semanticTokens/full")
+                result = {"data": [5, 6, 6, 1, 0]}
+            msg = {"id": id, "result": result}
+            if invalid and method == invalid[0]:
+                msg = invalid[1](msg)
+            messages.append((now + delay, msg))
+            return id
+
+        def acknowledge(frame):
+            reply = json.loads(frame.split(b"\r\n\r\n", 1)[1])
+            self.assertEqual(reply, {"jsonrpc": "2.0", "id": "refresh-1", "result": None})
+            events.append(("refresh acknowledgement", now))
+
+        with tempfile.TemporaryFile(dir=ROOT) as log, mock.patch.object(block, "restore"), \
+                mock.patch.object(bench.Session, "receive", receive), \
+                mock.patch.object(bench, "time", monotonic_ns=lambda: now):
+            block.s = bench.HintsSession.__new__(bench.HintsSession)
+            block.s.err, block.s.proc, block.s.refreshes = log, mock.Mock(pid=127), []
+            block.s.send, block.s.raw = send, acknowledge
+            block.editor_session(0)
+        return block.row["samples"][0], requested, cancelled
+
+    def test_editor_session_emits_documented_sample_for_each_hint_mode(self):
+        for mode in ("every-change", "after-typing"):
+            with self.subTest(mode=mode):
+                sample, requested, cancelled = self.replay_editor_session(mode)
+                self.assertEqual(set(sample), {"scenario", "iteration", "warmup", "version", "server_pid", "keys",
+                    "changes", "completion_requests", "completion_names", "completion_keywords_only",
+                    "completion_empty_incomplete", "completion_empty", "completion_cancelled", "names_latency_ms",
+                    "word_first_names_ms", "hints_ms", "tokens_ms", "diagnostic_latency_ms", "discarded_analyses",
+                    "worker_replacements", "request_ids", "probes"})
+                self.assertEqual(sample["scenario"], "editor_session")
+                self.assertEqual(sample["keys"], len("\t\tvar benchA = total;\n\t\tvar benchB = benchA;\n"))
+                self.assertEqual((sample["completion_requests"], sample["completion_names"],
+                                  sample["completion_empty"], sample["completion_cancelled"]), (6, 2, 3, 2))
+                self.assertEqual(len(cancelled), 2)
+                self.assertEqual(sample["discarded_analyses"], 1)
+                self.assertEqual(sample["request_ids"], list(range(1, len(requested) + 1)))
+                self.assertEqual(requested.count("textDocument/inlayHint"), sample["changes"] if mode == "every-change" else 1)
+                self.assertEqual(sample["word_first_names_ms"], {"total": None, "benchA": 3000.0})
+                self.assertAlmostEqual(sample["tokens_ms"] - sample["hints_ms"], 200.0)
+                self.assertAlmostEqual(sample["diagnostic_latency_ms"] - sample["hints_ms"], 15.0)
+
+    def test_editor_session_coalesces_final_change_unless_the_final_hint_needs_it(self):
+        for mode in ("every-change", "after-typing"):
+            with self.subTest(mode=mode):
+                events = []
+                self.replay_editor_session(mode, key_ms=10, events=events)
+                changes = [at for method, at in events if method == "textDocument/didChange"]
+                hints = [at for method, at in events if method == "textDocument/inlayHint"]
+                tokens = [at for method, at in events if method == "textDocument/semanticTokens/full"]
+                if mode == "every-change":
+                    self.assertEqual(changes[-1] - changes[-2], 150_000_000)
+                else:
+                    self.assertLess(changes[-1] - changes[-2], 150_000_000)
+                self.assertEqual(hints[-1], changes[-1])
+                self.assertEqual(tokens, [changes[-1] + 200_000_000])
+
+    def test_editor_deadlines_start_after_delayed_writes(self):
+        events = []
+        self.replay_editor_session("every-change", key_ms=10, events=events,
+                                   write_ms={"textDocument/didChange": 40})
+        changes = [at for method, at in events if method == "textDocument/didChange"]
+        self.assertEqual(changes[-1] - changes[-2], 190_000_000)
+
+        events = []
+        sample, _, _ = self.replay_editor_session("after-typing", key_ms=400, events=events, hint_retry="timer",
+            write_ms={"textDocument/didChange": 40, "textDocument/inlayHint": 40, "textDocument/completion": 40})
+        change = None
+        for method, at in events:
+            if method == "textDocument/didChange":
+                change = at
+            elif method == "textDocument/semanticTokens/full":
+                self.assertEqual(at - change, 200_000_000)
+        hints = [at for method, at in events if method == "textDocument/inlayHint"]
+        self.assertEqual(hints[1] - hints[0], 90_000_000)
+        self.assertEqual(sample["names_latency_ms"][0], 10.0)
+
+    def test_empty_final_hint_retries_before_the_token_timer(self):
+        for mode in ("every-change", "after-typing"):
+            for wake, retry_ms in (("timer", 50), ("refresh", 30)):
+                with self.subTest(mode=mode, wake=wake):
+                    events = []
+                    self.replay_editor_session(mode, key_ms=10, events=events, hint_retry=wake)
+                    hints = [at for method, at in events if method == "textDocument/inlayHint"]
+                    tokens = next(at for method, at in events if method == "textDocument/semanticTokens/full")
+                    self.assertEqual(hints[-1] - hints[-2], retry_ms * 1_000_000)
+                    self.assertLess(hints[-1], tokens)
+                    acks = [at for method, at in events if method == "refresh acknowledgement"]
+                    self.assertEqual(acks, [hints[-1]] if wake == "refresh" else [])
+
+    def test_overdue_keys_process_ready_completion_before_retry_or_cancel(self):
+        for incomplete in (False, True):
+            with self.subTest(incomplete=incomplete):
+                reply = {"isIncomplete": incomplete, "items": []}
+                contexts = []
+                sample, _, cancelled = self.replay_editor_session("after-typing", query_reply=reply,
+                    key_ms=10, completion_stall=True, contexts=contexts)
+                self.assertEqual(sample["completion_requests"], 7 if incomplete else 6)
+                expected = [1, 1, 1, 3, 1, 1, 1] if incomplete else [1] * 6
+                self.assertEqual(contexts, [{"triggerKind": kind} for kind in expected])
+                self.assertEqual(len(cancelled), 1)
+
+    def test_editor_poll_reads_ready_frames_without_waiting_for_missing_bytes(self):
+        session = bench.HintsSession.__new__(bench.HintsSession)
+        session.buffer, session.transcript, session.answered = b"", [], set()
+        self.block.s = session
+        message = {"jsonrpc": "2.0", "id": 1, "result": []}
+        payload = json.dumps(message).encode()
+        header = f"Content-Length: {len(payload)}\r\n\r\n".encode()
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb") as stdout, os.fdopen(write_fd, "wb", buffering=0) as server:
+            session.proc = mock.Mock(stdout=stdout)
+            server.write(header + payload[:4])
+            self.assertIsNone(self.block.editor_message(None))
+            server.write(payload[4:])
+            self.assertEqual(self.block.editor_message(None), message)
+
+    def test_editor_process_reserves_worker_analyses_and_only_editor_capabilities(self):
+        args, _ = bench.parse_args(["--editor-session", "--error-result", "--key-ms", "400"])
+        block = bench.Block(self.block.exe, self.project, args, {"project": "small"})
+        with mock.patch.object(bench, "HintsSession") as editor, mock.patch.object(bench, "Session") as legacy, \
+                mock.patch.object(bench, "ResourceSampler") as sampler:
+            for factory in (editor, legacy):
+                factory.return_value.result.return_value = {"capabilities": {}}
+            block.session(editor=True)
+            editor_option = editor.call_args.args[1]
+            self.assertTrue(editor_option.startswith("--worker-max-analyses="))
+            automatic_changes, restore, startup = 45, 1, 2
+            identifier_keys = sum(map(len, ("var", "benchA", "total", "var", "benchB", "benchA")))
+            completion_jobs_with_reruns = 2 * identifier_keys
+            worked_bound = startup + 7 * (automatic_changes + restore + completion_jobs_with_reruns)
+            self.assertGreater(int(editor_option.split("=")[1]), worked_bound)
+            params = editor.return_value.send.call_args_list[0].args[1]["capabilities"]
+            self.assertEqual(params["textDocument"]["completion"], {"contextSupport": True})
+            self.assertEqual(params["workspace"]["inlayHint"], {"refreshSupport": True})
+            sampler.assert_not_called()
+
+            block.session()
+            self.assertEqual(legacy.call_args.args[1:], ("--worker-max-analyses=190",))
+            params = legacy.return_value.send.call_args_list[0].args[1]["capabilities"]
+            self.assertNotIn("completion", params["textDocument"])
+            self.assertEqual(params["workspace"]["inlayHint"], {"refreshSupport": False})
+            sampler.assert_called_once()
+
+    def test_editor_query_completion_accepts_array_with_expected_label_and_detail(self):
+        item = {"label": "total", "kind": 6, "detail": "var total: int"}
+        sample, _, _ = self.replay_editor_session("after-typing", query_reply=[item])
+        self.assertEqual(sample["word_first_names_ms"]["total"], 10.0)
+        with self.assertRaisesRegex(AssertionError, "editor query completion"):
+            self.replay_editor_session("after-typing", query_reply=[{**item, "detail": "var total: byte"}])
+
+    def test_editor_session_rejects_invalid_replies_before_emitting_a_sample(self):
+        for invalid, problem in (
+                (("textDocument/completion", lambda msg: {"id": msg["id"]}), "reply envelope"),
+                (("textDocument/completion", lambda msg: {**msg, "id": float(msg["id"])}), "reply envelope"),
+                (("textDocument/completion", lambda msg: {**msg, "result": {"items": [], "isIncomplete": 1}}), "isIncomplete"),
+                (("textDocument/inlayHint", lambda msg: {**msg, "result": [True]}), "hint reply"),
+                (("textDocument/semanticTokens/full", lambda msg: {**msg, "result": {"data": [1]}}), "tokens reply")):
+            with self.subTest(problem=problem), self.assertRaisesRegex(AssertionError, problem):
+                self.replay_editor_session("after-typing", invalid)
+            self.assertEqual(self.block.row["samples"], [])
 
     def test_capture_split_probes_match_every_capture(self):
         split = list(bench.CAPTURE_SPLIT_METRICS)
@@ -238,20 +504,117 @@ class SummaryTest(unittest.TestCase):
         blocks = [{"build": 0, "project": "small", "processes": [{"resources": []}], "samples": [
             {"scenario": "definition", "warmup": False, "latency_ms": 1.5, "probes": []}]}]
         self.assertEqual([row["metric"] for row in bench.summaries(blocks)], ["latency_ms"])
+        del blocks[0]["samples"][0]["latency_ms"]
+        with self.assertRaisesRegex(KeyError, "latency_ms"):
+            bench.summaries(blocks)
 
     def test_first_semantic_cannot_be_combined_with_other_workloads(self):
-        for flag in ("--error-result", "--typing-burst", "--inlay-refresh", "--parse-work"):
+        for flag in ("--error-result", "--typing-burst", "--inlay-refresh", "--parse-work", "--editor-session"):
             result = subprocess.run([sys.executable, ROOT / "scripts/bench-lsp.py", "--first-semantic", flag,
                                      "--output", "/dev/null"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("--first-semantic runs alone", result.stderr)
 
     def test_parse_work_cannot_be_combined_with_other_workloads(self):
-        for flag in ("--error-result", "--typing-burst", "--inlay-refresh"):
+        for flag in ("--error-result", "--typing-burst", "--inlay-refresh", "--editor-session"):
             result = subprocess.run([sys.executable, ROOT / "scripts/bench-lsp.py", "--parse-work", flag,
                                      "--output", "/dev/null"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("--parse-work runs alone", result.stderr)
+
+    def test_editor_session_cannot_be_combined_with_smoke(self):
+        result = subprocess.run([sys.executable, ROOT / "scripts/bench-lsp.py", "--smoke", "--editor-session",
+                                 "--output", "/dev/null"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("--editor-session cannot be combined with --smoke", result.stderr)
+
+    def test_editor_session_key_ms_must_be_positive_and_finite(self):
+        for value in ("0", "-1", "nan", "inf", "1e309"):
+            result = subprocess.run([sys.executable, ROOT / "scripts/bench-lsp.py", "--editor-session",
+                                     "--key-ms", value, "--output", "/dev/null"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("--key-ms must be positive and finite", result.stderr)
+
+    def test_editor_session_parses_defaults_and_both_hint_modes(self):
+        args, _ = bench.parse_args(["--editor-session"])
+        self.assertEqual((args.editor_session, args.editor_hints, args.key_ms), (True, "every-change", 100))
+        for mode in ("every-change", "after-typing"):
+            args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", "75.5"])
+            self.assertEqual((args.editor_session, args.editor_hints, args.key_ms), (True, mode, 75.5))
+
+    def test_explicit_editor_options_require_editor_session(self):
+        for argv in (["--editor-hints", "after-typing"], ["--key-ms", "75.5"],
+                     ["--editor-hints=every-change"], ["--key-ms=100"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as error:
+                    bench.parse_args(argv)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("require --editor-session", stderr.getvalue())
+
+    def test_editor_session_samples_summarize_their_own_metrics(self):
+        sample = {"scenario": "editor_session", "warmup": False, "keys": 45, "changes": 34,
+                  "completion_requests": 6, "completion_names": 2, "completion_keywords_only": 1,
+                  "completion_empty_incomplete": 1, "completion_empty": 1, "completion_cancelled": 0,
+                  "names_latency_ms": [2.0, 4.0], "word_first_names_ms": {"total": 3.0, "benchA": None},
+                  "hints_ms": 1.0, "tokens_ms": 2.0, "diagnostic_latency_ms": 3.0,
+                  "discarded_analyses": 7, "worker_replacements": 1, "probes": []}
+        rows = {row["metric"]: row for row in
+                bench.summaries([{"build": 0, "project": "aeneas", "samples": [sample]}])}
+        self.assertNotIn("latency_ms", rows)
+        self.assertEqual(rows["keys"]["median"], 45)
+        self.assertEqual(rows["names_latency_ms"]["n"], 2)
+        self.assertEqual(rows["names_latency_ms"]["median"], 3)
+        # A null first-reply time is omitted, not summarized as zero.
+        self.assertEqual(rows["word_first_names_ms.total"]["median"], 3)
+        self.assertNotIn("word_first_names_ms.benchA", rows)
+        self.assertEqual(rows["discarded_analyses"]["median"], 7)
+        self.assertEqual(rows["worker_replacements"]["median"], 1)
+
+    def test_editor_sample_without_completion_requests_cannot_be_summarized(self):
+        valid = {"scenario": "editor_session", "warmup": False, "completion_requests": 6, "probes": []}
+        for warmup in (False, True):
+            invalid = {**valid, "completion_requests": 0, "warmup": warmup}
+            with self.subTest(warmup=warmup), self.assertRaisesRegex(AssertionError, "no completion requests"):
+                bench.summaries([{"build": 0, "project": "small", "samples": [valid, invalid]}])
+
+    def test_editor_capture_requires_final_analysis_and_keeps_probes_in_json(self):
+        pinned = json.loads(bench.corpus.MANIFEST.read_text())
+        earlier = ("BENCH server 0 parser_diagnostics_us 100\n"
+                   "BENCH server 41 request_encode_us 110\n"
+                   "BENCH worker 9 result_encode_us 120\n"
+                   "BENCH server 41 roundtrip_us 130\n"
+                   "BENCH server 0 complete_us 140\n")
+        final_edit = "BENCH server 0 parser_diagnostics_us 150\n"
+        final = ["BENCH server 42 request_encode_us 160\n", "BENCH worker 10 result_encode_us 170\n",
+                 "BENCH server 42 roundtrip_us 180\n", "BENCH server 0 complete_us 190\n"]
+        argv = ["bench-lsp.py", "--editor-session", "--require-probes", "--cpu", "none", "--project", "small",
+                "--blocks", "1", "--operations", "1", "--warmups", "0", "--key-ms", "400"]
+
+        def capture(trace):
+            sample = {"scenario": "editor_session", "warmup": False, "changes": 2, "hints_ms": 200,
+                      "discarded_analyses": 0, "completion_names": 1, "completion_requests": 2,
+                      "probes": bench.probes(trace)}
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "binary_info", return_value={}), \
+                    mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
+                    mock.patch.object(bench.corpus, "generate", return_value=pinned), \
+                    mock.patch.object(bench.Block, "run", lambda block: block.row["samples"].append(sample)), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()) as stderr:
+                bench.main()
+            return json.loads(stdout.getvalue()), stderr.getvalue()
+
+        for bad in ("", final_edit, *(final_edit + "".join(final[:index] + final[index + 1:])
+                                     for index in range(len(final)))):
+            with self.subTest(trace=bad), self.assertRaisesRegex(AssertionError, "missing completed automatic analysis"):
+                capture(earlier + bad)
+
+        result, stderr = capture(earlier + final_edit + "".join(final))
+        self.assertEqual(result["blocks"][0]["samples"][0]["probes"][-1],
+                         {"process": "server", "analysis_id": 0, "metric": "complete_us", "value": 190})
+        self.assertIn("worker.result_encode_us", {row["metric"] for row in result["summary"]})
+        self.assertIn("editor_session hints_ms: median 200.000", stderr)
+        self.assertIn("editor_session completion names/requests: 1/2 (50.0%)", stderr)
+        self.assertNotIn("server.", stderr)
+        self.assertNotIn("worker.", stderr)
 
 
 class ResourceTest(unittest.TestCase):
