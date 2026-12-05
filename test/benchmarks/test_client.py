@@ -55,6 +55,60 @@ class ValidationTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.block.snapshot(stale)
 
+    def test_complete_snapshot_precondition_needs_the_member_unless_the_build_predates_selections(self):
+        complete, partial = {**self.snapshot, "complete": True}, {**self.snapshot, "complete": False}
+        self.assertIs(self.block.snapshot(complete, complete=True), complete)
+        self.block.snapshot(partial)  # Only the navigation precondition asks for a complete snapshot.
+        for result in (partial, {**self.snapshot, "complete": 1}):
+            with self.subTest(result=result), self.assertRaises(AssertionError):
+                self.block.snapshot(result, complete=True)
+        # A missing member passes only on a build known to predate worker protocol 19.
+        for protocol, accepted in ((None, False), (19, False), (20, False), (18, True)):
+            block = bench.Block(self.block.exe, self.project, self.block.args, {}, protocol=protocol)
+            with self.subTest(protocol=protocol):
+                if accepted:
+                    self.assertTrue(block.snapshot_complete(self.snapshot))
+                    block.snapshot(self.snapshot, complete=True)
+                else:
+                    with self.assertRaisesRegex(AssertionError, "not known to predate"):
+                        block.snapshot(self.snapshot, complete=True)
+                self.assertFalse(block.snapshot_complete(partial))
+
+    def test_protocol_version_comes_from_metadata_or_the_builds_own_matching_source(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        source = directory / bench.PROTOCOL_SOURCE
+        source.parent.mkdir(parents=True)
+        source.write_text("component AnalysisWire {\n\tdef PROTOCOL_VERSION = 18;\n}\n")
+        exe = directory / "build/bench/virgil-lsp"
+        older = {"commands": {"virgil-lsp": ["scripts/v3c.sh", "-output=build/bench", "src/main.v3"]},
+                 "source_sha256": {bench.PROTOCOL_SOURCE: bench.corpus.sha256(source.read_bytes())}}
+        self.assertEqual(bench.analysis_protocol(exe, {**older, "analysis_protocol_version": 19}), (19, "metadata"))
+        self.assertEqual(bench.analysis_protocol(exe, older), (18, "source"))
+        unknown = (None, None)
+        self.assertEqual(bench.analysis_protocol(exe, None), unknown)  # A smoke run without metadata.
+        self.assertEqual(bench.analysis_protocol(directory / "elsewhere/virgil-lsp", older), unknown)
+        for commands in ({}, {"virgil-lsp": ["-output=" + str(exe.parent)]}):
+            self.assertEqual(bench.analysis_protocol(exe, {**older, "commands": commands}), unknown)
+        self.assertEqual(bench.analysis_protocol(exe, {**older, "source_sha256": {}}), unknown)
+        source.write_text("component AnalysisWire {\n\tdef PROTOCOL_VERSION = 19;\n}\n")  # Not the built source.
+        self.assertEqual(bench.analysis_protocol(exe, older), unknown)
+
+    def test_complete_analyses_count_complete_snapshots(self):
+        def trace(*flags, installed=None):
+            installed = len(flags) if installed is None else installed
+            return bench.probes("BENCH server 0 parser_diagnostics_us 10\n" +
+                                "".join(f"BENCH server {i + 1} snapshot_bytes 100\n" for i in range(installed)) +
+                                "".join(f"BENCH server {i + 1} snapshot_complete {flag}\n" for i, flag in enumerate(flags)))
+        self.assertEqual(bench.complete_analyses(trace(), False), 0)
+        self.assertEqual(bench.complete_analyses(trace(0), False), 0)
+        self.assertEqual(bench.complete_analyses(trace(0, 1), False), 1)
+        self.assertEqual(bench.complete_analyses(trace(1, 1), False), 2)
+        # Snapshots without the flag: unknown on a build with selections, all complete before them.
+        self.assertIsNone(bench.complete_analyses(trace(installed=2), False))
+        self.assertEqual(bench.complete_analyses(trace(installed=2), True), 2)
+        self.assertIsNone(bench.complete_analyses([], True))  # A build without probes.
+
     def test_reused_analysis_must_advance_generation(self):
         self.block.analysis(self.snapshot)
         with self.assertRaises(AssertionError):
@@ -317,7 +371,7 @@ class ValidationTest(unittest.TestCase):
                     "changes", "completion_requests", "completion_names", "completion_keywords_only",
                     "completion_empty_incomplete", "completion_empty", "completion_cancelled", "names_latency_ms",
                     "word_first_names_ms", "hints_ms", "tokens_ms", "diagnostic_latency_ms", "discarded_analyses",
-                    "worker_replacements", "request_ids", "probes"})
+                    "worker_replacements", "complete_analyses", "request_ids", "probes"})
                 self.assertEqual(sample["scenario"], "editor_session")
                 self.assertEqual(sample["keys"], len("\t\tvar benchA = total;\n\t\tvar benchB = benchA;\n"))
                 self.assertEqual((sample["completion_requests"], sample["completion_names"],
@@ -570,6 +624,15 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(rows["discarded_analyses"]["median"], 7)
         self.assertEqual(rows["worker_replacements"]["median"], 1)
 
+    def test_complete_analyses_are_summarized_only_when_known(self):
+        def sample(count):
+            return {"scenario": "semantic_diagnostic", "warmup": False, "latency_ms": 1.0,
+                    "complete_analyses": count, "probes": []}
+        rows = {row["metric"]: row for row in bench.summaries([{"build": 0, "project": "small",
+                                                                "samples": [sample(0), sample(1), sample(None)]}])}
+        self.assertEqual((rows["complete_analyses"]["n"], rows["complete_analyses"]["max"]), (2, 1))
+        self.assertEqual(rows["latency_ms"]["n"], 3)
+
     def test_editor_sample_without_completion_requests_cannot_be_summarized(self):
         valid = {"scenario": "editor_session", "warmup": False, "completion_requests": 6, "probes": []}
         for warmup in (False, True):
@@ -590,10 +653,10 @@ class SummaryTest(unittest.TestCase):
         argv = ["bench-lsp.py", "--editor-session", "--require-probes", "--cpu", "none", "--project", "small",
                 "--blocks", "1", "--operations", "1", "--warmups", "0", "--key-ms", "400"]
 
-        def capture(trace):
+        def capture(trace, **extra):
             sample = {"scenario": "editor_session", "warmup": False, "changes": 2, "hints_ms": 200,
                       "discarded_analyses": 0, "completion_names": 1, "completion_requests": 2,
-                      "probes": bench.probes(trace)}
+                      "probes": bench.probes(trace), **extra}
             with mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "binary_info", return_value={}), \
                     mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
                     mock.patch.object(bench.corpus, "generate", return_value=pinned), \
@@ -607,6 +670,10 @@ class SummaryTest(unittest.TestCase):
             with self.subTest(trace=bad), self.assertRaisesRegex(AssertionError, "missing completed automatic analysis"):
                 capture(earlier + bad)
 
+        with self.assertRaisesRegex(AssertionError, "can't count complete analyses"):
+            capture(earlier + final_edit + "".join(final), complete_analyses=None)
+        result, stderr = capture(earlier + final_edit + "".join(final), complete_analyses=0)
+        self.assertIn("editor_session complete_analyses: median 0.000", stderr)
         result, stderr = capture(earlier + final_edit + "".join(final))
         self.assertEqual(result["blocks"][0]["samples"][0]["probes"][-1],
                          {"process": "server", "analysis_id": 0, "metric": "complete_us", "value": 190})
