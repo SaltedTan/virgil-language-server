@@ -259,8 +259,9 @@ between keys (default 100 ms); a fixed-seed generator moves each key by up to
 30% of that gap. `--editor-hints` chooses whether every change is followed by
 an inlay-hint request (`every-change`, the default) or only the last key is
 (`after-typing`, for an editor that hides hints in Insert mode).
-`--editor-session` can't be combined with `--first-semantic` or `--parse-work`,
-like `--typing-burst`; the two editor options apply only to this scenario.
+`--editor-session` can't be combined with `--first-semantic`, `--parse-work`,
+or `--smoke`. The two editor options apply only to this scenario. The replay
+uses a separate server session that advertises inlay-hint refresh support.
 
 The recorded pattern models four messages:
 
@@ -274,8 +275,8 @@ The recorded pattern models four messages:
   when no completion was requested for the current word, or the last reply for
   it was `isIncomplete: true`. An unanswered request for the word suppresses
   further identifier requests. A `.` after an identifier sends `triggerKind` 2
-  with `triggerCharacter` "."; any other non-identifier character cancels an
-  unanswered request with `$/cancelRequest` and ends the word.
+  with `triggerCharacter` ".". Any non-identifier character ends the word and
+  cancels an unanswered request for it with `$/cancelRequest`.
 - `textDocument/semanticTokens/full` is sent 200 ms after the last change; a
   later change restarts the wait.
 
@@ -285,15 +286,14 @@ successful semantic-tokens reply sent after the last change, and the final
 version's exact semantic diagnostic. As in the other edit scenarios, the
 corpus's appended unresolved name makes that diagnostic observable, and an
 empty parser publication cannot finish the interval. An empty hint reply for
-the final text is re-requested at most once per `workspace/inlayHint/refresh`
-or 50 ms, and the operation fails after 30 s. Every reply to a cancelled
-completion must be `RequestCancelled` (-32800) or a normal result. The sample
+the final text is re-requested on `workspace/inlayHint/refresh` or after 50 ms.
+Every reply to a cancelled completion must be `RequestCancelled` (-32800) or
+a normal result. The sample
 retains every emitted probe, including cancelled transactions;
-`--require-probes` requires the final useful completion and automatic analysis
-to finish. Names for the query token must contain the completion label and its
-hover detail, as `validate_completion` requires; names for `benchA` must
-contain `benchA`. The run does not require that names arrive: whether they do,
-and how soon, is what the scenario measures.
+`--require-probes` requires the final automatic analysis to finish.
+Names for the query token must contain the completion label and its
+hover detail. Names for `benchA` must contain `benchA`. The run does not require
+that names arrive: whether they do, and how soon, is what the scenario measures.
 
 | Sample field | Meaning |
 | --- | --- |
@@ -305,9 +305,9 @@ and how soon, is what the scenario measures.
 | `completion_empty_incomplete`, `completion_empty` | Empty replies with `isIncomplete: true`, and empty replies that are not incomplete. |
 | `completion_cancelled` | Unanswered requests cancelled with `$/cancelRequest`; a later normal reply still counts in the reply fields. |
 | `names_latency_ms` | Request to reply, for every reply with names; summaries pool the values. |
-| `word_first_names_ms` | From the first key of `{token}` and of the second `benchA` to the first names reply containing that word, or null if none arrived before the word's last key plus 2 s. Summaries add one row per word that has a value. |
+| `word_first_names_ms` | From the first key of `{token}` and of the second `benchA` to the first names reply to a request for that word, or null if none arrived. Summaries add one row per word that has a value. |
 | `hints_ms`, `tokens_ms`, `diagnostic_latency_ms` | From the last key to the final nonempty hint reply, the final semantic-tokens reply, and the exact diagnostic publication. |
-| `analyses_discarded`, `worker_replacements` | Server log lines that say `discarded analysis` and `replacing analysis worker` during the operation. |
+| `discarded_analyses`, `worker_replacements` | Server log lines that say `discarded analysis` and `replacing analysis worker` during the operation. |
 | `request_ids`, `probes` | Every request sent, and every emitted probe, as the typing burst records them. |
 
 Summaries report each numeric field as the other scenarios report `latency_ms`;
@@ -355,7 +355,7 @@ Counts are medians over the 15 measured sessions; latencies are **median
 | `hints_ms` | 863.070 (660.093–1301.492) | 322.330 (315.526–329.209) |
 | `tokens_ms` | 866.847 (660.389–1301.794) | 322.640 (315.787–329.476) |
 | `diagnostic_latency_ms` | 861.942 (659.287–1297.378) | 322.213 (314.827–328.746) |
-| `analyses_discarded` | 7 | 0 |
+| `discarded_analyses` | 7 | 0 |
 | `worker_replacements` | 0 | 0 |
 
 The typed text has six words. Two are the names of the declarations being
@@ -363,12 +363,14 @@ typed, where the empty list is the answer, so four requests per session need
 names. With hints only after typing, all four got them, about 130 ms after the
 word's first key, no analysis was discarded, and the final hint, tokens, and
 diagnostic settled together about 0.32 s after the last key. With hints after
-every change, each hint request starts an analysis at once, which the next
-change makes stale: 7 analyses per session were discarded, a completion waited
-behind them, and the requests for the three short words were cancelled at the
-end of the word before their analysis finished. Names arrived for the long
-word in every session, about 0.8 s after its first key, and the final hint,
-tokens, and diagnostic settled about 0.86 s after the last key.
+every change, a hint request makes the pending analysis urgent, bypassing
+the debounce once the worker is free. The next change can make that analysis
+stale. Seven analyses per session were discarded, a completion waited behind
+them, and the requests for the three short words were cancelled at the end of
+the word before their analysis finished. The final hint, tokens, and diagnostic
+settled about 0.86 s after the last key. The recorded `word_first_names_ms`
+rows used the earlier attribution rule, which could count a later word's reply
+if it contained the measured label.
 
 ### First semantic diagnostics
 

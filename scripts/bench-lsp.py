@@ -7,12 +7,12 @@ import collections
 import datetime
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import platform
 import random
 import re
-import select
 import shutil
 import statistics
 import subprocess
@@ -494,6 +494,10 @@ def probes(text):
             for role, id, metric, value in re.findall(r"^BENCH (server|worker) (\d+) (\w+) (-?\d+)$", text, re.M)]
 
 
+def discarded_analyses(trace):
+    return len(re.findall(r"^virgil-lsp: discarded analysis ", trace, re.M))
+
+
 def notify(session, method, params):
     session.send(method, params, request=False)
 
@@ -553,12 +557,11 @@ GC_CPU_METRICS = tuple(metric for _, fields in GC_CPU_TRIPLES for metric in fiel
 # --editor-session: a recorded Neovim pattern, replayed at a fixed speed.
 EDITOR_CHANGE_MS = 150
 EDITOR_TOKEN_MS = 200
-EDITOR_WORD_WAIT_MS = 2000
 EDITOR_HINT_RESEND_MS = 50
 EDITOR_SEED = 20261205
 EDITOR_NUMERIC_METRICS = ("keys", "changes", "completion_requests", "completion_names",
                           "completion_keywords_only", "completion_empty_incomplete", "completion_empty",
-                          "completion_cancelled", "hints_ms", "tokens_ms", "analyses_discarded")
+                          "completion_cancelled", "hints_ms", "tokens_ms")
 
 
 def editor_session_input(name, project, text):
@@ -720,21 +723,12 @@ class Block:
               item.get("kind") != 14 and item.get("detail") == self.p["hover_prefix"]
               for item in result["items"]), ("semantic completion", result))
 
-    def editor_message(self, timeout):
-        """The next server message, or None if none arrives within {timeout} seconds.
-
-        Session.receive has no timeout result, so a known read deadline is
-        treated as no message; the event loop is waiting for typing events too.
-        """
-        header, sep, body = self.s.buffer.partition(b"\r\n\r\n")
-        complete = bool(sep) and len(body) >= int(header.removeprefix(b"Content-Length: "))
-        if not complete and not select.select([self.s.proc.stdout], [], [], max(timeout, 0))[0]:
-            return None
+    def editor_message(self, deadline_ns):
         try:
-            return self.s.receive(time.monotonic() + max(timeout, 0.001))
+            return self.s.receive(deadline_ns / 1e9)
         except AssertionError as error:
-            if "timed out waiting for a protocol reply" in str(error) or \
-                    "server did not answer before the deadline" in str(error):
+            if error.args in (("timed out waiting for a protocol reply",),
+                              ("server did not answer before the deadline",)):
                 return None
             raise
 
@@ -757,19 +751,18 @@ class Block:
               ("editor-session words", token, token_word, bench_word))
         self.mark("editor_session", iteration)
         offset = os.fstat(self.s.err.fileno()).st_size
-        start = time.perf_counter_ns()
+        start = time.monotonic_ns()
         rng = random.Random(EDITOR_SEED)
         targets = [start + int((i * self.args.key_ms + rng.uniform(-.3, .3) * self.args.key_ms) * 1e6)
                    for i in range(len(typed))]
         current_text = (prefix + suffix + append).decode()
         key_times = []
-        sent, replies, publications = {}, {}, collections.defaultdict(list)
-        completion_owners, completion_order, hint_order, token_order = {}, [], [], []
+        sent, replies, completion_owners = {}, {}, {}
         cancelled_ids = set()
-        hint_sends, token_sends = {}, {}
-        completion_requests = cancelled = changes = 0
+        changes = 0
         last_change_ns = held_due = token_due = None
-        last_hint_send_ns, last_hint_refresh = 0, len(self.s.refreshes)
+        last_hint = final_token = diagnostic_ns = None
+        last_hint_refresh = len(self.s.refreshes)
         held, word = None, None
 
         def identifier(value):
@@ -784,19 +777,17 @@ class Block:
             end = index
             while end < len(typed) and identifier(typed[end]):
                 end += 1
-            return {"start": index, "end": end, "label": typed[index:end].decode(),
-                    "pending": None, "requested": False, "incomplete": False}
+            return {"start": index, "end": end, "pending": None, "requested": False, "incomplete": False}
 
         def send_hint(now):
-            nonlocal last_hint_send_ns, last_hint_refresh
+            nonlocal last_hint, last_hint_refresh
             lines = current_text.count("\n") + 1
             request = self.s.send("textDocument/inlayHint", {
                 "textDocument": {"uri": self.uri},
                 "range": {"start": {"line": 0, "character": 0},
                           "end": {"line": lines, "character": 0}}})
             sent[request] = ("textDocument/inlayHint", now)
-            hint_sends[request], last_hint_send_ns = now, now
-            hint_order.append(request)
+            last_hint = request
             last_hint_refresh = len(self.s.refreshes)
 
         def send_change(text, now):
@@ -809,43 +800,97 @@ class Block:
                 send_hint(now)
 
         def send_tokens(now):
-            nonlocal token_due
+            nonlocal token_due, final_token
             if held is not None:
                 send_change(held, now)
                 return
             request = self.s.send("textDocument/semanticTokens/full", {"textDocument": {"uri": self.uri}})
             sent[request] = ("textDocument/semanticTokens/full", now)
-            token_sends[request] = now
-            token_order.append(request)
+            if len(key_times) == len(typed):
+                final_token = request
             token_due = None
 
-        def send_completion(now, kind=1, character=None):
-            nonlocal completion_requests
-            context = {"triggerKind": kind}
-            if character is not None:
-                context["triggerCharacter"] = character
+        def send_completion(context, owner):
+            now = time.monotonic_ns()
             request = self.s.send("textDocument/completion", {
                 "textDocument": {"uri": self.uri}, "position": position_at(len(key_times)), "context": context})
             sent[request] = ("textDocument/completion", now)
-            completion_order.append(request)
-            completion_requests += 1
-            return request
+            completion_owners[request] = owner
+            owner.update(requested=True, pending=request, incomplete=False)
+
+        def completion_result(result, owner):
+            incomplete = False
+            if isinstance(result, dict):
+                incomplete = result.get("isIncomplete")
+                items = result.get("items")
+                check(type(incomplete) is bool, ("editor completion isIncomplete", result))
+            else:
+                items = [] if result is None else result
+            check(isinstance(items, list) and all(
+                isinstance(item, dict) and isinstance(item.get("label"), str) and
+                ("kind" not in item or type(item["kind"]) is int and item["kind"] > 0) and
+                ("detail" not in item or isinstance(item["detail"], str)) for item in items),
+                ("editor completion items", result))
+            names = [item for item in items if item.get("kind") != 14]
+            if names and owner["start"] == token_word:
+                check(any(item["label"] == self.p["completion_label"] and item.get("detail") == self.p["hover_prefix"]
+                          for item in names), ("editor query completion", result))
+            if names and owner["start"] == bench_word:
+                check(any(item["label"] == "benchA" for item in names), ("editor benchA completion", result))
+            return bool(names), incomplete, not items
+
+        def valid_hint(hint):
+            if not isinstance(hint, dict) or not isinstance(hint.get("position"), dict):
+                return False
+            position, label = hint["position"], hint.get("label")
+            if not all(type(position.get(axis)) is int and position[axis] >= 0 for axis in ("line", "character")):
+                return False
+            if "kind" in hint and (type(hint["kind"]) is not int or hint["kind"] not in (1, 2)):
+                return False
+            if isinstance(label, str):
+                return bool(label)
+            return isinstance(label, list) and bool(label) and all(
+                isinstance(part, dict) and isinstance(part.get("value"), str) and part["value"] for part in label)
 
         def handle(msg):
-            if "id" in msg:
-                replies[msg["id"]] = (msg, time.perf_counter_ns())
-                owner = completion_owners.get(msg["id"])
-                if owner is not None and owner["pending"] == msg["id"]:
-                    owner["pending"] = None
-                    result = msg.get("result")
-                    owner["incomplete"] = bool(isinstance(result, dict) and result.get("isIncomplete"))
-            else:
+            nonlocal diagnostic_ns
+            received = time.monotonic_ns()
+            if "id" not in msg:
+                check(msg.get("method") == "textDocument/publishDiagnostics", ("editor notification", msg))
                 params = msg["params"]
-                if params["uri"] == self.uri:
-                    publications[params.get("version")].append((params, time.perf_counter_ns()))
+                if (len(key_times) == len(typed) and params["uri"] == self.uri and
+                        params.get("version") == self.version and params["diagnostics"]):
+                    self.validate_diagnostic("semantic", params, line_shift=typed.count(b"\n"))
+                    if diagnostic_ns is None:
+                        diagnostic_ns = received
+                return
+            request = msg["id"]
+            check("method" not in msg and type(request) is int and request in sent and request not in replies and
+                  ("result" in msg) != ("error" in msg), ("editor reply envelope", msg))
+            method, _ = sent[request]
+            result = msg.get("result")
+            if "error" in msg:
+                error = msg["error"]
+                check(isinstance(error, dict) and type(error.get("code")) is int and isinstance(error.get("message"), str),
+                      ("editor reply error", msg))
+                check((request in cancelled_ids and error["code"] == -32800) or
+                      (method == "textDocument/semanticTokens/full" and request != final_token and error["code"] == -32801),
+                      ("unexpected editor reply error", msg))
+            elif method == "textDocument/completion":
+                owner = completion_owners[request]
+                result = completion_result(result, owner)
+                if owner["pending"] == request:
+                    owner.update(pending=None, incomplete=result[1])
+            elif method == "textDocument/inlayHint":
+                check(isinstance(result, list) and all(valid_hint(hint) for hint in result), ("editor hint reply", msg))
+            else:
+                data = result.get("data") if isinstance(result, dict) else None
+                check(isinstance(data, list) and len(data) % 5 == 0 and
+                      all(type(value) is int and 0 <= value < 2**31 for value in data), ("editor tokens reply", msg))
+            replies[request] = (result, received)
 
         def type_key(index, now):
-            nonlocal changes, last_change_ns, held, held_due, token_due, current_text, word, cancelled
+            nonlocal held, held_due, current_text, word
             current_text = (prefix + typed[:index + 1] + suffix + append).decode()
             key_times.append(now)
             value = typed[index]
@@ -862,26 +907,17 @@ class Block:
                 if word["pending"] is None and (not word["requested"] or word["incomplete"]):
                     if held is not None:
                         send_change(current_text, now)
-                    request = send_completion(now)
-                    word.update(requested=True, pending=request, incomplete=False)
-                    completion_owners[request] = word
-            elif value == 46 and index and identifier(typed[index - 1]):
-                # A member trigger asks for the word after the dot.
-                if held is not None:
-                    send_change(current_text, now)
-                end = index + 1
-                while end < len(typed) and identifier(typed[end]):
-                    end += 1
-                request = send_completion(now, 2, ".")
-                word = {"start": index + 1, "end": end, "label": typed[index + 1:end].decode(),
-                        "pending": request, "requested": True, "incomplete": False}
-                completion_owners[request] = word
-            elif word is not None:
-                if word["pending"] is not None and word["pending"] not in replies:
+                    send_completion({"triggerKind": 1}, word)
+            else:
+                if word is not None and word["pending"] is not None:
                     notify(self.s, "$/cancelRequest", {"id": word["pending"]})
                     cancelled_ids.add(word["pending"])
-                    cancelled += 1
                 word = None
+                if value == 46 and index and identifier(typed[index - 1]):
+                    if held is not None:
+                        send_change(current_text, now)
+                    word = begin_word(index + 1)
+                    send_completion({"triggerKind": 2, "triggerCharacter": "."}, word)
             if index + 1 == len(typed):
                 if held is not None:
                     send_change(current_text, now)
@@ -891,7 +927,7 @@ class Block:
 
         next_key = 0
         while True:
-            now = time.perf_counter_ns()
+            now = time.monotonic_ns()
             due = []
             if next_key < len(targets):
                 due.append((targets[next_key], 0))
@@ -903,134 +939,74 @@ class Block:
                 break
             at, kind = min(due)
             if at > now:
-                msg = self.editor_message((at - now) / 1e9)
+                msg = self.editor_message(at)
                 if msg is not None:
                     handle(msg)
                     continue
-                if time.perf_counter_ns() < at:
+                if time.monotonic_ns() < at:
                     continue
             if kind == 0:
-                type_key(next_key, time.perf_counter_ns())
+                type_key(next_key, time.monotonic_ns())
                 next_key += 1
-            elif kind == 1 and held is not None:
-                send_change(held, time.perf_counter_ns())
             elif kind == 1:
-                held_due = None
+                send_change(held, time.monotonic_ns())
             else:
-                send_tokens(time.perf_counter_ns())
+                send_tokens(time.monotonic_ns())
 
-        final_change_ns, last_key_ns = last_change_ns, key_times[-1]
-
-        def completion_result(msg):
-            result = msg.get("result")
-            if isinstance(result, dict):
-                return result.get("items") or [], bool(result.get("isIncomplete"))
-            if isinstance(result, list):
-                return result, False
-            return [], False
-
-        def hint_ready():
-            for request in hint_order:
-                msg = replies.get(request)
-                if hint_sends[request] >= final_change_ns and msg and "result" in msg[0] and msg[0]["result"]:
-                    return msg[1]
-            return None
-
-        hint_ns, token_ns, diagnostic_ns = None, None, None
-        hint_deadline = time.monotonic() + 30
-        settlement = time.monotonic() + 60
+        last_key_ns = key_times[-1]
+        settlement = time.monotonic_ns() + 60_000_000_000
         while True:
-            now = time.perf_counter_ns()
-            if hint_ns is None:
-                hint_ns = hint_ready()
-                if hint_ns is None:
-                    latest = next((request for request in reversed(hint_order)
-                                   if hint_sends[request] >= final_change_ns), None)
-                    if latest is None:
-                        send_hint(now)
-                    else:
-                        msg = replies.get(latest)
-                        if msg is not None and "result" in msg[0] and not msg[0]["result"]:
-                            refreshed = len(self.s.refreshes) > last_hint_refresh
-                            if refreshed or now - last_hint_send_ns >= EDITOR_HINT_RESEND_MS * 1_000_000:
-                                send_hint(now)
-            if token_ns is None:
-                token_ns = next((replies[request][1] for request in token_order
-                                 if token_sends[request] >= final_change_ns and
-                                 request in replies and "result" in replies[request][0]), None)
-            if diagnostic_ns is None:
-                for params, received in publications.get(self.version, ()):
-                    if params["diagnostics"]:
-                        self.validate_diagnostic("semantic", params, line_shift=typed.count(b"\n"))
-                        diagnostic_ns = received
-                        break
-            missing = [request for request in sent if request not in replies]
-            if hint_ns is not None and token_ns is not None and diagnostic_ns is not None and not missing:
+            now = time.monotonic_ns()
+            hint_reply = replies.get(last_hint)
+            if (hint_reply and hint_reply[0] and final_token in replies and diagnostic_ns is not None and
+                    len(sent) == len(replies)):
                 break
-            now_mono = time.monotonic()
-            check(now_mono < settlement, ("editor session did not settle", self.version,
-                                          len(missing), hint_ns, token_ns, diagnostic_ns))
-            if hint_ns is None:
-                check(now_mono < hint_deadline, ("no inlay hint for the final version", self.version))
-            timeout = settlement - now_mono
-            if hint_ns is None:
-                # Only an empty reply starts the 50 ms retry clock; a pending
-                # request must still be read, not polled to the deadline.
-                latest = next((request for request in reversed(hint_order)
-                               if hint_sends[request] >= final_change_ns), None)
-                reply = replies.get(latest) if latest is not None else None
-                if reply is not None and "result" in reply[0] and not reply[0]["result"]:
-                    timeout = min(timeout, max(0.001, (last_hint_send_ns +
-                                  EDITOR_HINT_RESEND_MS * 1_000_000 - now) / 1e9))
-            msg = self.editor_message(timeout)
+            check(now < settlement, ("editor session did not settle", self.version,
+                  [request for request in sent if request not in replies], hint_reply, diagnostic_ns))
+            deadline = settlement
+            if hint_reply and not hint_reply[0]:
+                retry = sent[last_hint][1] + EDITOR_HINT_RESEND_MS * 1_000_000
+                if now >= retry or len(self.s.refreshes) > last_hint_refresh:
+                    send_hint(now)
+                else:
+                    deadline = min(deadline, retry)
+            msg = self.editor_message(deadline)
             if msg is not None:
                 handle(msg)
 
         names = keywords_only = empty = empty_incomplete = 0
         names_latency_ms = []
-        for request in completion_order:
-            msg = replies[request][0]
-            if "error" in msg:
-                check(request in cancelled_ids and msg["error"]["code"] == -32800,
-                      ("cancelled completion reply", request, msg))
+        first_names = {}
+        for request, owner in completion_owners.items():
+            result, received = replies[request]
+            if result is None:
                 continue
-            items, incomplete = completion_result(msg)
-            has_names = any(item.get("kind") != 14 for item in items)
+            has_names, incomplete, is_empty = result
             if has_names:
                 names += 1
-                names_latency_ms.append((replies[request][1] - sent[request][1]) / 1e6)
-                owner = completion_owners[request]
-                if owner["start"] == token_word:
-                    self.validate_completion(msg["result"])
-                if owner["start"] == bench_word:
-                    check(any(item.get("label") == "benchA" for item in items), ("benchA completion", msg))
-            elif items:
+                names_latency_ms.append((received - sent[request][1]) / 1e6)
+                begin = owner["start"]
+                first_names[begin] = min(first_names.get(begin, received), received)
+            elif not is_empty:
                 keywords_only += 1
-            if not items:
+            elif incomplete:
+                empty_incomplete += 1
+            else:
                 empty += 1
-                empty_incomplete += incomplete
-        named = sorted((received, items) for request, (msg, received) in replies.items()
-                       if request in completion_owners and "result" in msg
-                       for items in [completion_result(msg)[0]] if any(item.get("kind") != 14 for item in items))
-        word_first_names_ms = {}
-        for label, begin in ((token, token_word), ("benchA", bench_word)):
-            last_ns = key_times[begin + len(label) - 1]
-            found = next((received for received, items in named
-                          if any(item.get("label") == label for item in items)
-                          and key_times[begin] <= received <= last_ns + EDITOR_WORD_WAIT_MS * 1_000_000), None)
-            word_first_names_ms[label] = None if found is None else (found - key_times[begin]) / 1e6
+        word_first_names_ms = {label: (first_names[begin] - key_times[begin]) / 1e6 if begin in first_names else None
+                               for label, begin in ((token, token_word), ("benchA", bench_word))}
         trace = logs(self.s, offset)
         self.row["samples"].append({
             "scenario": "editor_session", "iteration": iteration,
             "warmup": iteration < self.args.warmups, "version": self.version,
             "server_pid": self.s.proc.pid, "keys": len(typed), "changes": changes,
-            "completion_requests": completion_requests, "completion_names": names,
+            "completion_requests": len(completion_owners), "completion_names": names,
             "completion_keywords_only": keywords_only, "completion_empty_incomplete": empty_incomplete,
-            "completion_empty": empty, "completion_cancelled": cancelled,
+            "completion_empty": empty, "completion_cancelled": len(cancelled_ids),
             "names_latency_ms": names_latency_ms, "word_first_names_ms": word_first_names_ms,
-            "hints_ms": (hint_ns - last_key_ns) / 1e6, "tokens_ms": (token_ns - last_key_ns) / 1e6,
+            "hints_ms": (hint_reply[1] - last_key_ns) / 1e6, "tokens_ms": (replies[final_token][1] - last_key_ns) / 1e6,
             "diagnostic_latency_ms": (diagnostic_ns - last_key_ns) / 1e6,
-            "analyses_discarded": len(re.findall(r"^virgil-lsp: discarded analysis ", trace, re.M)),
+            "discarded_analyses": discarded_analyses(trace),
             "worker_replacements": len(re.findall(r"^virgil-lsp: replacing analysis worker ", trace, re.M)),
             "request_ids": list(sent), "probes": probes(trace)})
 
@@ -1103,23 +1079,24 @@ class Block:
                 actual.append({"uri": document["uri"], "range": edit["range"]})
         check(sorted(actual, key=lambda value: json.dumps(value, sort_keys=True)) == sorted(map(location, self.p["references"]), key=lambda value: json.dumps(value, sort_keys=True)), result)
 
-    def initialize(self):
+    def initialize(self, inlay_refresh=False):
         initialized = self.request("initialize", {"initializationOptions": {"virgilRoot": str(ROOT / "vendor/virgil")},
                      "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True},
-                                     "inlayHint": {"refreshSupport": self.args.inlay_refresh or self.args.editor_session}},
+                                     "inlayHint": {"refreshSupport": inlay_refresh}},
                                       "textDocument": {"hover": {"contentFormat": ["plaintext"]}}}})
         self.has_inlay_hints = initialized['capabilities'].get('inlayHintProvider', False)
         notify(self.s, "initialized", {})
 
-    def session(self):
+    def session(self, editor=False):
+        self.version = 1
         self.analysis_generation = 0
         self.command = [str(self.exe), "--stdio", *self.options]
-        self.s = (HintsSession if self.args.inlay_refresh or self.args.editor_session else Session)(
-            self.exe, *self.options)
+        inlay_refresh = self.args.inlay_refresh or editor
+        self.s = (HintsSession if inlay_refresh else Session)(self.exe, *self.options)
         if self.args.error_result or self.args.parse_work:
             # Per-process memory for the opt-in workloads; the default run is unsampled.
             self.sampler = ResourceSampler(self.s.proc.pid, worker_cpu=self.worker_cpu).start()
-        self.initialize()
+        self.initialize(inlay_refresh)
         open_document(self.s, ROOT / self.p["query"]["path"], self.text)
 
     def stop_sampler(self):
@@ -1207,7 +1184,7 @@ class Block:
             "open_latency_ms": (published - opened["virgil"]) / 1e6,
             "config_open_latency_ms": (published - opened["json"]) / 1e6,
             "initialize_ms": (initialized - started) / 1e6,
-            "discarded_analyses": len(re.findall(r"^virgil-lsp: discarded analysis ", trace, re.M)),
+            "discarded_analyses": discarded_analyses(trace),
             "earlier_publications": seen, "probes": probes(trace)})
         self.finish_session()
 
@@ -1301,7 +1278,8 @@ class Block:
             for i in range(count):
                 self.measure("reused_analysis", i, lambda: self.request("virgil-lsp/analyze", {"uris": self.uris}),
                              self.analysis)
-            open_document(self.s, ROOT / self.p["base"] / ".virgil-lsp.json", json.dumps(self.config()), "json")
+            config_path = ROOT / self.p["base"] / ".virgil-lsp.json"
+            open_document(self.s, config_path, json.dumps(self.config()), "json")
             self.definition(self.request("textDocument/definition", self.query))
             self.snapshot()
             if self.args.inlay_refresh:
@@ -1357,10 +1335,13 @@ class Block:
             if self.args.typing_burst:
                 for i in range(count):
                     self.typing_burst(i)
+            self.finish_session()
             if self.args.editor_session:
+                self.session(editor=True)
+                open_document(self.s, config_path, json.dumps(self.config()), "json")
                 for i in range(count):
                     self.editor_session(i)
-            self.finish_session()
+                self.finish_session()
         except BaseException:
             if self.s:
                 self.row["failure"] = {"transcript": self.s.transcript, "stderr": logs(self.s)}
@@ -1417,7 +1398,7 @@ def write_json(path, result):
         Path(path).write_text(text)
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", action="append", type=Path, help="repeat for interleaved A/B process blocks")
     parser.add_argument("--blocks", type=int, default=3)
@@ -1445,7 +1426,7 @@ def main():
                         help="instead time fresh launches to the first semantic diagnostic, in both open orders (#338)")
     parser.add_argument("--parse-work", action="store_true",
                         help="instead time fixed edits, membership and option changes, and an unchanged control (#359)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     executables = [(ROOT / p).resolve() for p in args.exe or [ROOT / "build/virgil-lsp"]]
     problem = worker_cpu_problem(args.cpu, args.worker_cpu, executables)
     if problem:
@@ -1455,11 +1436,18 @@ def main():
         parser.error("--first-semantic runs alone; measure the other workloads separately")
     if args.parse_work and (args.error_result or args.typing_burst or args.inlay_refresh or args.editor_session):
         parser.error("--parse-work runs alone; measure the other workloads separately")
-    if not args.key_ms > 0:
-        parser.error("--key-ms must be positive")
+    if not math.isfinite(args.key_ms) or args.key_ms <= 0:
+        parser.error("--key-ms must be positive and finite")
+    if args.smoke and args.editor_session:
+        parser.error("--editor-session cannot be combined with --smoke")
     if args.smoke:
         args.blocks, args.operations, args.warmups, args.project = 1, 1, 0, ["small"]
     check(args.blocks > 0 and args.operations > 0 and args.warmups >= 0, "invalid sample counts")
+    return args, executables
+
+
+def main():
+    args, executables = parse_args()
     os.chdir(ROOT)
     pinned, checked_projects = corpus.validate(strict=not args.smoke)
     affinity = pin_cpu(args.cpu)
@@ -1517,13 +1505,17 @@ def main():
                     for probe in sample["probes"]:
                         measured[probe["process"]].append(probe["metric"])
                     scenario = sample["scenario"]
-                    if scenario in ("typing_burst", "editor_session"):
+                    if scenario == "typing_burst":
                         # Cancelled transactions need not finish or emit a full probe set.
                         # The last useful completion and semantic publication must finish.
                         check(measured["server"].count("roundtrip_us") >= 2,
                               (scenario, "missing useful transactions"))
                         check(measured["worker"].count("result_encode_us") >= 2,
                               (scenario, "missing worker results"))
+                    elif scenario == "editor_session":
+                        check(measured["server"].count("complete_us") > sample["discarded_analyses"] and
+                              "roundtrip_us" in measured["server"] and "result_encode_us" in measured["worker"],
+                              (scenario, "missing completed automatic analysis"))
                     elif scenario.startswith("first_semantic_"):
                         # A discarded or single-file analysis may precede the project's.
                         for role, required in (("worker", worker_metrics), ("server", server_metrics)):
