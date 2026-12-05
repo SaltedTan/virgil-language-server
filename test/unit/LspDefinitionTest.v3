@@ -232,7 +232,10 @@ def expectLocation(t: Tester, location: JsonValue, uri: string, line: int, begin
 	if (!JsonValue.JObject.?(location)) return;
 	var u = member(location, "uri");
 	t.assert_string(uri, if(JsonValue.String.?(u), JsonValue.String.!(u).v, "<none>"));
-	var range = member(location, "range"), start = member(range, "start"), stop = member(range, "end");
+	expectRange(t, member(location, "range"), line, begin, end);
+}
+def expectRange(t: Tester, range: JsonValue, line: int, begin: int, end: int) {
+	var start = member(range, "start"), stop = member(range, "end");
 	t.asserti(line, intAt(start, "line"));
 	t.asserti(begin, intAt(start, "character"));
 	t.asserti(line, intAt(stop, "line"));
@@ -718,12 +721,6 @@ def test_params(t: Tester) {
 def rendered(v: JsonValue) -> string {
 	return JsonRpcJson.render(StringBuilder.new(), v).toString();
 }
-def contains(text: string, word: string) -> bool {
-	for (i = 0; i + word.length <= text.length; i++) {
-		if (Strings.equal(Arrays.range(text, i, i + word.length), word)) return true;
-	}
-	return false;
-}
 // Partial analyses (ADR-0021), with Use.v3 open and Kinds.v3 and Decl.v3
 // closed, after the first analysis, which is partial.
 def partialSession(t: Tester) -> DefinitionTestSession {
@@ -749,8 +746,12 @@ def test_partial_every_file_waits(t: Tester) {
 	t.asserti(generation + 1, s.generation());
 	t.assertz(true, s.complete());
 	var result = s.result(t, id);
-	t.assert(JsonValue.JArray.?(result) && JsonValue.JArray.!(result).v.length == 2, "the use and the declaration");
-	t.assert(contains(rendered(result), s.uri("Decl.v3")), "the closed file's declaration");
+	var locations: Array<JsonValue> = if(JsonValue.JArray.?(result), JsonValue.JArray.!(result).v, []);
+	t.asserti(2, locations.length);
+	if (locations.length == 2) {
+		expectLocation(t, locations[0], s.uri("Decl.v3"), 2, DECL_THING, DECL_THING + 5);
+		expectLocation(t, locations[1], s.uri("Use.v3"), 2, USE_THING, USE_THING + 5);
+	}
 	s.server.close();
 }
 // A request about an open document is answered at once from a current partial
@@ -776,8 +777,26 @@ def test_partial_closed_item_waits(t: Tester) {
 	t.assert(JsonValue.JArray.?(prepared) && JsonValue.JArray.!(prepared).v.length == 1, "Kinds.run's item");
 	if (!JsonValue.JArray.?(prepared) || JsonValue.JArray.!(prepared).v.length != 1) return s.server.close();
 	var item = Strings.format1("{\"item\":%s}", rendered(JsonValue.JArray.!(prepared).v[0]));
-	var expected = rendered(s.result(t, s.call("callHierarchy/outgoingCalls", item)));
-	t.assert(contains(expected, "grow"), "the complete snapshot's outgoing calls");
+	var baseline = s.result(t, s.call("callHierarchy/outgoingCalls", item));
+	var calls: Array<JsonValue> = if(JsonValue.JArray.?(baseline), JsonValue.JArray.!(baseline).v, []);
+	var callees = [("Box", "new", "Box.new(1)", 4), ("Box", "grow", "box.grow(rect.width)", 4),
+		("Rect", "area", "rect.area()", 5), ("Square", "area", "Square.new(3).area()", 14)];
+	t.asserti(callees.length, calls.length);
+	if (calls.length != callees.length) return s.server.close();
+	for (i < callees.length) {
+		var e = callees[i], to = member(calls[i], "to");
+		t.assert_string(s.uri("Kinds.v3"), JsonValue.String.!(member(to, "uri")).v);
+		t.assert_string(e.0, JsonValue.String.!(member(member(to, "data"), "container")).v);
+		t.assert_string(e.1, JsonValue.String.!(member(to, "name")).v);
+		var from = member(calls[i], "fromRanges");
+		var ranges: Array<JsonValue> = if(JsonValue.JArray.?(from), JsonValue.JArray.!(from).v, []);
+		t.asserti(1, ranges.length);
+		if (ranges.length == 1) {
+			var p = at(KINDS, e.2, e.3);
+			expectRange(t, ranges[0], p.0, p.1, p.1 + e.1.length);
+		}
+	}
+	var expected = rendered(baseline);
 	s.server.partialAnalyses(true);
 	s.change("Use.v3", 2, Strings.format1("%s\n", USE));
 	s.settle();

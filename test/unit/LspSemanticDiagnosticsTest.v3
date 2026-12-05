@@ -1676,7 +1676,7 @@ def test_partial_coalesced_edit_keeps_complete(t: Tester) {
 	s.semantic.schedule([s.context()], false);
 	var listener = s.listener();
 	t.assert(s.semantic.whenAnalyzed(s.context(), listener, true) == listener, "the complete request waits behind the running analysis");
-	s.change(t, "C.v3", 2, Strings.format1("%s\n", PARTIAL_C));
+	s.change(t, "C.v3", 2, PARTIAL_C_ERROR);
 	s.semantic.schedule([s.context()], true);
 	t.asserti(1, s.semantic.waitingCount());
 	while (s.generation() == before && s.semantic.busy()) s.poll();
@@ -1684,12 +1684,18 @@ def test_partial_coalesced_edit_keeps_complete(t: Tester) {
 	// Urgent, the waiting analysis starts without the debounce.
 	t.assertz(true, s.supervisor.busy());
 	t.assertz(false, listener.fired);
+	s.messages.clear();
 	s.settle();
 	t.assertz(true, listener.fired);
 	t.asserti(before + 2, s.generation());
 	var snapshot = s.context().snapshot;
 	t.assert(snapshot != null && snapshot.complete, "the coalesced analysis stays complete");
-	t.assert(snapshot != null && LspAnalysisCapture.current(s.store, s.context(), snapshot), "it analyzed the edit");
+	var diagnostics = published(s.messages.extract(), s.uri("C.v3"));
+	t.assert(diagnostics != null && diagnostics.length == 1, "the complete analysis publishes the edit's diagnostic");
+	if (diagnostics != null && diagnostics.length == 1) {
+		t.assert_string("UnresolvedIdentifier", JsonValue.String.!(field(diagnostics[0], "code")).v);
+		expectPartialRange(t, field(diagnostics[0], "range"), 1, 28, 35);
+	}
 	s.close();
 }
 // A demand analysis after an eviction is complete only if its request needs one.
