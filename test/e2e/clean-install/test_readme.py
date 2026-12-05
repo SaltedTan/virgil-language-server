@@ -24,6 +24,19 @@ class ReadmeTests(unittest.TestCase):
         self.assertEqual(self.values["extension_version"], package["version"],
                          "README extension_version must match clients/vscode/package.json")
 
+    def test_unmarked_server_version_examples(self):
+        # The unmarked macOS block must pin VERSION inside the copied commands.
+        markdown = (REPO / "README.md").read_text()
+        assignment = re.compile(r"^[ \t]*(?:export[ \t]+)?server_version=(.*)$", re.M)
+        self.assertEqual(len(assignment.findall(markdown)), 2,
+                         "expected exactly two README server_version assignments")
+        setup = markdown.partition("\n## Editor setup\n")[2].partition("\n## ")[0]
+        fences = re.findall(r"^```sh[ \t]*\n(.*?)^```[ \t]*$", setup, re.M | re.S)
+        versions = [matches for fence in fences if (matches := assignment.findall(fence))]
+        server = (REPO / "VERSION").read_text().strip()
+        self.assertEqual(versions, [[server], [server]],
+                         "each Editor setup install example must assign VERSION once")
+
     def test_next_release_substitutions(self):
         # A release preparation changes every example before its tag exists.
         # Replace the extension version first: it can equal the server's.
