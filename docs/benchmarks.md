@@ -292,8 +292,8 @@ retains every emitted probe, including cancelled transactions;
 `--require-probes` requires the final useful completion and automatic analysis
 to finish. Names for the query token must contain the completion label and its
 hover detail, as `validate_completion` requires; names for `benchA` must
-contain `benchA`. The run does not require that names arrive: on `main` they
-mostly do not, which is what the scenario measures.
+contain `benchA`. The run does not require that names arrive: whether they do,
+and how soon, is what the scenario measures.
 
 | Sample field | Meaning |
 | --- | --- |
@@ -320,10 +320,10 @@ often this server answers with names at all, not that it must. It is not part of
 `--smoke`: typing the small project's 45 keys at the default 100 ms takes about
 4.5 s before any wait, over the smoke case's one-second budget.
 
-Measured on 2026-12-05 at revision `96c7302b`, on the Intel Core i7-14700KF
+Measured on 2026-12-05 at revision `0ccae3c0`, on the Intel Core i7-14700KF
 reference host (28 logical CPUs, Linux `7.0.0-44-generic`, Python 3.14.4), with
-the pinned Virgil compiler and the default 384 MiB worker heap. Other agents ran
-on the host. Both runs used `--project aeneas --cpu 12 --worker-cpu 14`, three
+the pinned Virgil compiler and the default 384 MiB worker heap. Other jobs ran
+on the host's other CPUs. Both runs used `--project aeneas --cpu 12 --worker-cpu 14`, three
 process blocks, two warmups, and five measured operations per block, for 15
 measured sessions per mode:
 
@@ -342,30 +342,33 @@ Counts are medians over the 15 measured sessions; latencies are **median
 | Sample field | `every-change` | `after-typing` |
 | --- | ---: | ---: |
 | `keys` | 52 | 52 |
-| `changes` | 41 | 40 |
-| `completion_requests` | 10 | 10 |
-| `completion_names` | 0 | 0 |
-| names / requests (pooled) | 0/138 (0.0%) | 9/139 (6.5%) |
-| `completion_keywords_only` | 5 | 7 |
+| `changes` | 39 | 39 |
+| `completion_requests` | 6 | 6 |
+| `completion_names` | 1 | 4 |
+| names / requests (pooled) | 20/90 (22.2%) | 60/90 (66.7%) |
+| `completion_keywords_only` | 0 | 0 |
 | `completion_empty`, `completion_empty_incomplete` | 2, 0 | 2, 0 |
 | `completion_cancelled` | 3 | 0 |
-| `names_latency_ms` | — | 125.492 (119.454–136.915), n=9 |
-| `word_first_names_ms.explicitName` | — | 135.494 (128.591–499.056), n=4 |
-| `word_first_names_ms.benchA` | — | 264.246 (147.865–380.626), n=2 |
-| `hints_ms` | 956.919 (422.464–1109.003) | 671.182 (576.871–716.222) |
-| `tokens_ms` | 960.082 (422.728–1109.236) | 671.266 (577.075–716.318) |
-| `diagnostic_latency_ms` | 955.831 (422.263–1108.286) | 671.046 (576.575–716.056) |
-| `analyses_discarded` | 12 | 0 |
+| `names_latency_ms` | 718.098 (245.176–862.391), n=20 | 128.520 (118.669–140.117), n=60 |
+| `word_first_names_ms.explicitName` | 791.165 (348.570–873.700) | 137.804 (132.133–144.204) |
+| `word_first_names_ms.benchA` | 336.070 (268.197–384.571), n=3 | 124.562 (117.906–129.710) |
+| `hints_ms` | 863.070 (660.093–1301.492) | 322.330 (315.526–329.209) |
+| `tokens_ms` | 866.847 (660.389–1301.794) | 322.640 (315.787–329.476) |
+| `diagnostic_latency_ms` | 861.942 (659.287–1297.378) | 322.213 (314.827–328.746) |
+| `analyses_discarded` | 7 | 0 |
 | `worker_replacements` | 0 | 0 |
 
-With hints after every change, each hint request arrives while the final
-analysis is pending, and 12 analyses per session were discarded; the final hint,
-tokens, and diagnostic then settled together at about 0.96 s. With hints only
-after typing, nothing contended with the analysis, no analysis was discarded,
-and names sometimes arrived before the end of a word: the after-typing run's
-only 9 names, at a 125 ms median, and the only first-word latencies. A `completion_names`
-median of 0 with a p90 of 1.6 says that names were rare, not absent from every
-session.
+The typed text has six words. Two are the names of the declarations being
+typed, where the empty list is the answer, so four requests per session need
+names. With hints only after typing, all four got them, about 130 ms after the
+word's first key, no analysis was discarded, and the final hint, tokens, and
+diagnostic settled together about 0.32 s after the last key. With hints after
+every change, each hint request starts an analysis at once, which the next
+change makes stale: 7 analyses per session were discarded, a completion waited
+behind them, and the requests for the three short words were cancelled at the
+end of the word before their analysis finished. Names arrived for the long
+word in every session, about 0.8 s after its first key, and the final hint,
+tokens, and diagnostic settled about 0.86 s after the last key.
 
 ### First semantic diagnostics
 
