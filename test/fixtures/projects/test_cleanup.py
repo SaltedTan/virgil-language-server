@@ -21,7 +21,7 @@ RESTRICTED = [
     "unreadable-directories/blocked",
     "ignored-entries/build",
 ]
-# Stands in for build/unit-tests in the test recipe. It checks that both
+# Stands in for a unit-test executable in the test recipe. It checks that both
 # directories are unreadable while it runs, then exits with the status in its
 # last argument.
 CONSUMER = """\

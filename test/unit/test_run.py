@@ -28,13 +28,14 @@ DIR = Path(__file__).resolve().parent
 PROJECTS = DIR.parent / "fixtures" / "projects"
 RESTRICTED = ["unreadable-directories/blocked", "ignored-entries/build"]
 SOURCES = {
-    "AlphaTest.v3": 'def T = UnitTests.register;\ndef x = [\n\tT("Alpha:one", one),\n\tT("Alpha:two", two)\n];\n',
-    "BetaTest.v3": 'def y = UnitTests.register("Beta:one", one);\n',
+    "AlphaTest.v3": 'def T = UnitShards.register;\ndef x = [\n\tT("Alpha:one", one),\n\tT("Alpha:two", two)\n];\n',
+    "BetaTest.v3": 'def y = UnitShards.register("Beta:one", one);\n',
 }
-# Stands in for build/unit-tests. Asked for every test ("*"), it prints the
-# count and then waits, as the real one runs its first test. Asked for a group,
-# it logs, in one line, the modes of the restricted directories next to it, the
-# group, its process, and its directory, then runs what ALPHA or BETA says.
+# Stands in for a unit-test executable. Asked for every test ("*"), it prints
+# the count and then waits, as the real one runs its first test. Asked for a
+# group, it logs, in one line, the modes of the restricted directories next to
+# it, the group, its process, and its directory, then runs what ALPHA or BETA
+# says.
 STAND_IN = """\
 #!/bin/sh
 if [ "$1" = '*' ]; then
@@ -109,7 +110,7 @@ class _Fixture(unittest.TestCase):
 
     def command(self, *patterns, jobs=1, options=()):
         return [sys.executable, str(self.run_py), f"--jobs={jobs}", *options,
-                str(self.build), str(self.executable), *patterns]
+                str(self.build), str(self.executable), "--", *patterns]
 
     def run_unit_tests(self, *patterns, jobs=1, options=()):
         return subprocess.run(self.command(*patterns, jobs=jobs, options=options),
@@ -176,9 +177,9 @@ class RunTest(_Fixture):
         stall.chmod(0o755)
         runner = runpy.run_path(str(self.run_py))
         try:
-            executables = runner["slots"](str(self.build), str(self.executable), 3)
+            executables = runner["slots"](str(self.build), [str(self.executable)], 3)
             for name in (self.executable.name, worker.name, "stall/" + worker.name):
-                files = [Path(executable).parent / name for executable in executables]
+                files = [Path(executable[0]).parent / name for executable in executables]
                 for index, copy in enumerate(files[1:], 1):
                     self.assertEqual(files[0].read_bytes(), copy.read_bytes())
                     self.assertEqual(stat.S_IMODE(files[0].stat().st_mode), stat.S_IMODE(copy.stat().st_mode))
@@ -261,7 +262,7 @@ class RunTest(_Fixture):
                 try:
                     with patch.object(subprocess, "Popen", side_effect=launch):
                         with self.assertRaisesRegex(SystemExit, "preparing the slots' fixtures failed"):
-                            runner["slots"](str(self.build), str(self.executable), 4)
+                            runner["slots"](str(self.build), [str(self.executable)], 4)
                     self.assertEqual(3 if failure == "exit" else 2, len(children))
                     for index, child in enumerate(children, 1):
                         self.assertIsNotNone(child.returncode)
@@ -302,8 +303,8 @@ class RunTest(_Fixture):
         self.stand_in(total=4)
         result = self.run_unit_tests()
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
-        self.assertIn("error: the groups hold 3 tests, but", result.stdout)
-        self.assertIn("has 4; register each test", result.stdout)
+        self.assertIn("unit-tests has 4 tests, but the scan of test/unit finds 3 in its groups", result.stdout)
+        self.assertIn("the shards hold 4 tests together, but the scan of test/unit finds 3", result.stdout)
         self.assert_restored()
 
     def test_patterns_run_once_restricted_with_the_status(self):
@@ -458,7 +459,7 @@ class RunTest(_Fixture):
                             with ExitStack() as patches, \
                                     patch.object(subprocess, "Popen", side_effect=launch), \
                                     patch.object(os, "killpg", side_effect=kill_group):
-                                status = runner["main"](1, str(self.build), str(self.executable), [])
+                                status = runner["main"](1, str(self.build), [str(self.executable)], [])
                             self.assertEqual(128 + signum, status)
                             self.assertEqual(1, len(children))
                             with self.assertRaises(ChildProcessError):
@@ -544,7 +545,7 @@ class RunTest(_Fixture):
                 with ExitStack() as patches, \
                         patch.object(subprocess, "Popen", side_effect=launch), \
                         patch.object(os, "killpg", side_effect=refuse):
-                    status = runner["main"](1, str(self.build), str(self.executable), [])
+                    status = runner["main"](1, str(self.build), [str(self.executable)], [])
                 self.assertEqual(128 + signum, status)
                 self.assertEqual(1, len(probes))
                 with self.assertRaises(ChildProcessError):
@@ -611,7 +612,7 @@ class RunTest(_Fixture):
                                 os.kill(os.getpid(), signum)
 
                         with patch("builtins.print", side_effect=report):
-                            status = runner["main"](1, str(self.build), str(self.executable), [])
+                            status = runner["main"](1, str(self.build), [str(self.executable)], [])
                         self.assertEqual(128 + signum, status)
                         self.assertTrue(any(line.startswith("unit tests: 3 passed") for line in printed))
                         self.assert_restored()
@@ -620,8 +621,144 @@ class RunTest(_Fixture):
                 signal.signal(signum, handler)
 
 
-# Stands in for build/unit-tests with one test per group. Asked for a group, it
-# logs the group name (one line per group) and prints the standard pass pair.
+# Stands in for one shard's executable. Asked for every test ("*") alone, it
+# prints its count and waits. Otherwise it logs its name and arguments, and
+# passes those of its tests that match an argument.
+SHARD_STAND_IN = """\
+#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = '*' ]; then
+    printf '##>%s unit tests\\n' {total}
+    exec sleep 60
+fi
+echo "$(basename "$0") $*" >> {log}
+matched=
+for t in {tests}; do
+    for p in "$@"; do
+        case "$t" in $p) matched="$matched $t"; break ;; esac
+    done
+done
+n=0
+for t in $matched; do n=$((n + 1)); done
+printf '##>%s unit tests\\n' $n
+for t in $matched; do printf '##+%s\\n##-ok\\n' "$t"; done
+"""
+
+
+class ShardTest(_Fixture):
+    """Two shards: Alpha's bytes sum to an even number, so it is in the first,
+    and Gamma's to an odd one, so it is in the second."""
+
+    SOURCES = {
+        "AlphaTest.v3": 'def T = UnitShards.register;\ndef x = [\n\tT("Alpha:one", one),\n\tT("Alpha:two", two)\n];\n',
+        "GammaTest.v3": 'def y = UnitShards.register("Gamma:one", one);\n',
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.shards = [self.build / "unit-tests-0", self.build / "unit-tests-1"]
+        self.shard_stand_ins()
+
+    def shard_stand_ins(self, tests=("Alpha:one Alpha:two", "Gamma:one"), totals=(2, 1)):
+        for executable, names, total in zip(self.shards, tests, totals):
+            executable.write_text(SHARD_STAND_IN.format(total=total, tests=names, log=f"'{self.log}'"),
+                                  encoding="utf-8")
+            executable.chmod(0o755)
+
+    def run_shards(self, *patterns, jobs=1):
+        return subprocess.run([sys.executable, str(self.run_py), f"--jobs={jobs}", str(self.build),
+                               *map(str, self.shards), "--", *patterns],
+                              capture_output=True, text=True, timeout=60, check=False)
+
+    def assert_restored(self):
+        for directory in self.restricted:
+            self.assertEqual(0o700, stat.S_IMODE(directory.stat().st_mode), directory)
+        self.assertEqual(["project-fixtures", "unit-tests-0", "unit-tests-1"],
+                         sorted(path.name for path in self.build.iterdir()))
+
+    def test_each_group_runs_in_its_shard(self):
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs):
+                self.log.write_text("", encoding="utf-8")
+                result = self.run_shards(jobs=jobs)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual([["unit-tests-0", "Alpha:*"], ["unit-tests-1", "Gamma:*"]], sorted(self.logged()))
+                self.assertIn("unit tests: 3 passed, 0 failed, in 2 groups", result.stdout)
+                self.assert_restored()
+
+    def test_patterns_in_one_shard_run_once(self):
+        result = self.run_shards("Alpha:one", "Al?ha:t*")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual([["unit-tests-0", "Alpha:one", "Al?ha:t*"]], self.logged())
+        self.assertNotIn("unit tests:", result.stdout)
+        self.assert_restored()
+
+    def test_patterns_in_several_shards_run_in_each(self):
+        result = self.run_shards("Alpha:*", "Gamma:*")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual([["unit-tests-0", "Alpha:*", "Gamma:*"], ["unit-tests-1", "Alpha:*", "Gamma:*"]],
+                         self.logged())
+        lines = result.stdout.splitlines()
+        self.assertEqual([f"unit tests: {self.shards[0]} Alpha:* Gamma:*", "##>2 unit tests"], lines[:2])
+        self.assertEqual([f"unit tests: {self.shards[1]} Alpha:* Gamma:*", "##>1 unit tests"], lines[6:8])
+        self.assert_restored()
+
+    def test_patterns_that_match_nothing_run_in_every_shard(self):
+        result = self.run_shards("Delta:*")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(["unit-tests-0", "unit-tests-1"], [run[0] for run in self.logged()])
+        self.assert_restored()
+
+    def test_patterns_need_the_separator(self):
+        result = subprocess.run([sys.executable, str(self.run_py), str(self.build), str(self.shards[0]), "Alpha:*"],
+                                capture_output=True, text=True, timeout=60, check=False)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("'Alpha:*' is not a unit-test executable; put patterns after --", result.stderr)
+        self.assertEqual([], self.logged())
+
+    def test_a_test_registered_around_the_filter_fails_the_run(self):
+        # Gamma:one, registered with UnitTests.register, is in both shards.
+        self.shard_stand_ins(totals=(3, 1))
+        result = self.run_shards()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(f"error: {self.shards[0]} has 3 tests, but the scan of test/unit finds 2 in its groups: "
+                      "a test registered around the shard filter is in every shard", result.stdout)
+        self.assertIn("error: the shards hold 4 tests together, but the scan of test/unit finds 3", result.stdout)
+        self.assert_restored()
+
+    def test_a_source_registering_around_the_filter_fails_the_run(self):
+        (self.run_py.parent / "DeltaTest.v3").write_text("def T = UnitTests.register;\n", encoding="utf-8")
+        result = self.run_shards()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("error: test/unit/DeltaTest.v3:1: registers a test with UnitTests.register, around the "
+                      "shard filter, so every shard holds it; use UnitShards.register", result.stdout)
+        self.assert_restored()
+
+    def test_a_test_every_shard_drops_fails_the_run(self):
+        self.shard_stand_ins(tests=("Alpha:one Alpha:two", ""), totals=(2, 0))
+        result = self.run_shards()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(f"error: Gamma: {self.shards[1]} has 0 tests in the group, but the scan of test/unit finds 1",
+                      result.stdout)
+        self.assertIn(f"error: {self.shards[1]} has 0 tests, but the scan of test/unit finds 1 in its groups: "
+                      "the shard filter puts some in another shard or drops them", result.stdout)
+        self.assertIn("error: the shards hold 2 tests together, but the scan of test/unit finds 3: "
+                      "every shard drops some", result.stdout)
+        self.assert_restored()
+
+    def test_a_group_in_another_shard_fails_the_run(self):
+        self.shard_stand_ins(tests=("Alpha:one Alpha:two Gamma:one", ""), totals=(3, 0))
+        result = self.run_shards()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(f"error: Gamma: {self.shards[1]} has 0 tests in the group", result.stdout)
+        self.assertIn(f"error: {self.shards[0]} has 3 tests, but the scan of test/unit finds 2", result.stdout)
+        self.assertIn("error: the shards hold 3 tests together, as many as the scan finds, but not in the shards "
+                      "that test/unit/run.py computes: UnitShards.shard and its shard() must agree", result.stdout)
+        self.assert_restored()
+
+
+# Stands in for a unit-test executable with one test per group. Asked for a
+# group, it logs the group name (one line per group) and prints the standard
+# pass pair.
 SHUFFLE_STAND_IN = """\
 #!/bin/sh
 if [ "$1" = '*' ]; then
@@ -641,7 +778,7 @@ class ShuffleTest(_Fixture):
 
     GROUPS = ("Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel")
     SOURCES = {
-        f"{name}Test.v3": f'def y = UnitTests.register("{name}:one", one);\n' for name in GROUPS
+        f"{name}Test.v3": f'def y = UnitShards.register("{name}:one", one);\n' for name in GROUPS
     }
 
     def setUp(self):
