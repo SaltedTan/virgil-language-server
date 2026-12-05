@@ -106,6 +106,10 @@ component SyntheticAnalysisWorker {
 			twice.paths = members.paths;
 			members = twice;
 		}
+		if (request.selectionPaths() != null) {
+			return AnalysisWire.finishResult(AnalysisWire.encodeSelectedResult(request.id, 1, AeneasAdapter.uidCounter(),
+				analysis, -1, -1, request.selectionPaths(), files), 0);
+		}
 		return AnalysisWire.finishResult(AnalysisWire.encodeResultWithQuery(request.id, 1, AeneasAdapter.uidCounter(),
 			analysis, -1, -1, files, scope, members, request.callAnswer(analysis)), 0);
 	}

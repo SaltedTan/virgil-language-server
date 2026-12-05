@@ -62,6 +62,10 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	// The pending analysis has a query and no occurrences, and its result
 	// is decoded within AnalysisWire.MAX_QUERY_ALLOCATION.
 	private var queryOnly: bool;
+	// The pending analysis collects occurrences (AnalysisWire.WANT_OCCURRENCES),
+	// of the files of {selection}, or of every file if it is null.
+	private var occurrences: bool;
+	private var selection: Array<int>;
 
 	def busy() -> bool { return pending; }
 
@@ -69,15 +73,22 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	// disturbs the existing request; there is no unbounded analysis queue.
 	// {options} are the program's language options, which apply only to this
 	// analysis: the worker restores the defaults after each one. {target} is
-	// the target to analyze the program for, or null for none.
+	// the target to analyze the program for, or null for none. {selection},
+	// unless it is null, selects the files whose occurrences to collect, with
+	// WANT_OCCURRENCES in {flags}: indexes into the distinct paths of
+	// {sources} (AnalysisWire.distinctPaths), in strictly increasing order.
+	// A selection that holds every distinct path is not sent, so that the
+	// snapshot is complete (AnalysisSnapshot.complete).
 	def begin(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget,
-			flags: int) -> AnalysisOutcome {
-		return start(sources, options, target, flags, null);
+			flags: int, selection: Array<int>) -> AnalysisOutcome {
+		return start(sources, options, target, flags, null, selection);
 	}
 	private def start(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, flags: int,
-			scope: AnalysisScopeRequest) -> AnalysisOutcome {
+			scope: AnalysisScopeRequest, selection: Array<int>) -> AnalysisOutcome {
 		if (pending) return AnalysisOutcome.Failed(AnalysisFailure.BUSY, "an analysis is already running");
 		if (scope != null) flags |= AnalysisWire.WANT_SCOPE;
+		selection = AnalysisWire.requestSelection(sources, flags, selection);
+		flags = (flags & ~AnalysisWire.SELECT_FILES) | if(selection != null, AnalysisWire.SELECT_FILES);
 		if (BenchProbe.enabled) {
 			BenchProbe.roundtripStart = BenchProbe.now();
 			BenchProbe.serverGcStart = BenchProbe.gcCount();
@@ -85,7 +96,7 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 		}
 		var id = nextId++;
 		var targetName = if(target == null, "", target.name);
-		var size = AnalysisWire.analyzeFrameSize(id, flags, limits.timeoutMs, options, targetName, sources, scope)
+		var size = AnalysisWire.analyzeFrameSize(id, flags, limits.timeoutMs, options, targetName, sources, scope, selection)
 			- WorkerFraming.HEADER_BYTES;
 		if (size > WorkerFraming.MAX_PAYLOAD) {
 			return AnalysisOutcome.Failed(AnalysisFailure.TOO_LARGE,
@@ -117,13 +128,15 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 			lengths[i] = if(sources[i].input != null, sources[i].input.length);
 		}
 		var encodeStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
-		request = AnalysisWire.encodeAnalyze(id, flags, limits.timeoutMs, options, targetName, sources, scope);
+		request = AnalysisWire.encodeAnalyze(id, flags, limits.timeoutMs, options, targetName, sources, scope, selection);
 		if (BenchProbe.enabled) {
 			BenchProbe.server(id, "request_encode_us", long.view(BenchProbe.now() - encodeStart));
 		}
 		pending = true;
 		queryKinds = if(scope != null, scope.kinds);
 		queryOnly = scope != null && (flags & AnalysisWire.WANT_OCCURRENCES) == 0;
+		occurrences = (flags & AnalysisWire.WANT_OCCURRENCES) != 0;
+		this.selection = selection;
 		if (!starting) sendRequest();
 		return AnalysisOutcome.Pending;
 	}
@@ -140,7 +153,7 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	// within AnalysisWire.MAX_QUERY_ALLOCATION.
 	def beginTemporary(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, flags: int,
 			scope: AnalysisScopeRequest) -> AnalysisOutcome {
-		var outcome = start(sources, options, target, flags, scope);
+		var outcome = start(sources, options, target, flags, scope, null);
 		if (AnalysisOutcome.Pending.?(outcome)) temporary = true;
 		return outcome;
 	}
@@ -181,7 +194,7 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 				}
 				var result: AnalysisWorkerResult;
 				var decodeStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
-				match (AnalysisWire.decodeResultWithin(payload, generation + 1, paths, lengths, queryKinds, budget())) {
+				match (AnalysisWire.decodeResultWithin(payload, generation + 1, paths, lengths, queryKinds, budget(), occurrences, selection)) {
 					Decoded(decoded) => result = decoded;
 					TooLarge(id) => {
 						if (id != activeId) return discard(AnalysisFailure.MALFORMED, "sent a malformed result and was killed");
@@ -222,7 +235,7 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	// Synchronous development CLI and unit-test client.
 	def analyze(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget,
 			flags: int) -> AnalysisOutcome {
-		var outcome = begin(sources, options, target, flags);
+		var outcome = begin(sources, options, target, flags, null);
 		var fds = Array<int>.new(4);
 		while (AnalysisOutcome.Pending.?(outcome)) {
 			var count = pollFds(fds, 0);
@@ -246,6 +259,8 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 		temporary = false;
 		queryKinds = 0;
 		queryOnly = false;
+		occurrences = false;
+		selection = null;
 		request = null;
 		paths = null;
 		lengths = null;

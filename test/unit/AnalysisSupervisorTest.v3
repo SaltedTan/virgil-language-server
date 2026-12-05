@@ -28,6 +28,9 @@ def X = [
 	T("AnalysisSupervisor:over_budget_result_keeps_snapshot", test_over_budget_result_keeps_snapshot),
 	T("AnalysisSupervisor:query_over_budget", test_query_over_budget),
 	T("AnalysisSupervisor:target_scope_query", test_target_scope_query),
+	T("AnalysisSupervisor:select_files", test_select_files),
+	T("AnalysisSupervisor:synthetic_select_files", test_synthetic_select_files),
+	T("AnalysisSupervisor:selection_frame_size", test_selection_frame_size),
 	T("AnalysisSupervisor:skipped_uses_warn", test_skipped_uses_warn),
 	T("AnalysisSupervisor:malformed_result_replaces_worker", test_malformed_result_replaces_worker),
 	T("AnalysisSupervisor:default_worker_path", test_default_worker_path),
@@ -122,9 +125,9 @@ def test_async_busy_and_cancel(t: Tester) {
 	var good = load(t, [SHAPES, MAIN]);
 	if (good == null) return;
 	var sl = newSupervisor(AnalysisWorkerLimits.new(), WorkerProcesses.defaultPath()), s = sl.0;
-	t.assert(AnalysisOutcome.Pending.?(s.begin(good, [], null, ALL)), "accepted asynchronously");
+	t.assert(AnalysisOutcome.Pending.?(s.begin(good, [], null, ALL, null)), "accepted asynchronously");
 	t.assert(s.busy(), "busy during startup");
-	assertFailed(t, AnalysisFailure.BUSY, s.begin(good, [], null, ALL));
+	assertFailed(t, AnalysisFailure.BUSY, s.begin(good, [], null, ALL, null));
 	var fds = Array<int>.new(4);
 	var outcome: AnalysisOutcome = AnalysisOutcome.Pending;
 	while (AnalysisOutcome.Pending.?(outcome)) {
@@ -138,7 +141,7 @@ def test_async_busy_and_cancel(t: Tester) {
 	t.asserti(-1, s.pollTimeout());
 	t.asserti(0, s.pollFds(fds, 0));
 	assertQueries(t, first);
-	t.assert(AnalysisOutcome.Pending.?(s.begin([AnalysisSource.new("hang.v3", "class S extends S { def f() { me; } }")], [], null, ALL)), "accepted hang");
+	t.assert(AnalysisOutcome.Pending.?(s.begin([AnalysisSource.new("hang.v3", "class S extends S { def f() { me; } }")], [], null, ALL, null)), "accepted hang");
 	s.close();
 	t.assertz(false, s.busy());
 	t.assert(s.snapshot == first, "cancel preserves snapshot");
@@ -469,6 +472,76 @@ def test_target_scope_query(t: Tester) {
 		t.assertz(target != null, found);
 	}
 	s.close();
+}
+// The real worker collects the occurrences of the selected files alone. A
+// selection of one file of a program has that file's occurrences, the
+// declarations its uses resolve to in the other files, with their ranges,
+// and the whole program's diagnostics; an empty selection has the
+// diagnostics and no files. A selection of every distinct path is not sent,
+// so that its snapshot is complete, as one without a selection is.
+def test_select_files(t: Tester) {
+	var good = load(t, [SHAPES, MAIN]);
+	if (good == null) return;
+	var error = AnalysisSource.new("error.v3", "component E {\n\tdef f() -> int { return missing; }\n}\n");
+	var sources = [good[0], good[1], error];
+	var sl = newSupervisor(AnalysisWorkerLimits.new(), WorkerProcesses.defaultPath()), s = sl.0;
+	var plain = completed(t, s.analyze(sources, [], null, ALL));
+	if (plain == null) return s.close();
+	t.assertz(true, plain.complete);
+	t.assert(plain.diagnostics.length > 0, "the program has an error");
+	var partial = completed(t, poll(s, s.begin(sources, [], null, ALL, [1])));
+	if (partial == null) return s.close();
+	t.assertz(false, partial.complete);
+	t.assert(s.snapshot == partial, "a partial snapshot is the latest");
+	assertQueries(t, partial);
+	t.assert(partial.fileIndex(SHAPES) == null && partial.fileIndex("error.v3") == null, "only the selected file has data");
+	AnalysisWireTest.assertSameDiagnostics(t, plain.diagnostics, partial.diagnostics);
+	t.assert(partial.stats.collectUs >= 0, "collection is measured");
+	var none = completed(t, poll(s, s.begin(sources, [], null, ALL, [])));
+	if (none == null) return s.close();
+	t.assertz(false, none.complete);
+	t.assertz(true, none.hasOccurrences);
+	for (source in sources) t.assert(none.fileIndex(source.path) == null, "no file has data");
+	t.asserti(0, none.declarations.length);
+	AnalysisWireTest.assertSameDiagnostics(t, plain.diagnostics, none.diagnostics);
+	var every = completed(t, poll(s, s.begin(sources, [], null, ALL, [0, 1, 2])));
+	if (every == null) return s.close();
+	t.assertz(true, every.complete);
+	for (source in sources) t.assert(every.fileIndex(source.path) != null, "every file has data");
+	t.asserti(plain.declarations.length, every.declarations.length);
+	AnalysisWireTest.assertSameDiagnostics(t, plain.diagnostics, every.diagnostics);
+	t.asserti(1, s.workersStarted);
+	s.close();
+}
+def test_synthetic_select_files(t: Tester) {
+	var sources = [AnalysisSource.new("a.v3", "def a() -> int { return missing; }"),
+		AnalysisSource.new("b.v3", "def b() -> int { return 1; }")];
+	var sl = newSupervisor(AnalysisWorkerLimits.new(), HostOs.executablePath()), s = sl.0;
+	var partial = completed(t, poll(s, s.begin(sources, [], null, AnalysisWire.WANT_OCCURRENCES, [1])));
+	s.close();
+	if (partial == null) return;
+	t.assertz(false, partial.complete);
+	t.assertz(true, partial.hasOccurrences);
+	t.assert(partial.fileIndex("a.v3") == null && partial.fileIndex("b.v3") != null, "only b.v3 has data");
+	t.asserti(1, partial.diagnostics.length);
+	if (partial.diagnostics.length != 1) return;
+	var d = partial.diagnostics[0], offset = indexOf(sources[0].input, "missing");
+	t.assert_string("a.v3", d.path);
+	t.assert_string("UnresolvedIdentifier", d.kind);
+	t.asserti(offset, d.beginOffset);
+	t.asserti(offset + "missing".length, d.endOffset);
+}
+// A selection is part of the request that admission measures: a request at
+// the frame limit is over it with a selection of no file, but not with a
+// selection of every distinct path, which is not sent.
+def test_selection_frame_size(t: Tester) {
+	var sl = newSupervisor(AnalysisWorkerLimits.new(), null), s = sl.0;
+	var bytes = Array<byte>.new(WorkerFraming.MAX_PAYLOAD - 15);
+	var sources = [AnalysisSource.new("x", bytes)];
+	assertFailed(t, AnalysisFailure.UNAVAILABLE, s.begin(sources, [], null, AnalysisWire.WANT_OCCURRENCES, null));
+	assertFailed(t, AnalysisFailure.UNAVAILABLE, s.begin(sources, [], null, AnalysisWire.WANT_OCCURRENCES, [0]));
+	assertFailed(t, AnalysisFailure.TOO_LARGE, s.begin(sources, [], null, AnalysisWire.WANT_OCCURRENCES, []));
+	t.asserti(0, s.workersStarted);
 }
 // Polls {s} until {outcome}, the start of an analysis, completes.
 def poll(s: AnalysisSupervisor, outcome: AnalysisOutcome) -> AnalysisOutcome {

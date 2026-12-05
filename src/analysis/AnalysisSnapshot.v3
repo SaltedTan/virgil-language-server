@@ -31,10 +31,14 @@ class AnalysisSnapshot {
 	def verified: bool;	// parsing and verification both reported no errors
 	def diagnostics: Array<AnalysisDiagnostic>;
 	def stats: AnalysisSnapshotStats;
-	// True if the analysis collected occurrences; otherwise none are recorded.
+	// Whether the result includes an occurrence section. A query can use
+	// that section for its declarations while leaving the file list empty.
 	def hasOccurrences: bool;
-	// Every declaration named in the program's files or that an occurrence
-	// resolves to, each once.
+	// The decoder clears this when the request's selection leaves out a
+	// distinct path. The snapshot's fixed charge covers this field.
+	def var complete = true;
+	// The result's declaration table, shared by file sites, occurrence and
+	// resolved-type targets, and query answers.
 	def declarations: Array<AnalysisDeclaration>;
 	// The answer to the analysis's scope query, as indices into
 	// {declarations}, or null without one; see docs/architecture.md#completion.
@@ -109,6 +113,11 @@ class AnalysisSnapshot {
 		return -1;
 	}
 
+	// Records that the analysis's request selected files that leave out one
+	// of its distinct paths, so that the snapshot is not complete.
+	def recordSelection() {
+		complete = false;
+	}
 	// Records the files' indexes, which the decoder fills in.
 	def setFiles(f: AnalysisSnapshotFiles) {
 		files = f;
