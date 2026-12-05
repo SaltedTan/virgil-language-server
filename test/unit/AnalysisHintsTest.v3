@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 def X = [
-	UnitTests.register("AnalysisHints:resolved", resolved),
-	UnitTests.register("AnalysisHints:call_use_cursor", call_use_cursor),
-	UnitTests.register("AnalysisHints:errors", errors),
-	UnitTests.register("AnalysisHints:elided_errors", elided_errors),
-	UnitTests.register("AnalysisHints:wire_utf8", wire_utf8),
-	UnitTests.register("AnalysisHints:refresh_positions", refresh_positions),
-	UnitTests.register("AnalysisHints:bounds", bounds),
-	UnitTests.register("AnalysisHints:wire_validation", wire_validation),
+	UnitShards.register("AnalysisHints:resolved", resolved),
+	UnitShards.register("AnalysisHints:call_use_cursor", call_use_cursor),
+	UnitShards.register("AnalysisHints:errors", errors),
+	UnitShards.register("AnalysisHints:elided_errors", elided_errors),
+	UnitShards.register("AnalysisHints:wire_utf8", wire_utf8),
+	UnitShards.register("AnalysisHints:refresh_positions", refresh_positions),
+	UnitShards.register("AnalysisHints:bounds", bounds),
+	UnitShards.register("AnalysisHints:wire_validation", wire_validation),
 	()
 ];
 def PATH = "test/fixtures/analysis/inlay-hints/main.v3";

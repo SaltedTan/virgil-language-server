@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspProjectAnalysis:contexts_and_revisions", test_contexts_and_revisions),
 	T("LspProjectAnalysis:configuration_diagnostics", test_configuration_diagnostics),

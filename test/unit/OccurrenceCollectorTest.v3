@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 component OccurrenceCollectorTest {
-	def T = UnitTests.register;
+	def T = UnitShards.register;
 	def X = [
 		T("OccurrenceCollector:default_match_once", test_default_match_once),
 		T("OccurrenceCollector:lambda_once", test_lambda_once),

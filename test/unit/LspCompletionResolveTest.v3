@@ -7,7 +7,7 @@
 // project-fixtures/completion-resolve directory; Main.v3 is open in the
 // editor, and Lib.v3 is closed unless a test opens it. "$" marks the cursor in the texts below, and
 // is removed before they are sent. LspCompletionScopeTest covers the lists.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspCompletionResolve:items", test_items),
 	T("LspCompletionResolve:fingerprints", test_fingerprints),

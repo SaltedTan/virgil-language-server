@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("JsonRpcMessage:request_int_id", test_request_int_id),
 	T("JsonRpcMessage:request_string_id", test_request_string_id),

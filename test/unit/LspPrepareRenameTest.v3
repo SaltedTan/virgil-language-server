@@ -8,7 +8,7 @@
 // LspDefinitionTest covers the shared snapshot selection, freshness, waiting,
 // bound, and position rules in full; these tests cover rename eligibility,
 // the prepared range and placeholder, and each refusal's RequestFailed reply.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspPrepareRename:classes_and_components", test_classes_and_components),
 	T("LspPrepareRename:fields_methods_and_parameters", test_fields_methods_and_parameters),

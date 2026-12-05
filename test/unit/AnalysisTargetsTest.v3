@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisTargets:wrapper_runtime_files", test_wrapper_runtime_files),
 	T("AnalysisTargets:registered", test_registered),

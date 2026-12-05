@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 def X = [
-	UnitTests.register("AnalysisSnapshot:declaration_paths", declaration_paths),
+	UnitShards.register("AnalysisSnapshot:declaration_paths", declaration_paths),
 	()
 ];
 

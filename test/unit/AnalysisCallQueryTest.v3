@@ -5,7 +5,7 @@
 // findCall), analyzed in process: the call whose argument list opens at an
 // offset, as the collector records it with the rest of its file. In the texts
 // below, "$" marks the query's offset, before a "(", and is removed.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisCallQuery:same_as_collection", test_same_as_collection),
 	T("AnalysisCallQuery:library_calls", test_library_calls),

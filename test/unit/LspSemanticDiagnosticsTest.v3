@@ -4,7 +4,7 @@
 // Automatic analysis with the real worker. Each test settles by polling until
 // no analysis runs or waits, so results never depend on timing. The golden
 // transcripts in test/diagnostics/ cover publication through stdio.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspSemanticDiagnostics:failure_keeps_diagnostics", test_failure_keeps_diagnostics),
 	T("LspSemanticDiagnostics:error_limit_notice", test_error_limit_notice),

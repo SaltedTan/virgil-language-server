@@ -1,0 +1,30 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Compiles the unit tests as several programs, because one program holding all
+// of them outgrew the pinned compiler's fixed heap. Each test file registers
+// its tests through this filter, which keeps only the groups of this program's
+// shard. Virgil runs the registrations at compile time and lowers only what
+// they keep, so the other shards' tests are not compiled in. The Makefile sets
+// both fields of each shard's executable with -redef-field, and
+// test/unit/run.py computes the same shard for each group to run it there.
+component UnitShards {
+	// How many shards there are, and which one this program is.
+	def count = 1;
+	def index = 0;
+
+	// Registers {func} as the test {name}, if its group is in this shard.
+	def register(name: string, func: Tester -> ()) {
+		if (shard(name) == index) UnitTests.register(name, func);
+	}
+	// The shard of {name}'s group, the part before its first colon (all of it
+	// without one): the sum of the group's bytes, modulo the shard count.
+	def shard(name: string) -> int {
+		var sum = 0;
+		for (c in name) {
+			if (c == ':') break;
+			sum += c;
+		}
+		return sum % count;
+	}
+}

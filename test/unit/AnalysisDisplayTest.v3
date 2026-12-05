@@ -4,7 +4,7 @@
 // Display text: declaration signatures, use-site types, builtin uses, and
 // declaration sites. Every test checks the analysis and the snapshot decoded
 // from its worker result.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisDisplay:declaration_kinds", test_declaration_kinds),
 	T("AnalysisDisplay:numbered_file_declarations", test_numbered_file_declarations),

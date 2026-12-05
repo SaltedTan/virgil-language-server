@@ -5,7 +5,7 @@
 // exact candidate sets and their order, analyzed in process. In the texts
 // below, "$" marks the query's offset and is removed. A candidate renders as
 // its name and level, and "this=N" leads where the receiver is at level N.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisScope:locals_and_order", test_locals_and_order),
 	T("AnalysisScope:shadowing", test_shadowing),

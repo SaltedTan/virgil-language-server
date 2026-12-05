@@ -9,7 +9,7 @@
 // selection, freshness, waiting, and position rules with definition, which
 // LspDefinitionTest covers in full; these tests cover each reference set, and
 // that references take part in the shared rules with their own parameter.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspReferences:locals_and_captures", test_locals_and_captures),
 	T("LspReferences:members_and_generics", test_members_and_generics),

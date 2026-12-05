@@ -5,7 +5,7 @@
 // types, index operators, descriptor-backed construction, layout references,
 // and packings and their parameters. Every test checks the analysis and the
 // snapshot decoded from its worker result.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("OccurrenceCoverage:type_references", test_type_references),
 	T("OccurrenceCoverage:type_references_with_errors", test_type_references_with_errors),

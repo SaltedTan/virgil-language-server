@@ -7,7 +7,7 @@
 // diagnostics or the model, that the validator holds the names or keys in
 // OrderedStringMaps, and that the comparisons those make grow as n log n
 // from n names or keys to 2n.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("ProjectConfigMaps:project_names", test_project_names),
 	T("ProjectConfigMaps:project_keys", test_project_keys),

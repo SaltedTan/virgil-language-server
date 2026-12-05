@@ -9,7 +9,7 @@
 // the current text, and then its name, kind, and variant. The sources put
 // non-ASCII text before their declarations, so byte offsets differ from
 // UTF-16 positions.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("TypeHierarchy:deep_chain", deep_chain),
 	T("TypeHierarchy:several_subclasses", several_subclasses),
