@@ -93,13 +93,17 @@ class LspRename(store: DocumentStore, projects: WorkspaceProjects, requests: Lsp
 		if (invalid != null) return respond(request.id, fail(invalid));
 		var r = LspRenameRequest.new(this, request.id, newName);
 		if (pending == null) pending = r;
-		var waiting = requests.submit(request, "rename", REQUIRES, r.prepare, fail, r.deliver, requestRefusal(r, _), true);
+		var waiting = requests.submit(request, "rename", REQUIRES, r.prepare, fail, r.deliver, requestRefusal(r, _),
+			partialRefusal, true);
 		if (pending == r) r.waiting = waiting;
 	}
 	private def requestRefusal(r: LspRenameRequest, key: string) -> string {
 		var refusal = LspRenameEligibility.documentRefusal(store, key);
 		if (refusal != null) return refusal;
 		return if(pending != r, "another rename is being checked; try again once it is answered");
+	}
+	private def partialRefusal(at: LspSnapshotPosition) -> string {
+		return textRefusal(at, LspRenameEligibility.substitutionRefusal(at));
 	}
 	// Plans {r} from the current snapshot {at} if its position selects an
 	// eligible name, as prepareRename would, and the new name and the client

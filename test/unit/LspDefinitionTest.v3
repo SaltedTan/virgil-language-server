@@ -872,20 +872,31 @@ def payload(id: int, method: string, params: string) -> string {
 	return Strings.format3("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}", id, method, params);
 }
 def expectIncomplete(t: Tester, r: HashMap<string, JsonValue>) {
+	expectRequestFailed(t, r, "the project's complete analysis is not available");
+}
+def expectRequestFailed(t: Tester, r: HashMap<string, JsonValue>, reason: string) {
 	t.assert(r != null && r.has("error"), "the request failed");
 	if (r == null || !r.has("error")) return;
 	t.asserti(-32803, intAt(r["error"], "code"));
 	var message = member(r["error"], "message");
-	t.assert(JsonValue.String.?(message) && Strings.equal("the project's complete analysis is not available", JsonValue.String.!(message).v),
-		"the complete analysis is not available");
+	t.assert_string(reason, if(JsonValue.String.?(message), JsonValue.String.!(message).v, "<none>"));
 }
 def test_partial_excluded_body(t: Tester) {
 	var s = DefinitionTestSession.new("definition", t);
-	var source = "component Use {\n\tdef get() -> int { %sreturn Decl.thing; }\n}\n";
+	var source = "component Use {\n\tdef get() -> int { %sreturn Decl.thing; }\n\tdef caller() -> int { return get(); }\n}\nclass Widget {}\n";
 	s.server.partialAnalyses(true);
 	s.open("Use.v3", 1, Strings.format1(source, ""));
 	s.settle();
-	var edited = Strings.format1(source, "var x = ; "), position = at(edited, "Decl.thing", 5);
+	var calls = s.result(t, s.call("textDocument/prepareCallHierarchy", s.at("Use.v3", 2, 5, "")));
+	var typeId = s.call("textDocument/prepareTypeHierarchy", s.at("Use.v3", 4, 6, ""));
+	s.settle();
+	var types = s.result(t, typeId);
+	if (!JsonValue.JArray.?(calls) || JsonValue.JArray.!(calls).v.length != 1 ||
+			!JsonValue.JArray.?(types) || JsonValue.JArray.!(types).v.length != 1) {
+		t.fail("prepare one call item and one type item");
+		return s.server.close();
+	}
+	var edited = Strings.format1(source, "\n\t\tvar x = ;\n\n\t\t"), position = at(edited, "Decl.thing", 5);
 	s.change("Use.v3", 2, edited);
 	s.settle();
 	var ctx = s.context(), snapshot = ctx.snapshot;
@@ -895,13 +906,28 @@ def test_partial_excluded_body(t: Tester) {
 	var i = snapshot.documentIndex(s.uri("Use.v3"));
 	var offset = PositionMap.new(edited, PositionEncoding.UTF16).positionToOffset(position.0, position.1);
 	t.assert(i >= 0 && snapshot.effectiveOffset(i, offset) < 0, "the reference is inside the excluded body");
-	var stub = CompletenessStub.new(), dispatcher = stubbedRequests(s, stub);
+	var stub = CompletenessStub.new();
+	s.server.rename.requests.whenAnalyzed = stub.whenAnalyzed;
 	var params = s.at("Use.v3", position.0, position.1, ",\"context\":{\"includeDeclaration\":true}");
-	dispatcher.handle(payload(1, "textDocument/references", params));
-	t.assert(stub.reply(1) == null && stub.needs.length == 1 && stub.needs[0], "references wait for completion");
+	var refs = s.call("textDocument/references", params),
+		incoming = s.call("callHierarchy/incomingCalls", Strings.format1("{\"item\":%s}", rendered(JsonValue.JArray.!(calls).v[0]))),
+		subtypes = s.call("typeHierarchy/subtypes", Strings.format1("{\"item\":%s}", rendered(JsonValue.JArray.!(types).v[0])));
+	var prepare = s.call("textDocument/prepareRename", s.at("Use.v3", 0, 10, ""));
+	var renameParams = s.at("Use.v3", 0, 10, ",\"newName\":\"Caller\"");
+	var rename = s.call("textDocument/rename", renameParams);
+	t.asserti(5, stub.needs.length);
+	for (needs in stub.needs.extract()) t.assertz(true, needs);
 	stub.fire();
-	var r = stub.reply(1);
-	t.assert(r != null && r.has("result") && r["result"] == JsonValue.Null && !r.has("error"), "the excluded position gets a null result");
+	for (id in [refs, incoming, subtypes]) expectNull(t, s.result(t, id), "the excluded position gets a null result");
+	var substituted = "the project's analysis substitutes a method body; rename needs current text";
+	expectRequestFailed(t, s.reply(prepare), substituted);
+	expectRequestFailed(t, s.reply(rename), substituted);
+	s.save("Decl.v3"); // A save for a closed project source marks it out of sync.
+	var unsynced = s.call("textDocument/rename", renameParams);
+	stub.fire();
+	expectRequestFailed(t, s.reply(unsynced), Strings.format1(
+		"the client may have %s open with text the server doesn't have, since it received an open, change, or save for that file without keeping an overlay; close it in the editor and open it again",
+		s.path("Decl.v3")));
 	s.server.close();
 }
 // A request that needed a complete analysis and finds none when its wait
