@@ -9,6 +9,12 @@ def X = [
 	T("AnalysisWire:analyze_frame_size", test_analyze_frame_size),
 	T("AnalysisWire:analyze_target_round_trip", test_analyze_target_round_trip),
 	T("AnalysisWire:invalid_analyze_target", test_invalid_analyze_target),
+	T("AnalysisWire:select_files_round_trip", test_select_files_round_trip),
+	T("AnalysisWire:invalid_select_files", test_invalid_select_files),
+	T("AnalysisWire:selected_result", test_selected_result),
+	T("AnalysisWire:selected_result_without_files", test_selected_result_without_files),
+	T("AnalysisWire:selected_result_size_matches_writes", test_selected_result_size_matches_writes),
+	T("AnalysisWire:selected_parents", test_selected_parents),
 	T("AnalysisWire:result_matches_analysis", test_result_matches_analysis),
 	T("AnalysisWire:occurrence_write_bit", test_occurrence_write_bit),
 	T("AnalysisWire:compact_coordinates", test_compact_coordinates),
@@ -219,6 +225,274 @@ def test_invalid_analyze_target(t: Tester) {
 	// A null target, whose length is -1, is not a name.
 	var nullTarget = "\x02\x01\x00\x20\x00\x7F\x00";
 	t.assert(AnalysisWire.decodeAnalyze(nullTarget) == null, "non-string target");
+}
+
+// Version 19 ANALYZE frames with a selection, from the wire layout in
+// ADR-0004: a count and the indexes follow the sources. An index is into
+// the request's distinct paths, so "c.v3", the fourth source, is 2.
+def test_select_files_round_trip(t: Tester) {
+	var sources = [AnalysisSource.new("a.v3", "class A { }"), AnalysisSource.new("b.v3", "class B { }"),
+		AnalysisSource.new("a.v3", "class C { }"), AnalysisSource.new("c.v3", "class D { }")];
+	var head = "\x02\x05\x09\x20\x00\x00\x04\x04a.v3\x0Bclass A { }\x04b.v3\x0Bclass B { }\x04a.v3\x0Bclass C { }\x04c.v3\x0Bclass D { }";
+	var fixtures: Array<(Array<int>, string, Array<string>)> = [
+		([], "\x00", []),
+		([1], "\x01\x01", ["b.v3"]),
+		([0, 2], "\x02\x00\x02", ["a.v3", "c.v3"]),
+		([0, 1, 2], "\x03\x00\x01\x02", ["a.v3", "b.v3", "c.v3"])
+	];
+	var flags = AnalysisWire.WANT_OCCURRENCES | AnalysisWire.SELECT_FILES;
+	var analysis = AeneasAdapter.analyzeProgram(sources, [], null, false);
+	for (fixture in fixtures) {
+		var selection = fixture.0, expected = Arrays.concat(head, fixture.1);
+		var frame = AnalysisWire.encodeAnalyze(5, flags, 32, [], "", sources, null, selection);
+		t.assertb(expected, payloadOf(frame));
+		t.assertl(long.view(frame.length), AnalysisWire.analyzeFrameSize(5, flags, 32, [], "", sources, null, selection));
+		var r = AnalysisWire.decodeAnalyze(expected);
+		if (r == null) return t.fail("a selection did not decode");
+		t.asserti(flags, r.flags);
+		t.asserti(4, r.sources.length);
+		t.assert(r.scope() == null, "no scope query");
+		assertStrings(t, ["a.v3", "b.v3", "c.v3"], r.selectionPaths());
+		// The worker collects the selected paths alone.
+		var files = r.occurrences(analysis), paths = Array<string>.new(files.length);
+		for (i < files.length) paths[i] = files[i].0;
+		assertStrings(t, fixture.2, paths);
+	}
+	// Without the flag, nothing follows the sources, and every distinct path
+	// is collected.
+	var frame = AnalysisWire.encodeAnalyze(5, AnalysisWire.WANT_OCCURRENCES, 32, [], "", sources, null, null);
+	t.assertb(Arrays.concat("\x02\x05\x01", Arrays.range(head, 3, head.length)), payloadOf(frame));
+	var r = AnalysisWire.decodeAnalyze(payloadOf(frame));
+	if (r == null) return t.fail("a request without a selection did not decode");
+	t.assert(r.selectionPaths() == null, "no selection");
+	t.asserti(3, r.occurrences(analysis).length);
+	// A selection of every distinct path is not sent.
+	t.assert(AnalysisWire.requestSelection(sources, [0, 1, 2]) == null, "every distinct path");
+	t.asserti(2, AnalysisWire.requestSelection(sources, [0, 2]).length);
+	t.assert(AnalysisWire.requestSelection(sources, null) == null, "no selection");
+}
+def assertStrings(t: Tester, want: Array<string>, got: Array<string>) {
+	if (got == null) return t.fail("no strings");
+	t.asserti(want.length, got.length);
+	for (i = 0; i < want.length && i < got.length; i++) t.assert_string(want[i], got[i]);
+}
+
+// A selection needs WANT_OCCURRENCES and no scope query, and holds at most
+// the distinct paths' count of indexes into them, each above the previous.
+// The sizer counts each malformed selection as the encoder writes it.
+def test_invalid_select_files(t: Tester) {
+	var sources = [AnalysisSource.new("a.v3", "class A { }"), AnalysisSource.new("b.v3", "class B { }"),
+		AnalysisSource.new("a.v3", "class C { }")];
+	var want = AnalysisWire.WANT_OCCURRENCES, select = AnalysisWire.SELECT_FILES;
+	var query = AnalysisScopeRequest.new(0, 0, AnalysisScopeKinds.VALUES, "");
+	var cases: Array<(int, AnalysisScopeRequest, Array<int>, string)> = [
+		(select, null, [0], "a selection without occurrences"),
+		(select | AnalysisWire.WANT_STATS, null, [0], "a selection with statistics but without occurrences"),
+		(want | select | AnalysisWire.WANT_SCOPE, query, [0], "a selection with a scope query"),
+		(want | select, null, [0, 1, 1], "a count above the distinct paths, though not above the sources"),
+		(want | select, null, [-1], "a negative index"),
+		(want | select, null, [2], "an index past the distinct paths, though not past the sources"),
+		(want | select, null, [int.max], "a large index"),
+		(want | select, null, [0, 0], "a repeated index"),
+		(want | select, null, [1, 0], "a decreasing index")
+	];
+	for (c in cases) {
+		var frame = AnalysisWire.encodeAnalyze(1, c.0, 0, [], "", sources, c.1, c.2);
+		t.assertl(long.view(frame.length), AnalysisWire.analyzeFrameSize(1, c.0, 0, [], "", sources, c.1, c.2));
+		t.assert(AnalysisWire.decodeAnalyze(payloadOf(frame)) == null, c.3);
+	}
+	// The valid request ends with its count, 1, and its index, 1.
+	var valid = payloadOf(AnalysisWire.encodeAnalyze(1, want | select, 0, [], "", sources, null, [1]));
+	if (AnalysisWire.decodeAnalyze(valid) == null) return t.fail("a valid selection was rejected");
+	var negative = Arrays.dup(valid);
+	negative[negative.length - 2] = 0x7F;
+	t.assert(AnalysisWire.decodeAnalyze(negative) == null, "a negative count");
+	t.assert(AnalysisWire.decodeAnalyze(Arrays.range(valid, 0, valid.length - 1)) == null, "a missing index");
+	t.assert(AnalysisWire.decodeAnalyze(Arrays.range(valid, 0, valid.length - 2)) == null, "a missing count");
+	t.assert(AnalysisWire.decodeAnalyze(Arrays.concat(valid, "\x00")) == null, "a byte after the selection");
+	// Without the flag, a selection's bytes are trailing bytes.
+	var unflagged = Arrays.dup(valid);
+	unflagged[2] = byte.view(want);
+	t.assert(AnalysisWire.decodeAnalyze(unflagged) == null, "a selection without its flag");
+}
+
+// The worker's result for {sources} with {selection}, as its decoded request
+// collects and encodes it, and its analysis. The sizing pass counts the
+// bytes that the writer writes.
+def selectedResult(t: Tester, sources: Array<AnalysisSource>, selection: Array<int>) -> (Array<byte>, ProgramAnalysis) {
+	var frame = AnalysisWire.encodeAnalyze(1, AnalysisWire.WANT_OCCURRENCES | AnalysisWire.SELECT_FILES, 0, [], "",
+		sources, null, selection);
+	var r = AnalysisWire.decodeAnalyze(payloadOf(frame));
+	if (r == null) {
+		t.fail("the request did not decode");
+		return (null, null);
+	}
+	var analysis = AeneasAdapter.analyzeProgram(r.sources, r.options, null, false);
+	var counted = AnalysisWire.encodeSelectedResultCounted(7, 3, 4567, analysis, 12, 42, r.selectionPaths(), r.occurrences(analysis));
+	t.assertl(long.view(counted.0.end()), counted.1);
+	return (payloadOf(AnalysisWire.finishResult(counted.0, 1L)), analysis);
+}
+// Decodes {payload} for a request with {paths}, with WANT_OCCURRENCES if
+// {occurrences}, and {selection}.
+def decodeSelected(payload: Array<byte>, paths: Array<string>, occurrences: bool, selection: Array<int>) -> AnalysisResultDecode {
+	return AnalysisWire.decodeResultWithin(payload, 1, paths, null, 0, AnalysisWire.MAX_RESULT_ALLOCATION, occurrences, selection);
+}
+def snapshotOf(t: Tester, decode: AnalysisResultDecode, what: string) -> AnalysisSnapshot {
+	match (decode) {
+		Decoded(r) => return r.snapshot;
+		_ => t.fail1("%s did not decode", what);
+	}
+	return null;
+}
+
+// A result for a selection of one file has that file's occurrences, the
+// declarations that its uses resolve to in the other file, with their
+// ranges, and the whole program's diagnostics; the snapshot is not
+// complete. The decoder rejects a result that omits a selected file or
+// names one that is not selected.
+def test_selected_result(t: Tester) {
+	var shapes = System.fileLoad(SHAPES), main = System.fileLoad(MAIN);
+	if (shapes == null || main == null) return t.fail("cannot read the two-file fixture");
+	// MAIN is the second distinct path, though the third source; the empty
+	// copy of SHAPES declares nothing.
+	var sources = [AnalysisSource.new(SHAPES, shapes), AnalysisSource.new(SHAPES, ""), AnalysisSource.new(MAIN, main)];
+	var paths = [SHAPES, SHAPES, MAIN];
+	var selected = selectedResult(t, sources, [1]);
+	if (selected.0 == null) return;
+	var payload = selected.0, analysis = selected.1;
+	var s = snapshotOf(t, decodeSelected(payload, paths, true, [1]), "the selected result");
+	if (s == null) return;
+	t.assertz(false, s.complete);
+	t.assertz(true, s.hasOccurrences);
+	t.asserti(12, s.stats.collectUs);
+	t.assert(s.fileIndex(MAIN) != null, "the selected file has occurrence data");
+	t.assert(s.fileIndex(SHAPES) == null, "the other file has none");
+	t.asserti(0, s.occurrences(SHAPES).length);
+	var want = analysis.occurrences(MAIN), got = s.occurrences(MAIN);
+	t.asserti(7, got.length);
+	t.asserti(want.length, got.length);
+	for (i = 0; i < want.length && i < got.length; i++) t.assert_string(want[i].toString(), got[i].toString());
+	t.asserti(analysis.diagnostics.length, s.diagnostics.length);
+	// A use resolves to its declaration in the other file, with its range.
+	var d = s.definitionAt(MAIN, 4, 25);
+	if (d == null) return t.fail("no definition of Shapes");
+	t.assert_string("COMPONENT Shapes @ test/fixtures/analysis/two-file/shapes.v3:8:11-8:17", render(d));
+	var offset = OccurrenceCollectorTest.indexOf(shapes, "Shapes {");
+	t.asserti(offset, d.range.beginOffset);
+	t.asserti(offset + 6, d.range.endOffset);
+	// The declarations are the selected file's sites, its uses' targets, and
+	// the type targets they need, such as Rect for "var r": fewer than the
+	// complete result's 11. A site that only the other file names, the
+	// parameter "side", is not sent.
+	for (decl in s.declarations) t.assert(!Strings.equal("side", decl.name), render(decl));
+	t.assert(s.declarations.length < 11, "fewer declarations than a complete result");
+	var bad = [
+		([0], "a file that is not selected"),
+		([0, 1], "a result without a selected file")
+	];
+	for (b in bad) t.assert(AnalysisResultDecode.Malformed.?(decodeSelected(payload, paths, true, b.0)), b.1);
+	// Without a selection, a request with occurrences needs every distinct
+	// path; without the request's flags, as for a hand-made result, a file
+	// need only be one of the request's.
+	t.assert(AnalysisResultDecode.Malformed.?(decodeSelected(payload, paths, true, null)), "a result without every distinct path");
+	var subset = snapshotOf(t, decodeSelected(payload, paths, false, null), "a result for a request without flags");
+	if (subset != null) t.assertz(true, subset.complete);
+	// A result of every distinct path, for a request without a selection or
+	// with every distinct path, is complete.
+	var every = selectedResult(t, sources, [0, 1]);
+	if (every.0 == null) return;
+	var selections: Array<Array<int>> = [null, [0, 1]];
+	for (selection in selections) {
+		var full = snapshotOf(t, decodeSelected(every.0, paths, true, selection), "a complete result");
+		if (full == null) return;
+		t.assertz(true, full.complete);
+		t.assert(full.fileIndex(SHAPES) != null && full.fileIndex(MAIN) != null, "every file has occurrence data");
+	}
+	t.assert(AnalysisResultDecode.Malformed.?(decodeSelected(every.0, paths, true, [1])), "a result with an unselected file");
+	var complete = roundTrip([sources[0], sources[2]], analysis, true).1;
+	if (complete != null) t.assertz(true, complete.snapshot.complete);
+}
+
+// With occurrences wanted and no file selected, the result has the whole
+// program's diagnostics, their omitted counts, and the statistics, and no
+// files; a query's result without occurrences, which has no files either,
+// has no diagnostics.
+def test_selected_result_without_files(t: Tester) {
+	var sources = load(t, [SHAPES, UNRESOLVED]);
+	if (sources == null) return;
+	var paths = [SHAPES, UNRESOLVED];
+	var selected = selectedResult(t, sources, []);
+	if (selected.0 == null) return;
+	var analysis = selected.1;
+	t.assert(analysis.diagnostics.length > 0, "the program has errors");
+	var s = snapshotOf(t, decodeSelected(selected.0, paths, true, []), "a result without files");
+	if (s == null) return;
+	t.assertz(false, s.complete);
+	t.assertz(true, s.hasOccurrences);
+	t.asserti(12, s.stats.collectUs);
+	t.asserti(0, s.stats.skippedUses);
+	t.asserti(analysis.diagnostics.length, s.diagnostics.length);
+	for (i = 0; i < s.diagnostics.length && i < analysis.diagnostics.length; i++) {
+		t.assert_string(analysis.diagnostics[i].toString(), s.diagnostics[i].toString());
+	}
+	t.assert(s.fileIndex(SHAPES) == null && s.fileIndex(UNRESOLVED) == null, "no file has occurrence data");
+	t.asserti(0, s.declarations.length);
+	// The decoder rejects a file for an empty selection.
+	var one = selectedResult(t, sources, [1]);
+	if (one.0 != null) t.assert(AnalysisResultDecode.Malformed.?(decodeSelected(one.0, paths, true, [])), "a file that is not selected");
+	// The same analysis encoded as a query's result without occurrences.
+	var empty: Array<(string, Array<AnalysisOccurrence>)> = [];
+	var query = AnalysisWire.finishResult(AnalysisWire.encodeResultWithQuery(7, 3, 4567, analysis, -1, 42, empty, null, null, null), 1L);
+	var q = snapshotOf(t, AnalysisWire.decodeResult(payloadOf(query), 1, paths), "a query's result");
+	if (q != null) t.asserti(0, q.diagnostics.length);
+}
+
+// The sizing pass counts the bytes that the writer writes for every
+// selection of a program with errors.
+def test_selected_result_size_matches_writes(t: Tester) {
+	var sources = load(t, [SHAPES, UNRESOLVED]);
+	if (sources == null) return;
+	var selections: Array<Array<int>> = [[], [0], [1], [0, 1]];
+	for (selection in selections) {
+		var r = selectedResult(t, sources, selection);
+		if (r.0 == null) return;
+		t.assert(AnalysisResultDecode.Decoded.?(decodeSelected(r.0, [SHAPES, UNRESOLVED], true, selection)), "the result decodes");
+	}
+}
+
+// ADR-0021's open question: a partial snapshot of only the file that
+// declares a class whose superclass another file declares. The superclass
+// is a declaration of the selected file's "extends" type, an occurrence, so
+// it is in the declarations, and the class keeps its parent. The method that
+// a method of the class overrides is named by no occurrence of the selected
+// file, so it is not in the declarations, and the override has no parent.
+def test_selected_parents(t: Tester) {
+	var base = "class B {\n\tdef m() { }\n}\n", derived = "class C extends B {\n\tdef m() { }\n}\n";
+	var sources = [AnalysisSource.new("b.v3", base), AnalysisSource.new("c.v3", derived)];
+	var paths = ["b.v3", "c.v3"];
+	var selected = selectedResult(t, sources, [1]);
+	if (selected.0 == null) return;
+	t.assert(selected.1.verified, "the program verifies");
+	var s = snapshotOf(t, decodeSelected(selected.0, paths, true, [1]), "the selected result");
+	var complete = roundTrip(sources, selected.1, true).1;
+	if (s == null || complete == null) return;
+	var b = findDeclaration(s, AnalysisDeclKind.CLASS, "b.v3"), c = findDeclaration(s, AnalysisDeclKind.CLASS, "c.v3");
+	var bm = findDeclaration(s, AnalysisDeclKind.METHOD, "b.v3"), cm = findDeclaration(s, AnalysisDeclKind.METHOD, "c.v3");
+	if (b == null || c == null || cm == null) return t.fail("missing declarations");
+	var found = s.implementations(b);
+	t.assert(found.length == 1 && found[0] == c, "the class keeps its superclass");
+	t.assert(bm == null, "the overridden method is not in the declarations");
+	// A complete snapshot has both parents.
+	var all = complete.snapshot;
+	var cb = findDeclaration(all, AnalysisDeclKind.CLASS, "b.v3"), cbm = findDeclaration(all, AnalysisDeclKind.METHOD, "b.v3");
+	if (cb == null || cbm == null) return t.fail("missing declarations of the complete snapshot");
+	t.asserti(1, all.implementations(cb).length);
+	t.asserti(1, all.implementations(cbm).length);
+}
+// The first declaration of {kind} in {path} in {s}, or null.
+def findDeclaration(s: AnalysisSnapshot, kind: AnalysisDeclKind, path: string) -> AnalysisDeclaration {
+	for (d in s.declarations) if (d.kind == kind && Strings.equal(path, d.range.path)) return d;
+	return null;
 }
 
 // The snapshot answers every query as the analysis it was encoded from does.
