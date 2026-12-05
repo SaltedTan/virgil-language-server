@@ -428,8 +428,8 @@ test('a process that joins the group just before the command exits is waited for
 
 // run.cjs's downloadVSCode over fake processes and a fake clock and keeper,
 // as runGroup above, where the keeper runs download.cjs, PID 51, and its tar,
-// PID 52, which ignores SIGTERM.
-function download() {
+// PID 52, which ignores SIGTERM. With {version}, the run asks for that VS Code.
+function download(version) {
   const processes = new Map([[50, KEEPER], [51, { start: '100', group: 50 }], [52, { start: '110', group: 50 }]]);
   processes.get(51).on = (name) => {
     if (name === 'SIGTERM') processes.delete(51);
@@ -448,11 +448,26 @@ function download() {
     checkpoint() {
       if (controller.signal.aborted) throw controller.signal.reason;
     },
+    ...(version === undefined ? {} : { version }),
   };
   let outcome;
   runner.downloadVSCode(run).then((value) => { outcome = { value }; }, (error) => { outcome = { error }; });
   return { processes, signals, keeper, controller, advance: clock.advance, outcome: () => new Promise((resolve) => setImmediate(() => resolve(outcome))) };
 }
+
+test('the VS Code download asks for the run\'s version, and names it when the download fails', async () => {
+  const run = download('1.91.0');
+  const [, [, options]] = run.keeper.spawned;
+  assert.deepEqual(JSON.parse(options).args, [path.join(__dirname, 'e2e/download.cjs'), '1.91.0', path.join(__dirname, '..', '.vscode-test')]);
+  run.keeper.command(51);
+  run.processes.delete(51);
+  run.processes.delete(52);
+  run.keeper.exit(1, null);
+  run.keeper.close();
+  run.advance(100);
+  const { error } = await run.outcome();
+  assert.match(error.message, /^could not download VS Code 1\.91\.0: /);
+});
 
 test('an interrupt during the VS Code download stops it and its tar before the runner goes on', async () => {
   const run = download();

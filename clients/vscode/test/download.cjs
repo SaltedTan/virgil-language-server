@@ -106,4 +106,21 @@ test('a completed stable cache resolves exactly as test-electron does, without d
     version: VSCODE_VERSION, cachePath: root, reporter: new SilentReporter(),
   }));
   assert.equal(cachedVSCode(root), downloadDirToExecutablePath(dir, systemDefaultPlatform));
+  // Another version has a directory of its own, which this cache lacks.
+  assert.equal(cachedVSCode(root, VSCODE_VERSION), cachedVSCode(root));
+  assert.equal(cachedVSCode(root, '1.0.0'), undefined);
+});
+
+test('the minimum VS Code is the version of the manifest\'s engines.vscode caret range', () => {
+  const { minimumVSCodeVersion, VSCODE_VERSION } = require('./e2e/run.cjs');
+  assert.equal(minimumVSCodeVersion({ engines: { vscode: '^1.91.0' } }), '1.91.0');
+  for (const range of ['1.91.0', '>=1.91.0', '^1.91', '^1.91.0 || ^2.0.0', '*', undefined]) {
+    assert.throws(() => minimumVSCodeVersion({ engines: { vscode: range } }), /engines\.vscode in package\.json must be a caret range/, String(range));
+  }
+  assert.throws(() => minimumVSCodeVersion({}), /engines\.vscode in package\.json must be a caret range/);
+  // The extension's own manifest, whose minimum is no newer than the pinned VS Code.
+  const [major, minor] = minimumVSCodeVersion().split('.').map(Number);
+  const [pinnedMajor, pinnedMinor] = VSCODE_VERSION.split('.').map(Number);
+  assert.ok(major < pinnedMajor || (major === pinnedMajor && minor <= pinnedMinor),
+    `the minimum VS Code ${minimumVSCodeVersion()} is newer than the pinned ${VSCODE_VERSION}`);
 });

@@ -10,7 +10,8 @@ name: Release
 # fallback, and runs the editor tests of
 # editor-test-suites.yml on those archives and VSIX files (the LazyVim test on
 # Linux and macOS, the Extension Host test on macOS, both also on the JVM
-# build, and the Remote-SSH test on
+# build, the Extension Host test on Linux in the minimum VS Code, and the
+# Remote-SSH test on
 # Linux, plus the clean README install in a Linux container), rehearses the
 # upgrade from the previous published release to this run's Linux archive and
 # VSIX and the rollback, writes SHA256SUMS
@@ -379,6 +380,16 @@ jobs:
     with:
       version: ${{ needs.check.outputs.version }}
       lanes: jvm
+
+  editor-tests-minimum-vscode:
+    # Advisory: the Extension Host test on this run's linux-x64 VSIX in the
+    # oldest VS Code that the extension accepts. Publishing doesn't wait for it.
+    name: Editor tests, minimum VS Code
+    needs: [check, build, vsix]
+    uses: ./.github/workflows/editor-test-suites.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      lanes: minimum-vscode
 
   upgrade-rehearsal:
     # See docs/releasing.md#in-the-release-workflow for the baseline and evidence.

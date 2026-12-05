@@ -198,6 +198,8 @@ The maintainer decided on 2026-11-20 which lanes a v1.0 candidate requires, each
 | `lazyvim-macos-jvm` | Apple Silicon without Rosetta translation | As `lazyvim-macos` | No, advisory while the JVM build is a preview |
 | `vscode-vsix-macos-jvm` | Apple Silicon without Rosetta translation | As `vscode-vsix-macos` | No, advisory while the JVM build is a preview |
 
+After 1.0, `editor-test-suites.yml` gained a seventh job, `vscode-vsix-linux-minimum`: the Extension Host test on Linux x86-64 with the `linux-x64` VSIX in VS Code 1.91.0, the minimum that the extension accepts. It is advisory in a release, in a call of its own, and was not among the lanes decided for 1.0.
+
 Both JVM editor lanes still run in every release and are advisory while the JVM build is a preview. A candidate's required lane passes only at its pinned version, and a skip isn't a pass ([the release gate](../test/e2e/RESULTS.md#the-release-gate)).
 
 The release workflow's `checksums` and `publish` jobs depend on the call that runs the required editor jobs. The two advisory JVM editor jobs run in a separate call and can still be queued or running when checksum verification and publication start. A failed advisory job remains visible in the run, which can still succeed. In the weekly editor tests, all editor jobs run in one call and either JVM lane's failure fails the run.
