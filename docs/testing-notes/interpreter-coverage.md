@@ -123,10 +123,10 @@ The reached function and its callees are reported. The unreached `normalize` isn
 
 ### With the build's sources
 
-This passes the source list of the Makefile's `build/unit-tests` rule to the interpreter, with the arguments `make test-unit ARGS='ProjectExpansion:*'` would give the executable:
+This passes the source list of the Makefile's rule for a unit-test shard to the interpreter (every shard's rule lists every source, and without `-redef-field` `UnitShards` keeps every test), with the arguments `make test-unit ARGS='ProjectExpansion:*'` would give the executable:
 
 ```sh
-SRCS=$(make -s -n -B build/unit-tests | sed -n '/-program-name=unit-tests/{n;p;}')
+SRCS=$(make -s -n -B build/unit-tests | sed -n '/-program-name=unit-tests-0 /{n;p;}')
 $A -run -heap-size=200m -stack-size=2m -output="$SCRATCH" $SRCS 'ProjectExpansion:*'
 ```
 
@@ -162,7 +162,8 @@ component SubsetMain {
 ```
 
 ```sh
-$A -run -coverage='*' -output="$SCRATCH" "$SCRATCH/SubsetMain.v3" test/unit/JsonRpcJsonTest.v3 \
+$A -run -coverage='*' -output="$SCRATCH" "$SCRATCH/SubsetMain.v3" test/unit/UnitShards.v3 \
+  test/unit/JsonRpcJsonTest.v3 \
   src/protocol/JsonRpcJson.v3 vendor/virgil/lib/file/json/JsonParser.v3 \
   vendor/virgil/lib/util/*.v3 vendor/virgil/lib/test/*.v3 'JsonRpcJson:*'
 ```
@@ -171,7 +172,7 @@ All 24 `JsonRpcJson` tests pass in each mode:
 
 | Run | Wall time | Peak memory |
 | --- | --- | --- |
-| Native `build/unit-tests 'JsonRpcJson:*'` | 0.00–0.01 s | 6.5 MB |
+| Native, measured before sharding | 0.00–0.01 s | 6.5 MB |
 | Interpreter | 0.89–0.91 s | 172 MB |
 | Interpreter with `-coverage='*'` | 1.08–1.13 s | 172 MB |
 
@@ -198,14 +199,14 @@ The same command with a pattern that matches no test takes under 0.01 s, so the 
 
 The full report lists 151 methods, including library methods the tests call, 109 of them at 100%, and `JsonParser.new` appears twice, on lines 8 and 30.
 
-Every method of `JsonRpcJson` and `JsonRpcJsonParser` is listed, all at 100% except `96% JsonRpcJson.render`. The `DocumentUri` group also passes this way, in 0.01 s.
+Every method of `JsonRpcJson` and `JsonRpcJsonParser` is listed, all at 100% except `96% JsonRpcJson.render`. The `DocumentUri` group also passes this way, in 0.01 s. Include `test/unit/UnitShards.v3` with that group's sources as well.
 
 `ProjectExpansion` and `LspWorkspaceSymbols` can't be run this way: they need `HostOs` or the Aeneas adapter, which brings in `AnalysisSingleFileParser`.
 
 ## What coverage can't describe
 
-- **The native executables.** `virgil-lsp`, `virgil-lsp-worker`, and `unit-tests` are compiled for x86-64. The interpreter runs a different program: SSA that is never lowered to machine code, without the native runtime, the garbage collector, and the stack guard, and with its own `System`. Native code has no coverage instrumentation in this toolchain.
-- **The worker process and other children.** The unit tests start `virgil-lsp-worker`, the stall worker, and the unit-test executable as a synthetic worker through `HostOs.spawn`, which can't compile for the interpreter. A started child would be a native executable anyway, outside the interpreter's report.
+- **The native executables.** On this host, `virgil-lsp`, `virgil-lsp-worker`, and the [unit-test shards](../development.md#unit-test-shards) compile for x86-64. The interpreter runs a different program: SSA that is never lowered to machine code, without the native runtime, the garbage collector, and the stack guard, and with its own `System`. Native code has no coverage instrumentation in this toolchain.
+- **The worker process and other children.** The unit tests start `virgil-lsp-worker`, the stall worker, and a synthetic worker through `HostOs.spawn`, which can't compile for the interpreter. A started child would be a native executable anyway, outside the interpreter's report.
 - **Aggregation.** Each interpreter process prints one report for itself. `test/unit/run.py` runs each group in a process of its own, and the reports give percentages without block counts or unique names, so they can't be merged exactly. Nothing combines them.
 - **Unreached code.** Methods that never run are missing, so a percentage over the program can't be formed from the report. `-ra` would supply that list but makes every count 0%.
 - **Standard output.** The report goes to standard output, after the program's own output. For the server, that would follow the protocol messages.

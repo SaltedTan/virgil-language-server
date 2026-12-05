@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisCoordinates:semantic_offsets", test_semantic_offsets),
 	T("AnalysisCoordinates:trailing_line_comment", test_trailing_line_comment),

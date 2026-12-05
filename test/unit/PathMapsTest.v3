@@ -7,7 +7,7 @@
 // Each test checks its result, that each of the maps it exercises holds the
 // paths in an OrderedStringMap, and that the comparisons those make grow as
 // n log n from n paths to 2n.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("PathMaps:open_documents", test_open_documents),
 	T("PathMaps:disk_stamps", test_disk_stamps),

@@ -5,7 +5,7 @@
 // directory is the build's own copy, so each session rewrites its sources
 // before the project is loaded. Every reply arrives through the server's
 // outgoing-message sink.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspDefinition:declaration_kinds", test_declaration_kinds),
 	T("LspDefinition:types_and_index_operators", test_types_and_index_operators),

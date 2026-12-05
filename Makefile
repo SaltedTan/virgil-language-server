@@ -90,14 +90,30 @@ endif
 # BenchProbe and all its calls. GcStats.enabled counts bytes without verbose output.
 BENCH ?= 0
 ifeq ($(BENCH),1)
-BENCH_FLAGS = -redef-field=BenchProbe.enabled=true,GcStats.enabled=true
+BENCH_FIELDS = BenchProbe.enabled=true,GcStats.enabled=true
+BENCH_FLAGS = -redef-field=$(BENCH_FIELDS)
 endif
+comma := ,
 # test/unit/main.v3 holds the test entry point and must be passed first.
 TEST_SRC    = test/unit/main.v3 $(filter-out test/unit/main.v3,$(sort $(shell find test/unit -name '*.v3')))
 BUILDINFO   = $(BUILD)/gen/BuildInfo.v3
-# The command run-unit-tests wraps. A plain = lets a command-line override work,
-# and test_cleanup.py uses that to exercise the wrapper without the real tests.
-UNIT_TESTS  = $(BUILD)/unit-tests
+# The unit tests compile as UNIT_SHARDS programs, $(BUILD)/unit-tests-0 and on,
+# because one program holding them all outgrew the pinned compiler's fixed
+# heap. Each holds the groups that test/unit/UnitShards.v3 puts in its shard;
+# when a shard nears the limit again, raise the count. See docs/development.md.
+UNIT_SHARDS ?= 2
+UNIT_SHARD_INDEXES := $(shell UNIT_SHARDS='$(subst ','"'"',$(strip $(UNIT_SHARDS)))' \
+	awk 'BEGIN { count = ENVIRON["UNIT_SHARDS"]; \
+		if (count ~ /^[0123456789]+$$/ && count + 0 > 0) \
+			for (i = 0; i < count + 0; i++) print i }')
+ifeq ($(UNIT_SHARD_INDEXES),)
+$(error UNIT_SHARDS must be a positive integer, not '$(UNIT_SHARDS)')
+endif
+UNIT_TEST_EXES = $(foreach i,$(UNIT_SHARD_INDEXES),$(BUILD)/unit-tests-$(i))
+# The executables run-unit-tests runs, every shard in order. A plain = lets a
+# command-line override work, and test_cleanup.py uses that to exercise the
+# wrapper without the real tests.
+UNIT_TESTS  = $(UNIT_TEST_EXES)
 # How many unit-test groups run at once; empty means one for each CPU, up to 8.
 UNIT_JOBS  ?=
 # UNIT_SHUFFLE=1 shuffles the unit-test groups with a random seed; UNIT_SEED=N
@@ -191,7 +207,7 @@ RUN_SUITES = python3 test/suites.py $(if $(SUITE_JOBS),--jobs=$(SUITE_JOBS)) \
   $(if $(SHARD),--shard=$(SHARD) --times=$(SUITE_TIMES)) \
   $(if $(SUITE_REPORT),--report=$(SUITE_REPORT)) $(foreach f,$(SUITE_DIGESTS),--record-digest=$(f)) $(SUITES)
 
-.PHONY: all test test-suites print-suites print-format-exclude install-hooks check-format test-protocol-shapes test-source-mutations test-unit run-unit-tests test-nvim test-lazyvim check-virgil buildinfo project-fixtures print-worker-heap clean
+.PHONY: $(BUILD)/unit-tests all test test-suites print-suites print-format-exclude install-hooks check-format test-protocol-shapes test-source-mutations test-unit run-unit-tests test-nvim test-lazyvim check-virgil buildinfo project-fixtures print-worker-heap clean
 
 all: $(BUILD)/virgil-lsp $(BUILD)/virgil-lsp-worker
 
@@ -249,9 +265,17 @@ endif
 project-fixtures:
 	python3 test/fixtures/projects/prepare.py $(BUILD)
 
-$(BUILD)/unit-tests: buildinfo project-fixtures $(TEST_SRC) $(SERVER_LIB) $(JVM_DEPS)
-	$(V3C) $(V3C_FLAGS) $(BENCH_FLAGS) -output=$(BUILD) -program-name=unit-tests \
+# One unit-test shard. Its number reaches UnitShards at compile time, so the
+# registrations of the other shards' tests drop them before anything is lowered.
+# Aeneas keeps only the last -redef-field, so BENCH_FIELDS joins the shard's.
+# `make -j` compiles the shards at once.
+$(UNIT_TEST_EXES): $(BUILD)/unit-tests-%: buildinfo project-fixtures $(TEST_SRC) $(SERVER_LIB) $(JVM_DEPS)
+	$(V3C) $(V3C_FLAGS) -redef-field=$(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))UnitShards.count=$(words $(UNIT_SHARD_INDEXES)),UnitShards.index=$* \
+	  -output=$(BUILD) -program-name=unit-tests-$* \
 	  $(TEST_SRC) $(SERVER_LIB) $(BUILDINFO) $(AENEAS_SRC) $(VIRGIL_LIBS) $(VIRGIL)/lib/test/*.v3
+
+# Builds every shard; there is no single unit-test program any more.
+$(BUILD)/unit-tests: $(UNIT_TEST_EXES)
 
 # A separate process is essential: prior analyses could hide the initial static
 # cache roots in the heap baseline. The probe also accepts source-file arguments.
@@ -271,16 +295,17 @@ $(BUILD)/format-corpus-probe: buildinfo test/format/FormatCorpusProbe.v3 $(SERVE
 # The unit tests need two fixture directories to be unreadable. test/unit/run.py
 # applies that for the test processes only and restores it however they end, so
 # the build directory stays removable. Without ARGS, it runs each group of tests
-# in a process of its own, UNIT_JOBS at once, and lists the slowest tests. set -f
-# keeps ARGS patterns away from the shell's pathname expansion while word
-# splitting still separates several of them. Pass a glob with ARGS, e.g.
-# `make test-unit ARGS='ProjectExpansion:*'`, to run the matches in one process.
+# in a process of its own, in its shard, UNIT_JOBS at once, and lists the slowest
+# tests. set -f keeps ARGS patterns away from the shell's pathname expansion
+# while word splitting still separates several of them. Pass a glob with ARGS,
+# e.g. `make test-unit ARGS='ProjectExpansion:*'`, to run the matches in one
+# process for each shard that holds some.
 run-unit-tests:
 	set -f; python3 test/unit/run.py $(if $(UNIT_JOBS),--jobs=$(UNIT_JOBS)) \
 	    $(if $(UNIT_SEED),--seed=$(UNIT_SEED)) $(if $(filter 1,$(UNIT_SHUFFLE)),--shuffle) \
-	    $(BUILD) $(UNIT_TESTS) $(ARGS)
+	    $(BUILD) $(UNIT_TESTS) -- $(ARGS)
 
-test-unit: $(BUILD)/unit-tests $(BUILD)/virgil-lsp-worker $(BUILD)/stall/virgil-lsp-worker
+test-unit: $(UNIT_TEST_EXES) $(BUILD)/virgil-lsp-worker $(BUILD)/stall/virgil-lsp-worker
 	$(MAKE) --no-print-directory run-unit-tests
 
 # Unit and CLI tests start the worker next to their executables. The unit tests
@@ -296,7 +321,7 @@ test: $(SUITE_EXES)
 else
 SUITE_EXES = $(BUILD)/virgil-lsp $(BUILD)/virgil-lsp-worker $(BUILD)/stall/virgil-lsp-worker $(BUILD)/retain-probe $(BUILD)/type-depth-probe \
   $(BUILD)/format-corpus-probe $(BUILD)/format-hook/virgil-lsp
-test: $(SUITE_EXES) $(BUILD)/unit-tests
+test: $(SUITE_EXES) $(UNIT_TEST_EXES)
 	$(MAKE) --no-print-directory run-unit-tests ARGS=
 	$(RUN_SUITES)
 endif

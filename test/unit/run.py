@@ -3,39 +3,38 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run the unit tests, each group in a process of its own, several at once.
 
-Usage: test/unit/run.py [--jobs=N] [--shuffle | --seed=N] BUILD UNIT_TESTS [PATTERN ...]
+Usage: test/unit/run.py [--jobs=N] [--shuffle | --seed=N] BUILD UNIT_TEST ... [-- PATTERN ...]
 
-UNIT_TESTS is the unit-test executable, and BUILD the directory whose
-project-fixtures it uses. With patterns, the executable runs once with them,
-under `prepare.py BUILD --run`. Without, each group of tests (the part of a
-name before the colon, such as LspRename) runs in a process of its own.
-Analyses in one process leave compiler state behind that makes every later one
-slower, so in a single process the late groups ran several times slower than
-on their own.
+Pass the UNIT_TEST executables in shard-index order. BUILD is the directory
+whose project-fixtures they use. Put any patterns after `--`.
+See docs/development.md for focused runs, grouped runs, and shard assignment.
 
 --shuffle picks a random non-negative 32-bit integer seed and shuffles the
 group order with it; --seed=N uses the given seed instead. Both print the
 seed before starting and in the summary line, so a failing log says how to
-reproduce the order with --seed=N. The two refuse to combine. Patterns
-refuse --shuffle and --seed, because a pattern run is one filtered process
-rather than per-group slots.
+reproduce the order with --seed=N. Each option is incompatible with the other
+and with patterns, which bypass per-group scheduling.
 
 Up to N groups (default: one for each CPU this process may use, at most
 DEFAULT_JOBS) run at once,
 each in a slot directory of its own, because tests edit and remove files in
 the fixtures next to the executable. The first slot is BUILD itself; each
-other is BUILD/unit-slots/<n>, with copies of the executable and both worker
+other is BUILD/unit-slots/<n>, with copies of the executables and both worker
 builds and fixtures of its own from prepare.py, and is removed afterwards. With
 more than one slot, each group's output is printed whole once the group
 finishes.
 
-The executable has no option to list its tests, so the groups come from the
-names that the .v3 files next to this script register with T(...) or
-UnitTests.register(...). Their counts must add up to the executable's own count
-of all its tests; a group the scan misses fails the run. The two fixture
-directories that must be unreadable are restricted in every slot for the whole
-run and restored however it ends, as `prepare.py BUILD --run` does. Afterwards
-it lists the slowest tests.
+The executables have no option to list their tests, so the tests come from the
+names that the .v3 files next to this script register with UnitShards.register
+or its T alias. The run fails unless each shard's own count of all
+its tests is that of its groups in the scan, each group's count in its shard
+is the scan's, and the shards together hold the scan's tests: a test the scan
+misses, a group in the wrong shard, a test that every shard drops, and a test
+registered around the filter with UnitTests.register, which every shard would
+hold, all fail it. The runner also reports references to UnitTests.register
+outside the filter. The two fixture directories that must be unreadable are
+restricted in every slot for the whole run and restored however it ends, as
+`prepare.py BUILD --run` does. Afterwards it lists the slowest tests.
 """
 from contextlib import nullcontext
 import os
@@ -53,7 +52,19 @@ import time
 
 DIR = Path(__file__).resolve().parent
 PREPARE = DIR.parent / "fixtures" / "projects" / "prepare.py"
-REGISTRATION = re.compile(r'\b(?:T|register)\(\s*"([A-Za-z0-9_]+):')
+REGISTRATION = re.compile(
+    r"""
+      (?P<alias>\bdef[ \t]+T[ \t]*=[ \t]*UnitShards[ \t]*\.[ \t]*register[ \t]*;)
+    | (?:(?P<alias_call>(?<![\w.])T)|\bUnitShards[ \t]*\.[ \t]*register)
+      [ \t]*\(\s*"(?P<group>[A-Za-z0-9_]+):(?P<test>[^"\\\n]*)"
+    | (?P<bypass>\bUnitTests[ \t]*\.[ \t]*register\b)
+    | //[^\n]* | /\*[\s\S]*?\*/
+    | "(?:[^"\\\n]|\\.)*" | '(?:[^'\\\n]|\\.)*'
+    """,
+    re.VERBOSE,
+)
+FILTER = "UnitShards.v3"
+SCANNED = f"{DIR.parent.name}/{DIR.name}"
 HEADER = re.compile(rb"##>(\d+) unit tests")
 SLOTS = "unit-slots"
 WORKER = "virgil-lsp-worker"
@@ -84,13 +95,38 @@ class Children:
             process.kill()
 
 
-def groups():
-    found = []
+def inventory():
+    """Test names by group in registration order, and references that bypass
+    the filter."""
+    groups = {}
+    bypasses = []
     for source in sorted(DIR.glob("*.v3")):
-        for match in REGISTRATION.finditer(source.read_text(encoding="utf-8")):
-            if match.group(1) not in found:
-                found.append(match.group(1))
-    return found
+        if source.name == FILTER:
+            continue
+        text = source.read_text(encoding="utf-8")
+        tokens = [match for match in REGISTRATION.finditer(text) if match.lastgroup]
+        has_alias = any(match["alias"] for match in tokens)
+        for match in tokens:
+            if match["bypass"]:
+                line = text.count("\n", 0, match.start()) + 1
+                bypasses.append(f"{SCANNED}/{source.name}:{line}")
+            elif (group := match["group"]) and (has_alias or not match["alias_call"]):
+                groups.setdefault(group, []).append(f"{group}:{match['test']}")
+    return groups, bypasses
+
+
+def shard(name, count):
+    """The shard of {name}'s group, as UnitShards.shard computes it: the sum
+    of the bytes before the first colon, modulo {count}."""
+    return sum(name.encode().split(b":", 1)[0]) % count
+
+
+def matches(pattern, name):
+    """Whether {name} matches {pattern} as the executable's GlobMatcher
+    matches it: * matches any sequence and ? any one byte."""
+    glob = re.sub(rb"\*{2,}", b"*", os.fsencode(pattern))
+    expression = re.escape(glob).replace(rb"\*", b".*").replace(rb"\?", b".")
+    return re.fullmatch(expression, name.encode(), re.DOTALL) is not None
 
 
 def total(build, unit_tests, children):
@@ -139,22 +175,24 @@ def prepare(directory, *mode):
 
 
 def slots(build, unit_tests, jobs):
-    """The executables of {jobs} slots: BUILD's own, and copies in new
-    BUILD/unit-slots/<n> directories that get fixtures of their own."""
-    executables = [unit_tests]
+    """The shards' executables in each of {jobs} slots: BUILD's own, and
+    copies in new BUILD/unit-slots/<n> directories that get fixtures of
+    their own."""
+    executables = [list(unit_tests)]
     if jobs > 1:
+        here = Path(unit_tests[0]).parent
         parent = Path(build) / SLOTS
         parent.mkdir()
         directories = []
         for n in range(1, jobs):
             slot = parent / str(n)
             slot.mkdir()
-            for name in [Path(unit_tests).name, WORKER, "stall/" + WORKER]:
-                if (Path(unit_tests).parent / name).exists():
+            for name in [*(Path(executable).name for executable in unit_tests), WORKER, "stall/" + WORKER]:
+                if (here / name).exists():
                     (slot / name).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(Path(unit_tests).parent / name, slot / name)
+                    shutil.copy2(here / name, slot / name)
             directories.append(slot)
-            executables.append(str(slot / Path(unit_tests).name))
+            executables.append([str(slot / Path(executable).name) for executable in unit_tests])
         preparing = []
         launch_failed = False
         try:
@@ -183,8 +221,9 @@ def remove_slots(build):
 
 
 class Group:
-    def __init__(self, name):
+    def __init__(self, name, shard):
         self.name = name
+        self.shard = shard
         self.count = None
         self.durations = []  # (seconds, test name)
         self.failed = []
@@ -194,8 +233,8 @@ class Group:
 class Slots:
     """Hands the groups to the slots' threads in turn, one at a time."""
 
-    def __init__(self, names, children, live):
-        self.waiting = [Group(name) for name in names]
+    def __init__(self, names, shards, children, live):
+        self.waiting = [Group(name, shard(name, shards)) for name in names]
         self.ran = []
         self.children = children
         self.live = live  # print each line at once, with only one slot
@@ -209,9 +248,9 @@ class Slots:
             self.ran.append(group)
             return group
 
-    def slot(self, executable):
+    def slot(self, executables):
         while (group := self.next()) is not None:
-            self.run(executable, group)
+            self.run(executables[group.shard], group)
 
     def run(self, executable, group):
         """Runs {group}, copying its output, and times each test."""
@@ -256,16 +295,31 @@ def cpus():
     return os.cpu_count() or 1
 
 
+def selected(unit_tests, patterns):
+    """The shards that hold tests matching {patterns}, or the first shard
+    when the scan finds no matches."""
+    globs = [pattern for pattern in patterns if not pattern.startswith("-")]
+    groups, _ = inventory()
+    found = sorted({shard(name, len(unit_tests)) for tests in groups.values() for name in tests
+                    if not globs or any(matches(pattern, name) for pattern in globs)})
+    return [unit_tests[index] for index in found] or unit_tests[:1]
+
+
 def main(jobs, build, unit_tests, patterns, shuffle=False, seed=None):
     if patterns:
         if shuffle or seed is not None:
             sys.exit("error: --shuffle and --seed cannot be used with patterns")
-        os.execv(sys.executable, [sys.executable, str(PREPARE), build, "--run", unit_tests, *patterns])
+        unit_tests = selected(unit_tests, patterns)
+        if len(unit_tests) == 1:
+            os.execv(sys.executable, [sys.executable, str(PREPARE), build, "--run", unit_tests[0], *patterns])
     children = Children()
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, children.stop)
     try:
-        status = run(jobs, build, unit_tests, children, shuffle=shuffle, seed=seed)
+        if patterns:
+            status = run_patterns(build, unit_tests, patterns, children)
+        else:
+            status = run(jobs, build, unit_tests, children, shuffle=shuffle, seed=seed)
     except BaseException:
         if not children.signum:
             raise
@@ -273,25 +327,55 @@ def main(jobs, build, unit_tests, patterns, shuffle=False, seed=None):
     return 128 + children.signum if children.signum else status
 
 
+def run_patterns(build, unit_tests, patterns, children):
+    """Runs {patterns} in each of the shards {unit_tests} in turn, with the
+    fixtures restricted around them all, and returns the first failing
+    status."""
+    status = 0
+    try:
+        if prepare(build, "--restrict") != 0:
+            sys.exit("error: restricting the fixtures failed")
+        for executable in unit_tests:
+            if children.signum:
+                break
+            print(f"unit tests: {executable} {' '.join(patterns)}", flush=True)
+            process = subprocess.Popen([executable, *patterns])
+            children.add(process)
+            code = process.wait()
+            children.processes.remove(process)
+            if not status:
+                status = 128 - code if code < 0 else code
+    finally:
+        for process in list(children.processes):
+            process.kill()
+            process.wait()
+        prepare(build, "--cleanup")
+    return status
+
+
 def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
     remove_slots(build)
-    unit_tests = os.path.abspath(unit_tests)
-    expected = total(build, unit_tests, children)
-    if children.signum:
-        return 0
-    names = groups()
+    shown = list(unit_tests)
+    unit_tests = [os.path.abspath(executable) for executable in unit_tests]
+    expected = []
+    for executable in unit_tests:
+        expected.append(total(build, executable, children))
+        if children.signum:
+            return 0
+    tests, bypasses = inventory()
+    names = list(tests)
     active_seed = secrets.randbits(32) if shuffle else seed
     if active_seed is not None:
         random.Random(active_seed).shuffle(names)
         print(f"unit tests: shuffling {len(names)} groups with seed {active_seed}", flush=True)
     jobs = max(1, min(jobs or min(cpus(), DEFAULT_JOBS), len(names)))
-    runner = Slots(names, children, jobs == 1)
+    runner = Slots(names, len(unit_tests), children, jobs == 1)
     threads = []
     started = time.monotonic()
     try:
         executables = slots(build, unit_tests, jobs)
         for executable in executables:
-            if prepare(Path(executable).parent, "--restrict") != 0:
+            if prepare(Path(executable[0]).parent, "--restrict") != 0:
                 sys.exit("error: restricting the fixtures failed")
         for executable in executables:
             if children.signum:
@@ -324,10 +408,34 @@ def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
                           f"(exit status {group.status})")
         elif group.status != 0 and not group.failed:
             errors.append(f"{group.name}: exit status {group.status}")
-    counted = sum(group.count or 0 for group in runner.ran)
-    if counted != expected:
-        errors.append(f"the groups hold {counted} tests, but {unit_tests} has {expected}; "
-                      f"register each test with T(\"Group:name\", ...) in {DIR.name}")
+        if group.count is not None and group.count != len(tests[group.name]):
+            errors.append(f"{group.name}: {shown[group.shard]} has {group.count} tests in the group, "
+                          f"but the scan of {SCANNED} finds {len(tests[group.name])}. The group may be in "
+                          f"another shard because UnitShards.shard and {SCANNED}/run.py's shard() disagree")
+    misplaced = False
+    for index, executable in enumerate(shown):
+        scanned = sum(len(tests[name]) for name in tests if shard(name, len(shown)) == index)
+        misplaced = misplaced or expected[index] != scanned
+        if expected[index] > scanned:
+            errors.append(f"{executable} has {expected[index]} tests, but the scan of {SCANNED} finds {scanned} "
+                          f"in its groups: a test registered around the shard filter is in every shard, the "
+                          f"filter puts another shard's tests here, or the scan misses one; register each test "
+                          f"with T(\"Group:name\", ...), through UnitShards.register")
+        elif expected[index] < scanned:
+            errors.append(f"{executable} has {expected[index]} tests, but the scan of {SCANNED} finds {scanned} "
+                          f"in its groups: the shard filter puts some in another shard or drops them")
+    held, registered = sum(expected), sum(len(names) for names in tests.values())
+    if held == registered and misplaced:
+        errors.append(f"the shards hold {held} tests together, as many as the scan finds, but not in the shards "
+                      f"that {SCANNED}/run.py computes: UnitShards.shard and its shard() must agree")
+    elif held > registered:
+        errors.append(f"the shards hold {held} tests together, but the scan of {SCANNED} finds {registered}: "
+                      f"some are in more than one shard, or the scan misses them")
+    elif held < registered:
+        errors.append(f"the shards hold {held} tests together, but the scan of {SCANNED} finds {registered}: "
+                      f"every shard drops some")
+    for place in bypasses:
+        errors.append(f"{place}: names UnitTests.register. Tests must register through UnitShards.register")
 
     durations = sorted((d for group in runner.ran for d in group.durations), reverse=True)
     print(f"\nslowest {min(SLOWEST, len(durations))} unit tests:")
@@ -371,6 +479,16 @@ if __name__ == "__main__":
         arguments.pop(0)
     if shuffle and seed is not None:
         sys.exit("error: --shuffle and --seed cannot be used together")
-    if len(arguments) < 2:
+    if "--" in arguments:
+        executables, patterns = arguments[1:arguments.index("--")], arguments[arguments.index("--") + 1:]
+    else:
+        executables, patterns = arguments[1:], []
+    if not arguments or not executables:
         sys.exit(__doc__.split("\n\n")[1])
-    sys.exit(main(jobs, arguments[0], arguments[1], arguments[2:], shuffle=shuffle, seed=seed))
+    for executable in executables:
+        if not os.path.isfile(executable):
+            sys.exit(f"error: {executable!r} is not a unit-test executable; put patterns after --")
+    if len({Path(executable).parent.resolve() for executable in executables}) != 1 or \
+            len({Path(executable).name for executable in executables}) != len(executables):
+        sys.exit("error: the unit-test executables must have distinct names in one directory")
+    sys.exit(main(jobs, arguments[0], executables, patterns, shuffle=shuffle, seed=seed))

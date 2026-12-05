@@ -4,7 +4,7 @@
 // These tests start the real virgil-lsp-worker from the unit test executable's
 // directory, as `make test` builds it. A crashing worker's stack trace on
 // standard error is expected output.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisSupervisor:completes", test_completes),
 	T("AnalysisSupervisor:options_per_analysis", test_options_per_analysis),

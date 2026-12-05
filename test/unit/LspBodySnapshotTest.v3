@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [T("LspBodySnapshot:provenance_and_eviction", test_provenance),
 	T("LspBodySnapshot:excluded_type_target", test_excluded_type_target),
 	T("LspBodySnapshot:capture_bounds_and_closed_files", test_capture),

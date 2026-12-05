@@ -4,7 +4,7 @@
 // Current-text repair's brace rule (ADR-0010 rule 2): the layout reading
 // (LspLayout) and the repair that LspCurrentRepair makes with it. A file one
 // "}" short is refused (rule 3 is left for #320).
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspBraceRules:lost_opener", test_lost_opener),
 	T("LspBraceRules:lost_closer", test_lost_closer),

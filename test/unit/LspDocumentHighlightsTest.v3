@@ -9,7 +9,7 @@
 // selection, freshness, waiting, and position rules with definition, which
 // LspDefinitionTest covers in full; these tests cover each highlight set, and
 // that highlights take part in the shared snapshot rules.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspDocumentHighlights:assignment_kinds", test_assignment_kinds),
 	T("LspDocumentHighlights:assignment_kinds_more", test_assignment_kinds_more),

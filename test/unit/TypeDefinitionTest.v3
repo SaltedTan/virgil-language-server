@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // All lookups run through the worker wire as well as the compiler collector.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("TypeDefinition:resolved_types", resolved_types),
 	T("TypeDefinition:unresolved_types", unresolved_types),

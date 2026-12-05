@@ -7,7 +7,7 @@
 // project-fixtures/completion directory, and edits Main.v3 in the editor
 // without saving it: "$" marks the cursor in the texts below, and is removed
 // before they are sent. AnalysisScopeTest covers the scope query in full.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspCompletionScope:as_typed", test_as_typed),
 	T("LspCompletionScope:items", test_items),

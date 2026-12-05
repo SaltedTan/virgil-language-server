@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("JsonRpcJson:upstream_render_escaping", test_upstream_render_escaping),
 	T("JsonRpcJson:upstream_parse_escapes", test_upstream_parse_escapes),

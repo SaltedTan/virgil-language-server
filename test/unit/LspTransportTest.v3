@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspFrameWriter:frames_payload", test_frames_payload),
 	T("LspFrameWriter:length_counts_bytes", test_writer_counts_bytes),

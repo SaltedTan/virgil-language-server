@@ -5,7 +5,7 @@
 // them after virgilDependencies, as dependencies, and reports their problems
 // at the target value; the workspace treats a change of target as a
 // configuration change.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("ProjectExpansion:target_runtime", test_target_runtime),
 	T("ProjectExpansion:target_runtime_selected_once", test_target_runtime_selected_once),

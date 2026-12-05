@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [T("BenchParseWork:error_limit_skips", test_skipped),
 	T("BenchParseWork:membership_and_options", test_membership), ()];
 // Classifies a program of {paths} and {texts}, then parses its first {reached} files.
