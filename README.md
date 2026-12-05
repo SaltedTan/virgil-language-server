@@ -87,7 +87,7 @@ virgil-lsp --version
 
 Keep the worker and `virgil/` beside the server. Add the `export PATH` line to your shell's startup file for future terminals, and start your editor from this terminal for the first install.
 
-On macOS, with `curl`, `tar`, `shasum`, and `xattr`, which macOS includes, run the following in a terminal. This block is for an Intel Mac or an Apple Silicon Mac with [Rosetta 2](docs/troubleshooting.md#apple-silicon-without-rosetta-2). On Apple Silicon without Rosetta 2, use the [JVM archive](docs/releasing.md#the-jvm-build-for-apple-silicon) instead. The block removes the quarantine attribute that a browser download sets ([macOS quarantine](docs/troubleshooting.md#macos-quarantine-on-an-archive-install)).
+On macOS, with `curl`, `tar`, `shasum`, and `xattr`, which macOS includes, run the following in a terminal. This block is for an Intel Mac or an Apple Silicon Mac with [Rosetta 2](docs/troubleshooting.md#apple-silicon-without-rosetta-2). On Apple Silicon without Rosetta 2, use the [JVM archive](docs/releasing.md#the-jvm-build-for-apple-silicon) instead. The `xattr` line removes the quarantine attribute, which macOS sets on an archive that a web browser downloaded and which stops the server from starting ([macOS quarantine](docs/troubleshooting.md#macos-quarantine-on-an-archive-install)); after a `curl` download there is none, and the line changes nothing.
 
 ```sh
 server_version=1.0.0
