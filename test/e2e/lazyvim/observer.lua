@@ -109,14 +109,14 @@ function Client:request(method, params, handler, bufnr)
   return request(self, method, params, handler, bufnr)
 end
 
-local notify = Client.notify
-function Client:notify(method, params, ...)
-  if method == "textDocument/didChange" then
-    local document = params and params.textDocument
-    if document then O.changed[document.uri] = document.version end
-  end
-  return notify(self, method, params, ...)
-end
+vim.api.nvim_create_autocmd("LspNotify", {
+  callback = function(args)
+    if args.data.method == "textDocument/didChange" then
+      local document = args.data.params.textDocument
+      O.changed[document.uri] = document.version
+    end
+  end,
+})
 
 -- Every server and worker process that Neovim starts, appended to
 -- $VIRGIL_DRIVER_PIDS as "PID NAME", so that run.sh can check that none

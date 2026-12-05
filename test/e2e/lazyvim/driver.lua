@@ -529,17 +529,13 @@ local function main_checks()
         return vim.endswith(vim.api.nvim_buf_get_lines(buf, 0, 1, true)[1], " ok")
           and O.changed[buf_uri] == vim.lsp.util.buf_versions[buf]
       end)
-      -- Neovim asks for hints from an LspNotify callback that it schedules as
-      -- it sends a didChange; a callback scheduled now runs after that one.
-      local flushed = false
-      vim.schedule(function() flushed = true end)
-      wait_for("Neovim's LspNotify of the didChange", function() return flushed end)
       assert(vim.api.nvim_get_mode().mode == "i", "left Insert mode: " .. vim.api.nvim_get_mode().mode)
 
       vim.api.nvim_input("<C-o>:normal! 0<CR>")
       wait_for("return to Insert mode after Ctrl-O moves the cursor", function()
         return vim.api.nvim_get_mode().mode == "i" and vim.api.nvim_win_get_cursor(0)[2] == 0
       end)
+      sleep(0)
       assert(not vim.lsp.inlay_hint.is_enabled({ bufnr = buf }), "Ctrl-O resumed inlay hints")
       local during_insert = vim.list_slice(requests(), before + 1)
       assert(#during_insert == 0, "inlayHint requests while typing or using Ctrl-O: " .. vim.inspect(during_insert))
@@ -578,6 +574,7 @@ local function main_checks()
       wait_for("Insert mode", function() return vim.api.nvim_get_mode().mode == "i" end)
       vim.api.nvim_input("<Esc>")
       wait_for("Normal mode", function() return vim.api.nvim_get_mode().mode == "n" end)
+      sleep(0)
       assert(not vim.lsp.inlay_hint.is_enabled({ bufnr = buf }),
         "leaving Insert mode turned on hints that the user had turned off")
     end, debug.traceback)
