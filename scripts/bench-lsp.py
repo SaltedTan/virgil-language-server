@@ -1415,6 +1415,16 @@ class Block:
                     self.restore()  # A definition reply drains the restore's analysis without sleeps.
                     self.measure(kind + "_diagnostic", i, lambda: self.diagnostic(kind),
                                  lambda r: self.validate_diagnostic(kind, r))
+            for i in range(count):
+                # The restore's definition waits for the edit's automatic analysis,
+                # which a build with partial analyses makes partial; references then
+                # needs a complete one (ADR-0021, section 8).
+                self.restore()
+                complete = self.snapshot_complete(self.snapshot())
+                self.measure("references_after_edit", i,
+                             lambda: self.request("textDocument/references", {**self.query, **references}),
+                             self.validate_references)
+                self.row["samples"][-1]["complete_before"] = complete
             self.restore()
             if self.args.error_result and self.row["project"] == "aeneas":
                 # Reproduce #240's diagnostic-bearing RESULT growth cliff.
@@ -1680,6 +1690,17 @@ def main():
                                   ("missing/duplicate transaction probes", block["build"], block["project"], scenario, role, measured[role]))
                         check(probed or not set(measured["worker"]) & set(PARSE_WORK_METRICS), (scenario, "partial parse-work probes"))
                         check("worker_start_us" not in measured["server"], (scenario, "unexpected worker replacement/start"))
+                    elif scenario == "references_after_edit" and not sample["complete_before"]:
+                        # The restore left a partial snapshot: exactly one automatic
+                        # analysis transaction, and a complete one.
+                        required = {"worker": worker_metrics,
+                                    "server": server_metrics | {"capture_us", "snapshot_bytes", "snapshot_complete"}}
+                        for role in ("worker", "server"):
+                            check(all(measured[role].count(metric) == 1 for metric in required[role]),
+                                  ("missing/duplicate transaction probes", block["build"], block["project"], scenario, role, measured[role]))
+                        flags = [p["value"] for p in sample["probes"] if p["metric"] == "snapshot_complete"]
+                        check(flags == [1], (scenario, block["build"], "the analysis wasn't complete", flags))
+                        check("worker_start_us" not in measured["server"], (scenario, "unexpected worker replacement/start"))
                     elif scenario in ("fresh_analysis", "reused_analysis", "completion_miss", "rename", "semantic_diagnostic", "error_analysis", "refresh_analysis"):
                         for role, required in (("worker", worker_metrics), ("server", server_metrics)):
                             check(all(measured[role].count(metric) == 1 for metric in required),
@@ -1689,6 +1710,8 @@ def main():
                         started = "worker_start_us" in measured["server"]
                         check(started == (scenario == "fresh_analysis"), (scenario, "unexpected worker replacement/start"))
                     else:
+                        # Also references_after_edit after a complete snapshot: a build
+                        # without partial analyses, or one whose analysis selected every file.
                         # An edit's synchronous parser diagnostics are the server's own parse.
                         measured["server"] = [m for m in measured["server"] if m != "parser_diagnostics_us"]
                         check(not any(measured.values()), (scenario, "unexpected analysis on cached/syntax path", dict(measured)))
