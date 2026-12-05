@@ -22,7 +22,9 @@ It writes `ready CPUS` once pinned, then one line per worker:
     failed SERVER WORKER START ERROR
 
 START is `-` in a `gone` line when the worker exited before its start time
-could be read.
+could be read and the helper has no retained report for that PID. If the
+helper reads a different start time after moving the threads, it reports
+failure for the original start time.
 
 It exits when its standard input closes, which happens when the client
 closes it or exits. It runs on the worker's CPU, never the client's, and
@@ -114,13 +116,17 @@ class Mover:
             except OSError:
                 continue
             for worker in self.children(server):
-                key = (worker, self.start(worker, server))
+                start = self.start(worker, server)
+                if start is None:
+                    previous = {key for key in self.done if key[0] == worker}
+                    if previous:
+                        live.update(previous)
+                        continue
+                key = (worker, start)
                 live.add(key)
                 if key not in self.done:
                     self.done.add(key)
-                    # A worker that exited before its start time was read can't
-                    # have moved; its report names no start time.
-                    self.write(self.move(server, *key) if key[1] is not None else f"gone {server} {worker} -")
+                    self.write(self.move(server, worker, start) if start is not None else f"gone {server} {worker} -")
         self.done &= live
 
     def move(self, server, worker, start):
@@ -152,6 +158,9 @@ class Mover:
                     if switches_after != switches_before and cpu_before_move is not None:
                         cpu_before_move += elapsed_ns
                 handled.add(task)
+        current_start = self.start(worker, server)
+        if current_start is not None and current_start != start:
+            return f"failed {server} {worker} {start} worker PID reused during the move"
         if not moved:
             return f"gone {server} {worker} {start}"
         if cpu_before_move is None:

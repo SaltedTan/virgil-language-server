@@ -663,6 +663,39 @@ class WorkerCpuTest(unittest.TestCase):
         self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000", "gone 200 301 -", "moved 200 300 2000 1 1000000"])
         self.assertEqual(proc.moved, [(300, {14}), (300, {14})])
 
+    def test_mover_keeps_the_report_for_a_retiring_worker(self):
+        proc = FakeProc({100: [200], 200: [300]}, {300: [300]})
+        start = 1000
+        move = proc.mover(start=lambda pid, parent: start)
+        move.poll()
+        start = None
+        move.poll()
+        move.poll()
+        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000"])
+
+        proc.children[200] = []
+        move.poll()
+        proc.children[200] = [300]
+        start = 2000
+        move.poll()
+        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000", "moved 200 300 2000 1 1000000"])
+        self.assertEqual(proc.moved, [(300, {14}), (300, {14})])
+
+    def test_mover_checks_worker_identity_after_moving_all_threads(self):
+        moved = "moved 200 300 1000 2 1000000"
+        for final_start, report in ((1000, moved), (None, moved),
+                                    (2000, "failed 200 300 1000 worker PID reused during the move")):
+            with self.subTest(final_start=final_start):
+                proc = FakeProc({100: [200], 200: [300]}, {300: [300, 301]})
+
+                def start(pid, parent):
+                    self.assertEqual((pid, parent), (300, 200))
+                    return final_start if len(proc.moved) == 2 else 1000
+
+                proc.mover(start=start).poll()
+                self.assertEqual(proc.moved, [(300, {14}), (301, {14})])
+                self.assertEqual(proc.lines, [report])
+
     def test_start_time_comes_after_the_last_parenthesis_of_stat(self):
         fields = " ".join(str(n) for n in range(5, 53))  # Fields 5 to 52; the start time is field 22.
         files = {"/proc/7/stat": f"7 (a) b (c d)) S 5 {fields}\n", "/proc/8/stat": "8 (w) S 5 6\n"}
