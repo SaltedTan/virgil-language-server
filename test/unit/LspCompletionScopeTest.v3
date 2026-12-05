@@ -1030,7 +1030,9 @@ def TYPED_TO = "\t\tvar x = fact_1$;";
 def test_typed_while_running(t: Tester) {
 	var s = sessionWithInsertReplace(t);
 	var analyses = s.server.completion.analyses;
-	var id = request(t, s, inScale(TYPED_FROM));
+	var marked = inScale(TYPED_FROM);
+	var id = request(t, s, marked);
+	var overlay = s.server.documents.overlay(s.uri("Main.v3")), cursor = unmark(marked).1;
 	t.assert(s.reply(id) == null, "the completion runs");
 	for (typed in ["\t\tvar x = fac$;", "\t\tvar x = fact$;", "\t\tvar x = fact_$;", TYPED_TO]) edit(s, inScale(typed));
 	s.settle();
@@ -1041,8 +1043,9 @@ def test_typed_while_running(t: Tester) {
 	checkRanges(t, itemOf(result, "factor"), 4, 10, 12, 10, 12);
 	checkRanges(t, itemOf(result, "null"), 4, 10, 12, 10, 12);
 	t.asserti(analyses + 1, s.server.completion.analyses);
+	t.assert(s.server.completion.cached(overlay, cursor) == JsonValue.Null, "the original request has no cached reply");
 	var again = request(t, s, inScale(TYPED_TO));
-	t.assert(s.reply(again) == null, "no cached reply for the typed text");
+	t.assert(s.reply(again) == null, "the completion at the new cursor runs");
 	s.settle();
 	var fresh = s.result(t, again);
 	assertScopeNames(t, fresh);

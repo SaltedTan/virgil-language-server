@@ -257,7 +257,7 @@ class LspServer {
 		inlayHints.documentClosed(doc.uri);
 		semanticTokens.documentClosed(doc.uri);
 		completion.documentClosed(doc.uri);
-		signatureHelp.documentClosed(doc.uri);
+		signatureHelp.invalidate();
 		completion.resolver.closed(doc.uri);
 		if (reloadProjectFile(doc)) return;
 		parserDiagnostics.close(doc);
