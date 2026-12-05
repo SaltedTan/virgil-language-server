@@ -794,39 +794,38 @@ class Block:
         def final_change_sent():
             return len(key_times) == len(typed) and held is None
 
-        def send_hint(now):
+        def send_hint():
             nonlocal last_hint, last_hint_refresh
             lines = current_text.count("\n") + 1
             request = self.s.send("textDocument/inlayHint", {
                 "textDocument": {"uri": self.uri},
                 "range": {"start": {"line": 0, "character": 0},
                           "end": {"line": lines, "character": 0}}})
-            sent[request] = ("textDocument/inlayHint", now)
+            sent[request] = ("textDocument/inlayHint", time.monotonic_ns())
             last_hint = request
             last_hint_refresh = len(self.s.refreshes)
 
-        def send_change(text, now):
+        def send_change(text):
             nonlocal changes, last_change_ns, held, held_due, token_due
             self.change(text)
             changes += 1
-            last_change_ns, held, held_due = now, None, None
-            token_due = now + EDITOR_TOKEN_MS * 1_000_000
+            last_change_ns, held, held_due = time.monotonic_ns(), None, None
+            token_due = last_change_ns + EDITOR_TOKEN_MS * 1_000_000
             if self.args.editor_hints == "every-change":
-                send_hint(now)
+                send_hint()
 
-        def send_tokens(now):
+        def send_tokens():
             nonlocal token_due, final_token
             request = self.s.send("textDocument/semanticTokens/full", {"textDocument": {"uri": self.uri}})
-            sent[request] = ("textDocument/semanticTokens/full", now)
+            sent[request] = ("textDocument/semanticTokens/full", time.monotonic_ns())
             if final_change_sent():
                 final_token = request
             token_due = None
 
         def send_completion(context, owner):
-            now = time.monotonic_ns()
             request = self.s.send("textDocument/completion", {
                 "textDocument": {"uri": self.uri}, "position": position_at(len(key_times)), "context": context})
-            sent[request] = ("textDocument/completion", now)
+            sent[request] = ("textDocument/completion", time.monotonic_ns())
             completion_owners[request] = owner
             owner.update(requested=True, pending=request, incomplete=False)
 
@@ -909,7 +908,7 @@ class Block:
             is_ident = identifier(value)
             # Neovim coalesces changes to one per 150 ms.
             if last_change_ns is None or now - last_change_ns >= EDITOR_CHANGE_MS * 1_000_000:
-                send_change(current_text, now)
+                send_change(current_text)
             else:
                 held = current_text
                 held_due = last_change_ns + EDITOR_CHANGE_MS * 1_000_000
@@ -918,8 +917,8 @@ class Block:
                     word = begin_word(index)
                 if word["pending"] is None and (not word["requested"] or word["incomplete"]):
                     if held is not None:
-                        send_change(current_text, now)
-                    send_completion({"triggerKind": 1}, word)
+                        send_change(current_text)
+                    send_completion({"triggerKind": 3 if word["incomplete"] else 1}, word)
             else:
                 if word is not None and word["pending"] is not None:
                     notify(self.s, "$/cancelRequest", {"id": word["pending"]})
@@ -927,13 +926,13 @@ class Block:
                 word = None
                 if value == 46 and index and identifier(typed[index - 1]):
                     if held is not None:
-                        send_change(current_text, now)
+                        send_change(current_text)
                     word = begin_word(index + 1)
                     send_completion({"triggerKind": 2, "triggerCharacter": "."}, word)
             if index + 1 == len(typed) and self.args.editor_hints == "after-typing":
                 if held is not None:
-                    send_change(current_text, now)
-                send_hint(now)
+                    send_change(current_text)
+                send_hint()
 
         next_key = 0
         settlement = None
@@ -971,11 +970,11 @@ class Block:
                 type_key(next_key, time.monotonic_ns())
                 next_key += 1
             elif kind == 1:
-                send_change(held, time.monotonic_ns())
+                send_change(held)
             elif kind == 2:
-                send_tokens(time.monotonic_ns())
+                send_tokens()
             elif kind == 3:
-                send_hint(time.monotonic_ns())
+                send_hint()
 
         last_key_ns = key_times[-1]
         names = keywords_only = empty = empty_incomplete = 0

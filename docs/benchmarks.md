@@ -272,8 +272,9 @@ The recorded pattern models four messages:
 - `textDocument/inlayHint` covers the whole document after every change, except
   with `after-typing`.
 - `textDocument/completion` has `triggerKind` 1 after an identifier character
-  when no completion was requested for the current word, or the last reply for
-  it was `isIncomplete: true`. An unanswered request for the word suppresses
+  when no completion was requested for the current word, and `triggerKind` 3
+  after another identifier character if the last reply for that word was
+  `isIncomplete: true`. An unanswered request for the word suppresses
   further identifier requests. A `.` after an identifier sends `triggerKind` 2
   with `triggerCharacter` ".". Any non-identifier character ends the word and
   cancels an unanswered request for it with `$/cancelRequest`.
@@ -344,33 +345,30 @@ Counts are medians over the 15 measured sessions; latencies are **median
 | `keys` | 52 | 52 |
 | `changes` | 39 | 39 |
 | `completion_requests` | 6 | 6 |
-| `completion_names` | 1 | 4 |
-| names / requests (pooled) | 20/90 (22.2%) | 60/90 (66.7%) |
+| `completion_names` | 4 | 4 |
+| names / requests (pooled) | 60/90 (66.7%) | 60/90 (66.7%) |
 | `completion_keywords_only` | 0 | 0 |
 | `completion_empty`, `completion_empty_incomplete` | 2, 0 | 2, 0 |
-| `completion_cancelled` | 3 | 0 |
-| `names_latency_ms` | 718.098 (245.176–862.391), n=20 | 128.520 (118.669–140.117), n=60 |
-| `word_first_names_ms.explicitName` | 791.165 (348.570–873.700) | 137.804 (132.133–144.204) |
-| `word_first_names_ms.benchA` | 336.070 (268.197–384.571), n=3 | 124.562 (117.906–129.710) |
-| `hints_ms` | 863.070 (660.093–1301.492) | 322.330 (315.526–329.209) |
-| `tokens_ms` | 866.847 (660.389–1301.794) | 322.640 (315.787–329.476) |
-| `diagnostic_latency_ms` | 861.942 (659.287–1297.378) | 322.213 (314.827–328.746) |
-| `discarded_analyses` | 7 | 0 |
+| `completion_cancelled` | 0 | 0 |
+| `names_latency_ms` | 262.452 (239.455–281.823), n=60 | 133.242 (124.199–143.444), n=60 |
+| `word_first_names_ms.explicitName` | 252.766 (219.085–269.345) | 131.491 (125.520–135.694) |
+| `word_first_names_ms.benchA` | 274.081 (257.102–291.171) | 128.162 (120.628–133.829) |
+| `hints_ms` | 458.698 (448.298–486.911) | 305.145 (301.429–313.878) |
+| `tokens_ms` | 458.894 (448.511–487.244) | 305.469 (301.765–314.148) |
+| `diagnostic_latency_ms` | 458.437 (448.026–485.992) | 304.512 (300.815–313.680) |
+| `discarded_analyses` | 16 | 0 |
 | `worker_replacements` | 0 | 0 |
 
 The typed text has six words. Two are the names of the declarations being
 typed, where the empty list is the answer, so four requests per session need
-names. With hints only after typing, all four got them, about 130 ms after the
-word's first key, no analysis was discarded, and the final hint, tokens, and
-diagnostic settled together about 0.32 s after the last key. With hints after
-every change, a hint request makes the pending analysis urgent, bypassing
-the debounce once the worker is free. The next change can make that analysis
-stale. Seven analyses per session were discarded, a completion waited behind
-them, and the requests for the three short words were cancelled at the end of
-the word before their analysis finished. The final hint, tokens, and diagnostic
-settled about 0.86 s after the last key. The recorded `word_first_names_ms`
-rows used the earlier attribution rule, which could count a later word's reply
-if it contained the measured label.
+names, and all four got them in both modes. With hints only after typing, the
+names arrived about 130 ms after the request, no analysis was discarded, and
+the final hint, tokens, and diagnostic settled together about 0.31 s after the
+last key. With hints after every change, each hint request makes the pending
+analysis urgent, so the debounce does not apply and the next change makes the
+started analysis stale: 16 analyses per session were discarded, a completion's
+analysis waited behind them, the names arrived after about 260 ms, and the
+final hint, tokens, and diagnostic settled about 0.46 s after the last key.
 
 ### First semantic diagnostics
 

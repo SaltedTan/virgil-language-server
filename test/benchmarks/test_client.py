@@ -208,7 +208,7 @@ class ValidationTest(unittest.TestCase):
                                        "é")
 
     def replay_editor_session(self, mode, invalid=None, query_reply=None, *, key_ms=100, events=None,
-                              hint_retry=None, completion_stall=False):
+                              hint_retry=None, completion_stall=False, contexts=None, write_ms=None):
         block = self.block
         block.args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", str(key_ms)])
         block.row = {"project": "small", "samples": []}
@@ -235,7 +235,9 @@ class ValidationTest(unittest.TestCase):
             raise AssertionError("server did not answer before the deadline")
 
         def send(method, params, request=True):
-            nonlocal stalled_notification, final_text_sent, empty_final_hint
+            nonlocal now, stalled_notification, final_text_sent, empty_final_hint
+            if write_ms is not None:
+                now += write_ms.get(method, 0) * 1_000_000
             if events is not None:
                 events.append((method, now))
             if method == "textDocument/didChange":
@@ -256,6 +258,8 @@ class ValidationTest(unittest.TestCase):
             requested.append(method)
             delay = 10_000_000
             if method == "textDocument/completion":
+                if contexts is not None:
+                    contexts.append(params["context"])
                 position = params["position"]
                 site = (position["line"], position["character"])
                 result = {"isIncomplete": False, "items": []}
@@ -341,6 +345,26 @@ class ValidationTest(unittest.TestCase):
                 self.assertEqual(hints[-1], changes[-1])
                 self.assertEqual(tokens, [changes[-1] + 200_000_000])
 
+    def test_editor_deadlines_start_after_delayed_writes(self):
+        events = []
+        self.replay_editor_session("every-change", key_ms=10, events=events,
+                                   write_ms={"textDocument/didChange": 40})
+        changes = [at for method, at in events if method == "textDocument/didChange"]
+        self.assertEqual(changes[-1] - changes[-2], 190_000_000)
+
+        events = []
+        sample, _, _ = self.replay_editor_session("after-typing", key_ms=400, events=events, hint_retry="timer",
+            write_ms={"textDocument/didChange": 40, "textDocument/inlayHint": 40, "textDocument/completion": 40})
+        change = None
+        for method, at in events:
+            if method == "textDocument/didChange":
+                change = at
+            elif method == "textDocument/semanticTokens/full":
+                self.assertEqual(at - change, 200_000_000)
+        hints = [at for method, at in events if method == "textDocument/inlayHint"]
+        self.assertEqual(hints[1] - hints[0], 90_000_000)
+        self.assertEqual(sample["names_latency_ms"][0], 10.0)
+
     def test_empty_final_hint_retries_before_the_token_timer(self):
         for mode in ("every-change", "after-typing"):
             for wake, retry_ms in (("timer", 50), ("refresh", 30)):
@@ -358,9 +382,12 @@ class ValidationTest(unittest.TestCase):
         for incomplete in (False, True):
             with self.subTest(incomplete=incomplete):
                 reply = {"isIncomplete": incomplete, "items": []}
+                contexts = []
                 sample, _, cancelled = self.replay_editor_session("after-typing", query_reply=reply,
-                                                                 key_ms=10, completion_stall=True)
+                    key_ms=10, completion_stall=True, contexts=contexts)
                 self.assertEqual(sample["completion_requests"], 7 if incomplete else 6)
+                expected = [1, 1, 1, 3, 1, 1, 1] if incomplete else [1] * 6
+                self.assertEqual(contexts, [{"triggerKind": kind} for kind in expected])
                 self.assertEqual(len(cancelled), 1)
 
     def test_editor_poll_reads_ready_frames_without_waiting_for_missing_bytes(self):
@@ -388,7 +415,11 @@ class ValidationTest(unittest.TestCase):
             block.session(editor=True)
             editor_option = editor.call_args.args[1]
             self.assertTrue(editor_option.startswith("--worker-max-analyses="))
-            self.assertGreater(int(editor_option.split("=")[1]), 7 * 45)
+            automatic_changes, restore, startup = 45, 1, 2
+            identifier_keys = sum(map(len, ("var", "benchA", "total", "var", "benchB", "benchA")))
+            completion_jobs_with_reruns = 2 * identifier_keys
+            worked_bound = startup + 7 * (automatic_changes + restore + completion_jobs_with_reruns)
+            self.assertGreater(int(editor_option.split("=")[1]), worked_bound)
             params = editor.return_value.send.call_args_list[0].args[1]["capabilities"]
             self.assertEqual(params["textDocument"]["completion"], {"contextSupport": True})
             self.assertEqual(params["workspace"]["inlayHint"], {"refreshSupport": True})
