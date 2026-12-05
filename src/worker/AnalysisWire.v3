@@ -8,7 +8,7 @@
 // here, so that the protocol changes in one place; PROTOCOL_VERSION changes
 // with it. See docs/decisions/0004-analysis-worker-process.md.
 component AnalysisWire {
-	def PROTOCOL_VERSION = 18;
+	def PROTOCOL_VERSION = 19;
 	def MAX_RESULT_ALLOCATION = 16 * 1024 * 1024;
 	// The decoding budget of a query's result without occurrences, which
 	// has no diagnostics (encodeResultWithQuery) and so only the answer: at
@@ -34,12 +34,17 @@ component AnalysisWire {
 	// milliseconds, the count and strings of the program's language options
 	// in the order given (see AeneasAdapter.setLanguageOptions), the target's
 	// name, or an empty string for none (see AnalysisTargets), file count,
-	// then each file's path and contents; and, with WANT_SCOPE, a scope query:
-	// a source's index, a byte offset in it, AnalysisScopeKinds, and a prefix.
-	// The kinds are scope kinds, or MEMBERS alone for a member query, or CALL
-	// alone, with no prefix, for a call query. Without WANT_OCCURRENCES, the
-	// result of a query has an occurrence section with no files, whose
-	// declarations are the answer's, and no diagnostics.
+	// then each file's path and contents; with WANT_SCOPE, a scope query:
+	// a source's index, a byte offset in it, AnalysisScopeKinds, and a prefix;
+	// and, with SELECT_FILES, the selected files: a count, then that many
+	// indexes into the request's distinct paths (see distinctPaths), in
+	// strictly increasing order. The kinds are scope kinds, or MEMBERS alone
+	// for a member query, or CALL alone, with no prefix, for a call query.
+	// Without WANT_OCCURRENCES, the result of a query has an occurrence
+	// section with no files, whose declarations are the answer's, and no
+	// diagnostics. SELECT_FILES requires WANT_OCCURRENCES and excludes
+	// WANT_SCOPE; the worker then collects and sends the occurrence data of
+	// the selected files only.
 	def ANALYZE: byte = 2;
 	// Worker to server: see encodeResult.
 	def RESULT: byte = 3;
@@ -48,6 +53,7 @@ component AnalysisWire {
 	def WANT_OCCURRENCES = 1;
 	def WANT_STATS = 2;
 	def WANT_SCOPE = 4;
+	def SELECT_FILES = 8;
 
 	// RESULT flags.
 	private def PARSED = 1;
@@ -86,9 +92,10 @@ component AnalysisWire {
 	}
 
 	// The frame size of an ANALYZE request. {target} is the target's name,
-	// or the empty string for no target. {scope} is null unless {flags} has WANT_SCOPE.
+	// or the empty string for no target. {scope} is null unless {flags} has
+	// WANT_SCOPE, and {selection} null unless {flags} has SELECT_FILES.
 	def analyzeFrameSize(id: int, flags: int, timeoutMs: int, options: Array<string>, target: string,
-			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest) -> long {
+			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> long {
 		var targetLength = target.length;
 		var size = long.view(WorkerFraming.HEADER_BYTES) + 1
 			+ sleb32Size(id) + sleb32Size(flags) + sleb32Size(timeoutMs)
@@ -105,6 +112,10 @@ component AnalysisWire {
 			size += sleb32Size(scope.file) + sleb32Size(scope.offset) + sleb32Size(scope.kinds);
 			size += sleb32Size(scope.prefix.length) + long.view(scope.prefix.length);
 		}
+		if (selection != null) {
+			size += sleb32Size(selection.length);
+			for (i in selection) size += sleb32Size(i);
+		}
 		return size;
 	}
 	private def sleb32Size(value: int) -> int {
@@ -116,10 +127,13 @@ component AnalysisWire {
 		return size;
 	}
 	// Encodes an ANALYZE request, with {scope} unless it is null, in which
-	// case {flags} must not have WANT_SCOPE. {target} is the target's name,
-	// or the empty string for no target.
+	// case {flags} must not have WANT_SCOPE, and with {selection} unless it is
+	// null, in which case {flags} must not have SELECT_FILES. {target} is the
+	// target's name, or the empty string for no target. A selection holds
+	// indexes into the request's distinct paths in strictly increasing order;
+	// see requestSelection.
 	def encodeAnalyze(id: int, flags: int, timeoutMs: int, options: Array<string>, target: string,
-			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest) -> Range<byte> {
+			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> Range<byte> {
 		var w = WorkerFraming.start().putb(ANALYZE);
 		w.put_sleb32(id).put_sleb32(flags).put_sleb32(timeoutMs).put_sleb32(options.length);
 		for (o in options) putString(w, o);
@@ -134,7 +148,27 @@ component AnalysisWire {
 			w.put_sleb32(scope.file).put_sleb32(scope.offset).put_sleb32(scope.kinds);
 			putString(w, scope.prefix);
 		}
+		if (selection != null) {
+			w.put_sleb32(selection.length);
+			for (i in selection) w.put_sleb32(i);
+		}
 		return WorkerFraming.finish(w);
+	}
+	// The selection to send for {selection}, indexes into the distinct paths
+	// of {sources}: null if it is null or holds every distinct path, since a
+	// request without a selection collects every file.
+	def requestSelection(sources: Array<AnalysisSource>, selection: Array<int>) -> Array<int> {
+		if (selection == null || selection.length != distinctPaths(sources).length) return selection;
+		return null;
+	}
+	// The distinct paths of {sources}, each once, in order of first
+	// appearance, without null: the paths that a RESULT's path indexes and a
+	// selection's indexes refer to (see AnalysisSnapshotFiles). The paths key
+	// an ordered map; see OrderedStringMap.
+	def distinctPaths(sources: Array<AnalysisSource>) -> Array<string> {
+		var seen = OrderedStringMap<bool>.new(), list = Vector<string>.new();
+		for (s in sources) if (s.path != null && seen.add(s.path, true)) list.put(s.path);
+		return list.extract();
 	}
 	// The alarm a worker arms for each analysis, in milliseconds: twice the
 	// request's time limit plus a second, or 0 (none) without a limit. The
@@ -147,8 +181,11 @@ component AnalysisWire {
 	}
 	// Returns null for a malformed request, including one with a language
 	// option that a project file would not accept or a target that
-	// AnalysisTargets does not list, and a scope query for a source, offset,
-	// kinds, or prefix that do not exist, or a call query with a prefix.
+	// AnalysisTargets does not list, a scope query for a source, offset,
+	// kinds, or prefix that do not exist, or a call query with a prefix, and
+	// a selection without WANT_OCCURRENCES or with WANT_SCOPE, whose count is
+	// negative or above the distinct paths', or whose index is out of range
+	// or not above the previous one.
 	def decodeAnalyze(payload: Array<byte>) -> AnalysisWorkerRequest {
 		var r = AnalysisWireReader.new(payload, ANALYZE);
 		var id = r.readInt(), flags = r.readInt(), timeoutMs = r.readInt();
@@ -180,8 +217,24 @@ component AnalysisWire {
 			if (kinds == AnalysisScopeKinds.CALL && prefix.length > 0) return null;
 			scope = AnalysisScopeRequest.new(file, offset, kinds, prefix);
 		}
+		var distinct: Array<string>, selected: Array<string>;
+		if ((flags & SELECT_FILES) != 0) {
+			if ((flags & WANT_OCCURRENCES) == 0 || (flags & WANT_SCOPE) != 0) return null;
+			distinct = distinctPaths(sources);
+			var count = r.readInt();
+			if (count < 0 || count > distinct.length) return null;
+			selected = Array<string>.new(count);
+			var previous = -1;
+			for (i < count) {
+				var index = r.readInt();
+				if (index <= previous || index >= distinct.length) return null;
+				selected[i] = distinct[index];
+				previous = index;
+			}
+		}
 		if (!r.finish()) return null;
 		if (scope != null) return AnalysisScopedRequest.new(id, flags, timeoutMs, options, target, sources, scope);
+		if (selected != null) return AnalysisSelectedRequest.new(id, flags, timeoutMs, options, target, sources, distinct, selected);
 		return AnalysisWorkerRequest.new(id, flags, timeoutMs, options, target, sources);
 	}
 
@@ -249,8 +302,28 @@ component AnalysisWire {
 	def encodeResultWithQuery(id: int, analyses: int, uidNext: int, analysis: ProgramAnalysis,
 			collectUs: int, globalTypeTotal: int, files: Array<(string, Array<AnalysisOccurrence>)>,
 			scope: AnalysisScopeAnswer, members: AnalysisMemberAnswer, call: AnalysisCallAnswer) -> DataWriter {
-		var sized = encodeResultWithQueryCounted(id, analyses, uidNext, analysis, collectUs, globalTypeTotal,
-			files, scope, members, call);
+		return checkSize(encodeResultWithQueryCounted(id, analyses, uidNext, analysis, collectUs, globalTypeTotal,
+			files, scope, members, call));
+	}
+	// Encodes a RESULT as {encodeResult} does for a request that selects
+	// files (SELECT_FILES), whose distinct paths are {paths} and whose
+	// selected files, in the order of {paths}, are {files}. A path is sent as
+	// its index in {paths}, which declarations in files that are not selected
+	// need too. Unlike a query's result, a result with no selected file has
+	// the diagnostics.
+	def encodeSelectedResult(id: int, analyses: int, uidNext: int, analysis: ProgramAnalysis,
+			collectUs: int, globalTypeTotal: int, paths: Array<string>, files: Array<(string, Array<AnalysisOccurrence>)>) -> DataWriter {
+		return checkSize(encodeSelectedResultCounted(id, analyses, uidNext, analysis, collectUs, globalTypeTotal, paths, files));
+	}
+	// Encodes a RESULT as {encodeSelectedResult} does, and returns the writer
+	// with the number of bytes the sizing pass counted, as
+	// {encodeResultWithQueryCounted} does.
+	def encodeSelectedResultCounted(id: int, analyses: int, uidNext: int, analysis: ProgramAnalysis,
+			collectUs: int, globalTypeTotal: int, paths: Array<string>, files: Array<(string, Array<AnalysisOccurrence>)>) -> (DataWriter, long) {
+		return encodeCounted(id, analyses, uidNext, analysis, collectUs, globalTypeTotal, paths, files, false, null, null, null);
+	}
+	// Returns the writer of {sized}, whose count must equal its length.
+	private def checkSize(sized: (DataWriter, long)) -> DataWriter {
 		var written = long.view(sized.0.end());
 		// The sizing pass and the writer ran the same code, so a mismatch is an
 		// encoder bug. The bytes are still the writer's and still correct; only
@@ -269,11 +342,21 @@ component AnalysisWire {
 	def encodeResultWithQueryCounted(id: int, analyses: int, uidNext: int, analysis: ProgramAnalysis,
 			collectUs: int, globalTypeTotal: int, files: Array<(string, Array<AnalysisOccurrence>)>,
 			scope: AnalysisScopeAnswer, members: AnalysisMemberAnswer, call: AnalysisCallAnswer) -> (DataWriter, long) {
+		return encodeCounted(id, analyses, uidNext, analysis, collectUs, globalTypeTotal, null, files,
+			files != null && files.length == 0, scope, members, call);
+	}
+	// Encodes a RESULT whose paths are indexes into {paths}, the request's
+	// distinct paths, or, if it is null, into {files}, and which has no
+	// diagnostics if {queryOnly}: see encodeResultWithQuery and
+	// encodeSelectedResult.
+	private def encodeCounted(id: int, analyses: int, uidNext: int, analysis: ProgramAnalysis,
+			collectUs: int, globalTypeTotal: int, paths: Array<string>, files: Array<(string, Array<AnalysisOccurrence>)>,
+			queryOnly: bool, scope: AnalysisScopeAnswer, members: AnalysisMemberAnswer, call: AnalysisCallAnswer) -> (DataWriter, long) {
 		// The call answer's signature index plus one, or zero, or -1 if its
 		// call is not sent.
 		var callSignature = if(files != null && call != null, checkCall(call, analysis.callSignatureCount()), -1);
 		if (callSignature < 0) call = null;
-		var diagnostics: Array<AnalysisDiagnostic> = if(files != null && files.length == 0, [], analysis.diagnostics);
+		var diagnostics: Array<AnalysisDiagnostic> = if(queryOnly, [], analysis.diagnostics);
 		var flags = if(analysis.parsed, PARSED) | if(analysis.verified, VERIFIED) | if(files != null, OCCURRENCES)
 			| if(files != null && scope != null, SCOPE) | if(files != null && members != null, MEMBERS)
 			| if(call != null, CALL);
@@ -324,7 +407,7 @@ component AnalysisWire {
 				if (omitted > 0) w.put_sleb32(i).put_sleb32(omitted);
 			}
 		};
-		if (files != null) return encodeOccurrences(prefix, analysis, files, calls, uses, scope, members, call);
+		if (files != null) return encodeOccurrences(prefix, analysis, paths, files, calls, uses, scope, members, call);
 		return encodeSized(prefix, fun (w: DataWriter) { });
 	}
 	// Count the same writes with the already prepared tables, then allocate
@@ -430,20 +513,26 @@ component AnalysisWire {
 		w.at(LIVE_BYTES_OFFSET).put_b64(liveBytes).at(end);
 		return WorkerFraming.finish(w);
 	}
-	private def encodeOccurrences(prefix: DataWriter -> void, analysis: ProgramAnalysis, files: Array<(string, Array<AnalysisOccurrence>)>,
+	private def encodeOccurrences(prefix: DataWriter -> void, analysis: ProgramAnalysis, program: Array<string>,
+			files: Array<(string, Array<AnalysisOccurrence>)>,
 			calls: Array<int>, uses: Array<int>, scope: AnalysisScopeAnswer, members: AnalysisMemberAnswer,
 			call: AnalysisCallAnswer) -> (DataWriter, long) {
-		// A path is its file's index in {files}, the request's distinct paths
-		// in order, plus one. The paths key an ordered map, which takes
+		// A path is its index in {program}, the request's distinct paths, plus
+		// one, or without it, its file's index in {files}, then the request's
+		// distinct paths in order. The paths key an ordered map, which takes
 		// O(log n) whatever they are; see OrderedStringMap.
 		var paths = OrderedStringMap<int>.new();
-		for (i < files.length) paths.add(files[i].0, i + 1);
-		// A query's answer without occurrences has no files; its program has
-		// the request's paths.
-		var queried = if(scope != null, scope.paths, if(members != null, members.paths, if(call != null, call.paths)));
-		if (files.length == 0 && queried != null) {
-			var n = 0;
-			for (p in queried) if (p != null && paths.add(p, n + 1)) n++;
+		if (program != null) {
+			for (i < program.length) paths.add(program[i], i + 1);
+		} else {
+			for (i < files.length) paths.add(files[i].0, i + 1);
+			// A query's answer without occurrences has no files; its program
+			// has the request's paths.
+			var queried = if(scope != null, scope.paths, if(members != null, members.paths, if(call != null, call.paths)));
+			if (files.length == 0 && queried != null) {
+				var n = 0;
+				for (p in queried) if (p != null && paths.add(p, n + 1)) n++;
+			}
 		}
 		var decls = AnalysisIndexMap<AnalysisDeclaration>.new(hashDeclaration, sameDeclaration);
 		var strings = AnalysisStringTable.new();
@@ -499,8 +588,8 @@ component AnalysisWire {
 		// Each site's parent, as pairs of the site's declaration index and the
 		// parent's plus one, in the order of the sites and so of their
 		// indexes. Only the selected files' sites have parents, which their
-		// sites include when every file of the program is selected, as the
-		// worker selects them; a parent that is not indexed is not sent. Only
+		// sites include when every file of the program is selected; a parent
+		// that is not indexed is not sent. Only
 		// the declarations that have a parent take any space: the worker's
 		// heap has little to spare for anything per declaration.
 		var linked = 0;
@@ -769,15 +858,23 @@ component AnalysisWire {
 	// query, a call answer to a CALL query, and a scope answer to another. An
 	// answer to a request that did not ask for its kind is malformed.
 	def decodeResultWithQuery(payload: Array<byte>, generation: int, paths: Array<string>, kinds: int) -> AnalysisResultDecode {
-		return decodeResultWithin(payload, generation, paths, null, kinds, MAX_RESULT_ALLOCATION);
+		return decodeResultWithin(payload, generation, paths, null, kinds, MAX_RESULT_ALLOCATION, false, null);
 	}
 	// Decodes a RESULT as {decodeResultWithQuery} does, within an allocation
 	// budget of {budget} bytes: a result that would allocate more is TooLarge.
 	// {lengths} holds the byte length of each of the request's sources, in
 	// the order of {paths}, or is null to bound no offset: a declaration whose
 	// offsets lie past the end of its file is malformed (see fileLengths).
+	// {occurrences} is whether the request had WANT_OCCURRENCES, and
+	// {selection} its selected files (SELECT_FILES), indexes into its
+	// distinct paths in strictly increasing order, or null for none. With
+	// {occurrences}, an occurrence section must name exactly the selected
+	// files, or every distinct path without a selection. Without it, as for a
+	// query or a test's hand-made result, each file it names must be one of
+	// the request's, at most once. The snapshot is complete unless a
+	// selection leaves out a distinct path.
 	def decodeResultWithin(payload: Array<byte>, generation: int, paths: Array<string>, lengths: Array<int>,
-			kinds: int, budget: int) -> AnalysisResultDecode {
+			kinds: int, budget: int, occurrences: bool, selection: Array<int>) -> AnalysisResultDecode {
 		var r = AnalysisWireReader.new(payload, RESULT);
 		r.limit(budget);
 		var id = r.readU32(), analyses = r.readU32(), uidNext = r.readU32();
@@ -851,6 +948,9 @@ component AnalysisWire {
 		}
 		var snapshot = AnalysisSnapshot.new(generation, paths, (flags & PARSED) != 0,
 			(flags & VERIFIED) != 0, diagnostics, stats, hasOccurrences, declarations);
+		// A selection of every distinct path, which the supervisor never
+		// sends (requestSelection), still makes a complete snapshot.
+		if (selection != null && (files == null || selection.length < files.paths.length)) snapshot.recordSelection();
 		if (hasOccurrences) {
 			snapshot.setStrings(strings);
 			snapshot.setSignatures(signatures);
@@ -859,13 +959,18 @@ component AnalysisWire {
 			// Each file is one of the request's, at most once, and the site
 			// runs come in order, so that each declaration is checked as a
 			// site at most once.
-			var siteEnd = 0;
+			var siteEnd = 0, named = 0;
 			for (n = r.readCount(9, 256); n > 0 && r.ok(); n--) {
 				var fileIndex = r.readInt();
 				if (!files.isNew(fileIndex)) {
 					r.fail("invalid or repeated file index");
 					break;
 				}
+				if (selection != null && !selects(selection, fileIndex)) {
+					r.fail("a file that the request did not select");
+					break;
+				}
+				named++;
 				var path = files.paths[fileIndex];
 				var first = r.readInt(), sites = r.readInt();
 				if (!r.checkSites(declarations, path, siteEnd, first, sites)) break;
@@ -904,6 +1009,11 @@ component AnalysisWire {
 				r.readHints(file, declarations, strings);
 				files.add(fileIndex, file);
 			}
+			// Each file named is distinct and, with a selection, selected, so
+			// the right count means exactly the request's files.
+			if (occurrences && r.ok() && named != if(selection != null, selection.length, files.paths.length)) {
+				r.fail("a file that the request selected is missing");
+			}
 			var memberQuery = kinds == AnalysisScopeKinds.MEMBERS, callQuery = kinds == AnalysisScopeKinds.CALL;
 			if ((flags & CALL) != 0 && r.ok()) {
 				if (callQuery) snapshot.queriedCall = r.readCall(declarations, signatures);
@@ -927,6 +1037,16 @@ component AnalysisWire {
 		return AnalysisResultDecode.Decoded(AnalysisWorkerResult.new(id, state, snapshot));
 	}
 
+	// Whether {selection}, in strictly increasing order, holds {index}.
+	private def selects(selection: Array<int>, index: int) -> bool {
+		var low = 0, high = selection.length;
+		while (low < high) {
+			var middle = (low + high) >> 1;
+			if (selection[middle] < index) low = middle + 1;
+			else high = middle;
+		}
+		return low < selection.length && selection[low] == index;
+	}
 	private def declKinds() -> Array<AnalysisDeclKind> {
 		var kinds = Array<AnalysisDeclKind>.new(AnalysisDeclKind.count);
 		for (k in AnalysisDeclKind) kinds[k.tag] = k;
@@ -1064,9 +1184,15 @@ class AnalysisWorkerRequest(id: int, flags: int, timeoutMs: int, options: Array<
 		if (q == null || q.kinds != AnalysisScopeKinds.CALL) return null;
 		return analysis.callAt(sources[q.file].path, q.offset);
 	}
-	// The occurrences in each distinct path of the request, in order; a
-	// repeated path keeps the first file's bindings, as ProgramAnalysis does.
-	// The paths key an ordered map; see OrderedStringMap.
+	// With SELECT_FILES, the request's distinct paths, which number its
+	// result's paths (see AnalysisWire.encodeSelectedResult); otherwise null.
+	def selectionPaths() -> Array<string> {
+		return null;
+	}
+	// The occurrences in each distinct path of the request, in order, or,
+	// with SELECT_FILES, in each selected path; a repeated path keeps the
+	// first file's bindings, as ProgramAnalysis does. The paths key an
+	// ordered map; see OrderedStringMap.
 	def occurrences(analysis: ProgramAnalysis) -> Array<(string, Array<AnalysisOccurrence>)> {
 		var seen = OrderedStringMap<bool>.new(), list = Vector<(string, Array<AnalysisOccurrence>)>.new();
 		for (s in sources) {
@@ -1082,6 +1208,22 @@ class AnalysisScopedRequest extends AnalysisWorkerRequest {
 		super(i, f, t, o, target, s) { }
 	def scope() -> AnalysisScopeRequest {
 		return query;
+	}
+}
+// A request with SELECT_FILES, whose {selected} paths are among its
+// {distinct} paths, in their order.
+class AnalysisSelectedRequest extends AnalysisWorkerRequest {
+	private def distinct: Array<string>;
+	private def selected: Array<string>;
+	new(i: int, f: int, t: int, o: Array<string>, target: AnalysisTarget, s: Array<AnalysisSource>, distinct, selected)
+		super(i, f, t, o, target, s) { }
+	def selectionPaths() -> Array<string> {
+		return distinct;
+	}
+	def occurrences(analysis: ProgramAnalysis) -> Array<(string, Array<AnalysisOccurrence>)> {
+		var list = Array<(string, Array<AnalysisOccurrence>)>.new(selected.length);
+		for (i < selected.length) list[i] = (selected[i], analysis.occurrences(selected[i]));
+		return list;
 	}
 }
 

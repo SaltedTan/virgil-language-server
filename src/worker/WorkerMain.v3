@@ -122,8 +122,13 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 		HostOs.setAlarm(0);
 		var globalTypes = if(stats, AeneasAdapter.globalTypeCount(), -1);
 		var t4 = if(BenchProbe.enabled, BenchProbe.now(), 0);
-		var encoded = AnalysisWire.encodeResultWithQuery(request.id, analyses, AeneasAdapter.uidCounter(),
-			analysis, collectUs, globalTypes, files, scope, members, call);
+		// A request that selects files has no query.
+		var selectionPaths = request.selectionPaths();
+		var encoded = if(selectionPaths != null,
+			AnalysisWire.encodeSelectedResult(request.id, analyses, AeneasAdapter.uidCounter(),
+				analysis, collectUs, globalTypes, selectionPaths, files),
+			AnalysisWire.encodeResultWithQuery(request.id, analyses, AeneasAdapter.uidCounter(),
+				analysis, collectUs, globalTypes, files, scope, members, call));
 		var t5 = if(BenchProbe.enabled, BenchProbe.now(), 0);
 		if (BenchProbe.enabled) {
 			BenchProbe.worker(analyses, "request_decode_us", long.view(t1 - t0));

@@ -74,7 +74,7 @@ class LspDevelopmentAnalysis(store: DocumentStore, supervisor: AnalysisSuperviso
 		var options: Array<string> = if(pendingProject != null, pendingProject.definition.compilerArgs, []);
 		var target = if(pendingProject != null, pendingProject.definition.target);
 		if (BenchProbe.enabled) BenchProbe.server(0, "prepare_us", long.view(BenchProbe.now() - prepareStart));
-		var outcome = supervisor.begin(inputs.sources, options, target, AnalysisWire.WANT_OCCURRENCES);
+		var outcome = supervisor.begin(inputs.sources, options, target, AnalysisWire.WANT_OCCURRENCES, null);
 		match (outcome) {
 			Failed(failure, reason) => return workerError(reason);
 			_ => {

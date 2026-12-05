@@ -33,8 +33,14 @@ class AnalysisSnapshot {
 	def stats: AnalysisSnapshotStats;
 	// True if the analysis collected occurrences; otherwise none are recorded.
 	def hasOccurrences: bool;
-	// Every declaration named in the program's files or that an occurrence
-	// resolves to, each once.
+	// True if the analysis's request selected no files (AnalysisWire.SELECT_FILES),
+	// so that it collected every file's occurrences if it collected any. A
+	// partial snapshot has occurrence data only for the paths that {fileIndex}
+	// finds. The snapshot's fixed charge covers this field.
+	def var complete = true;
+	// Every declaration named in the files that have occurrence data, every
+	// program file unless the snapshot is partial, or that an occurrence in
+	// them resolves to, each once.
 	def declarations: Array<AnalysisDeclaration>;
 	// The answer to the analysis's scope query, as indices into
 	// {declarations}, or null without one; see docs/architecture.md#completion.
@@ -109,6 +115,11 @@ class AnalysisSnapshot {
 		return -1;
 	}
 
+	// Records that the analysis's request selected files, so that the
+	// snapshot is not complete.
+	def recordSelection() {
+		complete = false;
+	}
 	// Records the files' indexes, which the decoder fills in.
 	def setFiles(f: AnalysisSnapshotFiles) {
 		files = f;

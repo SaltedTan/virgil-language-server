@@ -122,9 +122,9 @@ def test_async_busy_and_cancel(t: Tester) {
 	var good = load(t, [SHAPES, MAIN]);
 	if (good == null) return;
 	var sl = newSupervisor(AnalysisWorkerLimits.new(), WorkerProcesses.defaultPath()), s = sl.0;
-	t.assert(AnalysisOutcome.Pending.?(s.begin(good, [], null, ALL)), "accepted asynchronously");
+	t.assert(AnalysisOutcome.Pending.?(s.begin(good, [], null, ALL, null)), "accepted asynchronously");
 	t.assert(s.busy(), "busy during startup");
-	assertFailed(t, AnalysisFailure.BUSY, s.begin(good, [], null, ALL));
+	assertFailed(t, AnalysisFailure.BUSY, s.begin(good, [], null, ALL, null));
 	var fds = Array<int>.new(4);
 	var outcome: AnalysisOutcome = AnalysisOutcome.Pending;
 	while (AnalysisOutcome.Pending.?(outcome)) {
@@ -138,7 +138,7 @@ def test_async_busy_and_cancel(t: Tester) {
 	t.asserti(-1, s.pollTimeout());
 	t.asserti(0, s.pollFds(fds, 0));
 	assertQueries(t, first);
-	t.assert(AnalysisOutcome.Pending.?(s.begin([AnalysisSource.new("hang.v3", "class S extends S { def f() { me; } }")], [], null, ALL)), "accepted hang");
+	t.assert(AnalysisOutcome.Pending.?(s.begin([AnalysisSource.new("hang.v3", "class S extends S { def f() { me; } }")], [], null, ALL, null)), "accepted hang");
 	s.close();
 	t.assertz(false, s.busy());
 	t.assert(s.snapshot == first, "cancel preserves snapshot");
