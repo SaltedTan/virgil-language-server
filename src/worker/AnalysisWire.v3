@@ -589,11 +589,10 @@ component AnalysisWire {
 		}
 		// Each site's parent, as pairs of the site's declaration index and the
 		// parent's plus one, in the order of the sites and so of their
-		// indexes. Only the selected files' sites have parents, which their
-		// sites include when every file of the program is selected; a parent
-		// that is not indexed is not sent. Only
-		// the declarations that have a parent take any space: the worker's
-		// heap has little to spare for anything per declaration.
+		// indexes. The encoder takes links from the included files and sends
+		// each link only when both declarations are indexed. The worker's
+		// heap has little to spare per declaration, so the table reserves
+		// space only for sites with links.
 		var linked = 0;
 		for (f in files) linked += analysis.parentLinks(f.0).length;
 		var links = Array<int>.new(linked);
