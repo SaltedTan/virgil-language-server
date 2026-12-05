@@ -650,8 +650,11 @@ class ShardTest(_Fixture):
     and Gamma's to an odd one, so it is in the second."""
 
     SOURCES = {
-        "AlphaTest.v3": 'def T = UnitShards.register;\ndef x = [\n\tT("Alpha:one", one),\n\tT("Alpha:two", two)\n];\n',
-        "GammaTest.v3": 'def y = UnitShards.register("Gamma:one", one);\n',
+        "AlphaTest.v3": (
+            'def T = UnitShards.register;\ndef x = [\n'
+            '\tT(\n\t\t"Alpha:one", one),\n\tT(\n\t\t"Alpha:two", two)\n];\n'
+        ),
+        "GammaTest.v3": 'def y = UnitShards.register(\n\t"Gamma:one", one);\n',
     }
 
     def setUp(self):

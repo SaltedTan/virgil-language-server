@@ -71,7 +71,7 @@ REGISTRATION = re.compile(
     r"""
       (?P<alias>\bdef[ \t]+T[ \t]*=[ \t]*UnitShards[ \t]*\.[ \t]*register[ \t]*;)
     | (?:(?P<alias_call>(?<![\w.])T)|\bUnitShards[ \t]*\.[ \t]*register)
-      [ \t]*\([ \t]*"(?P<group>[A-Za-z0-9_]+):(?P<test>[^"\\\n]*)"
+      [ \t]*\(\s*"(?P<group>[A-Za-z0-9_]+):(?P<test>[^"\\\n]*)"
     | (?P<bypass>\bUnitTests[ \t]*\.[ \t]*register\b)
     | //[^\n]* | /\*[\s\S]*?\*/
     | "(?:[^"\\\n]|\\.)*" | '(?:[^'\\\n]|\\.)*'
