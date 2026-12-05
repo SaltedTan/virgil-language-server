@@ -120,7 +120,8 @@ the checkout differs from a matching gitlink (the advisory Virgil-master
 workflow), or there is no Git metadata, they print one notice and skip vendor
 corpus projects while checking the small fixture. Strict benchmarks always
 require matching pins and hashes.
-Outside the [typing-burst](#cancelled-completion-typing-burst) and
+Outside the [typing-burst](#cancelled-completion-typing-burst),
+[editor-session](#editor-session), and
 [first-semantic](#first-semantic-diagnostics) scenarios,
 `--require-probes` requires one complete phase transaction for each
 analysis, completion miss, rename preflight, and semantic publication, and no
@@ -193,7 +194,9 @@ analyses in one worker; process command lines record the override. The separate
 [memory soak](#memory-soak) covers default worker retirement; members and broader
 cursor distributions need separate benchmarks. The
 [typing-burst scenario](#cancelled-completion-typing-burst) covers a fixed burst
-of cancelled completions.
+of cancelled completions, and the [editor-session scenario](#editor-session)
+replays a recorded editor's interleaved changes, inlay hints, completions, and
+semantic tokens.
 
 ### Error-result regression
 
@@ -236,6 +239,133 @@ probes. The sample retains every emitted probe, including incomplete cancelled
 transactions; `--require-probes` requires the final useful query and automatic
 analysis to finish. These metrics describe a fixed burst followed by a pause,
 not continuous typing or a general cancellation latency budget.
+
+### Editor session
+
+With `--editor-session`, each block also replays the messages that a recording
+of Neovim 0.11.6 with LazyVim and blink.cmp sent while a user typed into a
+method body. The operation first restores a current project, then types, key by
+key, the following text before the line that holds the pinned query anchor,
+using that line's indentation:
+
+```text
+var benchA = {token};
+var benchB = benchA;
+```
+
+`{token}` is the project's `query.token`; all three reviewed tokens are ASCII,
+and another token fails before measurement. `--key-ms` sets the mean gap
+between keys (default 100 ms); a fixed-seed generator moves each key by up to
+30% of that gap. `--editor-hints` chooses whether every change is followed by
+an inlay-hint request (`every-change`, the default) or only the last key is
+(`after-typing`, for an editor that hides hints in Insert mode).
+`--editor-session` can't be combined with `--first-semantic` or `--parse-work`,
+like `--typing-burst`; the two editor options apply only to this scenario.
+
+The recorded pattern models four messages:
+
+- `textDocument/didChange` carries the whole text. It is sent at once when at
+  least 150 ms have passed since the last change; otherwise the latest text is
+  held and sent 150 ms after the previous change. Sending any request first
+  sends a held change.
+- `textDocument/inlayHint` covers the whole document after every change, except
+  with `after-typing`.
+- `textDocument/completion` has `triggerKind` 1 after an identifier character
+  when no completion was requested for the current word, or the last reply for
+  it was `isIncomplete: true`. An unanswered request for the word suppresses
+  further identifier requests. A `.` after an identifier sends `triggerKind` 2
+  with `triggerCharacter` "."; any other non-identifier character cancels an
+  unanswered request with `$/cancelRequest` and ends the word.
+- `textDocument/semanticTokens/full` is sent 200 ms after the last change; a
+  later change restarts the wait.
+
+After the last key and any held change, the operation waits for exactly one
+reply to every request, a nonempty inlay-hint reply for the final text, a
+successful semantic-tokens reply sent after the last change, and the final
+version's exact semantic diagnostic. As in the other edit scenarios, the
+corpus's appended unresolved name makes that diagnostic observable, and an
+empty parser publication cannot finish the interval. An empty hint reply for
+the final text is re-requested at most once per `workspace/inlayHint/refresh`
+or 50 ms, and the operation fails after 30 s. Every reply to a cancelled
+completion must be `RequestCancelled` (-32800) or a normal result. The sample
+retains every emitted probe, including cancelled transactions;
+`--require-probes` requires the final useful completion and automatic analysis
+to finish. Names for the query token must contain the completion label and its
+hover detail, as `validate_completion` requires; names for `benchA` must
+contain `benchA`. The run does not require that names arrive: on `main` they
+mostly do not, which is what the scenario measures.
+
+| Sample field | Meaning |
+| --- | --- |
+| `keys` | Keys typed, including the inserted indentation. |
+| `changes` | `didChange` notifications sent. |
+| `completion_requests` | Completion requests sent. |
+| `completion_names` | Replies with at least one item whose `kind` is not 14 (keyword). |
+| `completion_keywords_only` | Nonempty replies with only keyword items. |
+| `completion_empty_incomplete`, `completion_empty` | Empty replies with `isIncomplete: true`, and empty replies that are not incomplete. |
+| `completion_cancelled` | Unanswered requests cancelled with `$/cancelRequest`; a later normal reply still counts in the reply fields. |
+| `names_latency_ms` | Request to reply, for every reply with names; summaries pool the values. |
+| `word_first_names_ms` | From the first key of `{token}` and of the second `benchA` to the first names reply containing that word, or null if none arrived before the word's last key plus 2 s. Summaries add one row per word that has a value. |
+| `hints_ms`, `tokens_ms`, `diagnostic_latency_ms` | From the last key to the final nonempty hint reply, the final semantic-tokens reply, and the exact diagnostic publication. |
+| `analyses_discarded`, `worker_replacements` | Server log lines that say `discarded analysis` and `replacing analysis worker` during the operation. |
+| `request_ids`, `probes` | Every request sent, and every emitted probe, as the typing burst records them. |
+
+Summaries report each numeric field as the other scenarios report `latency_ms`;
+`names_latency_ms` is pooled, and the human summary adds the pooled
+`completion_names / completion_requests` ratio. This is a model of one editor's
+message pattern at one speed with fixed text. It does not measure an editor,
+other completion clients, navigation, folding, or document highlights, and a
+different typing speed, hint setting, or text changes the mix. It measures how
+often this server answers with names at all, not that it must. It is not part of
+`--smoke`: typing the small project's 45 keys at the default 100 ms takes about
+4.5 s before any wait, over the smoke case's one-second budget.
+
+Measured on 2026-12-05 at revision `96c7302b`, on the Intel Core i7-14700KF
+reference host (28 logical CPUs, Linux `7.0.0-44-generic`, Python 3.14.4), with
+the pinned Virgil compiler and the default 384 MiB worker heap. Other agents ran
+on the host. Both runs used `--project aeneas --cpu 12 --worker-cpu 14`, three
+process blocks, two warmups, and five measured operations per block, for 15
+measured sessions per mode:
+
+```sh
+python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --require-probes \
+  --project aeneas --editor-session --editor-hints every-change \
+  --cpu 12 --worker-cpu 14 --output build/bench-results/editor-session-every-change.json
+python3 scripts/bench-lsp.py --exe build/bench/virgil-lsp --require-probes \
+  --project aeneas --editor-session --editor-hints after-typing \
+  --cpu 12 --worker-cpu 14 --output build/bench-results/editor-session-after-typing.json
+```
+
+Counts are medians over the 15 measured sessions; latencies are **median
+(p10–p90), in milliseconds**, with the number of values when it differs from 15.
+
+| Sample field | `every-change` | `after-typing` |
+| --- | ---: | ---: |
+| `keys` | 52 | 52 |
+| `changes` | 41 | 40 |
+| `completion_requests` | 10 | 10 |
+| `completion_names` | 0 | 0 |
+| names / requests (pooled) | 0/138 (0.0%) | 9/139 (6.5%) |
+| `completion_keywords_only` | 5 | 7 |
+| `completion_empty`, `completion_empty_incomplete` | 2, 0 | 2, 0 |
+| `completion_cancelled` | 3 | 0 |
+| `names_latency_ms` | — | 125.492 (119.454–136.915), n=9 |
+| `word_first_names_ms.explicitName` | — | 135.494 (128.591–499.056), n=4 |
+| `word_first_names_ms.benchA` | — | 264.246 (147.865–380.626), n=2 |
+| `hints_ms` | 956.919 (422.464–1109.003) | 671.182 (576.871–716.222) |
+| `tokens_ms` | 960.082 (422.728–1109.236) | 671.266 (577.075–716.318) |
+| `diagnostic_latency_ms` | 955.831 (422.263–1108.286) | 671.046 (576.575–716.056) |
+| `analyses_discarded` | 12 | 0 |
+| `worker_replacements` | 0 | 0 |
+
+With hints after every change, each hint request arrives while the final
+analysis is pending, and 12 analyses per session were discarded; the final hint,
+tokens, and diagnostic then settled together at about 0.96 s. With hints only
+after typing, nothing contended with the analysis, no analysis was discarded,
+and names sometimes arrived before the end of a word: the after-typing run's
+only 9 names, at a 125 ms median, and the only first-word latencies. A `completion_names`
+median of 0 with a p90 of 1.6 says that names were rare, not absent from every
+session.
 
 ### First semantic diagnostics
 
