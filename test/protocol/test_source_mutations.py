@@ -728,7 +728,7 @@ class StandIn(unittest.TestCase):
                     ready = Path(str(exe) + ".group")
                     closing = Path(directory) / "closing"
                     script = textwrap.dedent("""\
-                        import faulthandler, runpy, signal, sys, time, unittest
+                        import faulthandler, os, runpy, signal, sys, time, unittest
                         from pathlib import Path
                         faulthandler.register(signal.SIGUSR1)
                         sys.path.insert(0, %r)
@@ -737,17 +737,20 @@ class StandIn(unittest.TestCase):
                         from reply_shapes import ReplyValidator
                         mode = %r
                         CLOSING = %r
+                        SIGNUM = %d
                         close_input = Session.close_input
                         class Taken:
                             # Popen.poll() takes this lock without blocking, before its try. The first such call
-                            # touches CLOSING and sleeps, so the signal lands with the lock taken (#659).
+                            # touches CLOSING and signals this process, so the cancellation is raised here, with
+                            # the lock taken (#659). The test sends no signal of its own to this probe.
                             def __init__(self, lock):
                                 self.lock = lock
                             def acquire(self, blocking=True, timeout=-1):
                                 taken = self.lock.acquire(blocking, timeout)
                                 if taken and not blocking and not Path(CLOSING).exists():
                                     Path(CLOSING).touch()
-                                    time.sleep(8)
+                                    os.kill(os.getpid(), SIGNUM)
+                                    raise AssertionError("the cancellation was not raised with the lock taken")
                                 return taken
                             def __getattr__(self, name):
                                 return getattr(self.lock, name)
@@ -759,8 +762,7 @@ class StandIn(unittest.TestCase):
                             session.deadlines.run = min(session.deadlines.run, time.monotonic() + 0.2)
                             close_input(session)
                             if mode == "polling":
-                                if not isinstance(session.proc._waitpid_lock, Taken):
-                                    session.proc._waitpid_lock = Taken(session.proc._waitpid_lock)
+                                session.proc._waitpid_lock = Taken(session.proc._waitpid_lock)
                             else:
                                 Path(CLOSING).touch()
                         Session.close_input = close
@@ -788,7 +790,8 @@ class StandIn(unittest.TestCase):
                         else:
                             sys.argv = [%r, %r, "--cases", "1", "--artifacts", %r]
                             runpy.run_path(sys.argv[0], run_name="__main__")
-                        """) % (str(Path(sm.__file__).parent), entry, str(closing), str(exe), str(closing) + ".start",
+                        """) % (str(Path(sm.__file__).parent), entry, str(closing), signum, str(exe),
+                                  str(closing) + ".start",
                                   str(Path(__file__)),
                                   str(Path(sm.__file__)), str(exe), directory)
                     process = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE,
@@ -817,7 +820,9 @@ class StandIn(unittest.TestCase):
                             while not closing.exists() and process.poll() is None and time.monotonic() < deadline:
                                 time.sleep(0.005)
                             self.assertTrue(closing.exists())
-                        process.send_signal(signum)
+                        # The polling probe signals itself, at the point that the entry tests.
+                        if entry != "polling":
+                            process.send_signal(signum)
                         deadline = time.monotonic() + 2
                         while not closing.exists() and process.poll() is None and time.monotonic() < deadline:
                             time.sleep(0.005)
@@ -827,14 +832,15 @@ class StandIn(unittest.TestCase):
                         try:
                             stdout, stderr = process.communicate(timeout=8)
                             late = False
-                        except subprocess.TimeoutExpired:
-                            # The probe's faulthandler writes where it waits to stderr.
+                        except subprocess.TimeoutExpired as expired:
+                            # The probe's faulthandler writes where it waits to stderr. A timeout
+                            # that carries no output must not drop what the first one captured.
                             late = True
                             process.send_signal(signal.SIGUSR1)
                             try:
                                 stdout, stderr = process.communicate(timeout=2)
                             except subprocess.TimeoutExpired as stuck:
-                                stdout, stderr = stuck.stdout, stuck.stderr
+                                stdout, stderr = stuck.stdout or expired.stdout, stuck.stderr or expired.stderr
                         if late:
                             self.fail("the probe did not exit within 8 s of the signal; stdout: %r; stderr:\n%s" % (
                                 stdout, (stderr or b"").decode(errors="replace")))
