@@ -1,6 +1,6 @@
 # 0021. Collect occurrences for open documents, and complete the snapshot on demand
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-05
 - Discussion: [#668](https://github.com/SaltedTan/virgil-language-server/issues/668)
 
