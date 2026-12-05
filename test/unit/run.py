@@ -5,30 +5,15 @@
 
 Usage: test/unit/run.py [--jobs=N] [--shuffle | --seed=N] BUILD UNIT_TEST ... [-- PATTERN ...]
 
-The UNIT_TEST executables are the unit-test shards, in order, and BUILD the
-directory whose project-fixtures they use. One program holding every test
-outgrew the pinned compiler's fixed heap, so the Makefile compiles them as
-UNIT_SHARDS programs. Each holds the groups of tests (a group is the part of a
-name before the colon, such as LspRename) whose shard() is its position, as
-test/unit/UnitShards.v3 computes it at compile time; one executable holds
-every group.
-
-With patterns, the shards that the scan below finds matching tests in run
-with them, under `prepare.py BUILD --run` when that is one shard. Several
-run one after another, each after a line naming it, with the fixtures
-restricted around them all. Patterns with no scanned match run in the first
-shard.
-Without patterns, each group runs in a process of its own, in its shard.
-Analyses in one process leave compiler state behind that makes every later one
-slower, so in a single process the late groups ran several times slower than
-on their own.
+Pass the UNIT_TEST executables in shard-index order. BUILD is the directory
+whose project-fixtures they use. Put any patterns after `--`.
+See docs/development.md for focused runs, grouped runs, and shard assignment.
 
 --shuffle picks a random non-negative 32-bit integer seed and shuffles the
 group order with it; --seed=N uses the given seed instead. Both print the
 seed before starting and in the summary line, so a failing log says how to
-reproduce the order with --seed=N. The two refuse to combine. Patterns
-refuse --shuffle and --seed, because a pattern run is one filtered process
-rather than per-group slots.
+reproduce the order with --seed=N. Each option is incompatible with the other
+and with patterns, which bypass per-group scheduling.
 
 Up to N groups (default: one for each CPU this process may use, at most
 DEFAULT_JOBS) run at once,

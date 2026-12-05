@@ -172,7 +172,7 @@ All 24 `JsonRpcJson` tests pass in each mode:
 
 | Run | Wall time | Peak memory |
 | --- | --- | --- |
-| Native `build/unit-tests 'JsonRpcJson:*'` | 0.00–0.01 s | 6.5 MB |
+| Native, measured before sharding | 0.00–0.01 s | 6.5 MB |
 | Interpreter | 0.89–0.91 s | 172 MB |
 | Interpreter with `-coverage='*'` | 1.08–1.13 s | 172 MB |
 
@@ -205,8 +205,8 @@ Every method of `JsonRpcJson` and `JsonRpcJsonParser` is listed, all at 100% exc
 
 ## What coverage can't describe
 
-- **The native executables.** `virgil-lsp`, `virgil-lsp-worker`, and `unit-tests` are compiled for x86-64. The interpreter runs a different program: SSA that is never lowered to machine code, without the native runtime, the garbage collector, and the stack guard, and with its own `System`. Native code has no coverage instrumentation in this toolchain.
-- **The worker process and other children.** The unit tests start `virgil-lsp-worker`, the stall worker, and the unit-test executable as a synthetic worker through `HostOs.spawn`, which can't compile for the interpreter. A started child would be a native executable anyway, outside the interpreter's report.
+- **The native executables.** On this host, `virgil-lsp`, `virgil-lsp-worker`, and the [unit-test shards](../development.md#unit-test-shards) compile for x86-64. The interpreter runs a different program: SSA that is never lowered to machine code, without the native runtime, the garbage collector, and the stack guard, and with its own `System`. Native code has no coverage instrumentation in this toolchain.
+- **The worker process and other children.** The unit tests start `virgil-lsp-worker`, the stall worker, and a synthetic worker through `HostOs.spawn`, which can't compile for the interpreter. A started child would be a native executable anyway, outside the interpreter's report.
 - **Aggregation.** Each interpreter process prints one report for itself. `test/unit/run.py` runs each group in a process of its own, and the reports give percentages without block counts or unique names, so they can't be merged exactly. Nothing combines them.
 - **Unreached code.** Methods that never run are missing, so a percentage over the program can't be formed from the report. `-ra` would supply that list but makes every count 0%.
 - **Standard output.** The report goes to standard output, after the program's own output. For the server, that would follow the protocol messages.
