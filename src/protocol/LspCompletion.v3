@@ -326,19 +326,17 @@ class LspCompletionRequest extends LspQueryRequest {
 		completion.resolver.keep(declarations);
 		declarations = null;
 	}
-	// Whether {current} is the text the request found with zero or more
-	// identifier bytes inserted at the cursor, as when the user types more of
-	// the identifier there before the reply. The bytes before the cursor are
-	// the same, so the identifier starts where the scope is queried and its
-	// prefix only grows, and so are the bytes after it: the candidates are
-	// the same, which the client filters by the longer prefix, and each
-	// item's edit ranges are those of the text the request found, as they are
-	// for every reply.
+	// Whether {current} is the text the request found with one or more
+	// identifier bytes inserted at the cursor. If the prefix is empty, the
+	// first inserted byte must be an ASCII letter. Bytes before and after
+	// the cursor stay the same, so the client filters the same candidates by
+	// the longer prefix and each item keeps the request's edit ranges.
 	def serves(current: Array<byte>) -> bool {
 		var old = requested;
 		if (old == null) return false;
 		var added = current.length - old.length;
-		if (added < 0) return false;
+		if (added < 1) return false;
+		if (offset == cursor && !Char.isIdentStart(current[cursor])) return false;
 		for (i < cursor) if (current[i] != old[i]) return false;
 		for (i = cursor; i < cursor + added; i++) if (!LspCompletionRepair.isIdentMiddle(current[i])) return false;
 		for (i = cursor; i < old.length; i++) if (current[i + added] != old[i]) return false;
