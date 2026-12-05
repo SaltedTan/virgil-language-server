@@ -53,6 +53,11 @@ def X = [
 	T("LspSemanticDiagnostics:partial_demand_kind", test_partial_demand_kind),
 	T("LspSemanticDiagnostics:partial_every_file_requests", test_partial_every_file_requests),
 	T("LspSemanticDiagnostics:partial_snapshot_reports_complete", test_partial_snapshot_reports_complete),
+	T("LspSemanticDiagnostics:partial_failed_completion_recovers", test_partial_failed_completion_recovers),
+	T("LspSemanticDiagnostics:partial_failed_completion_latched", test_partial_failed_completion_latched),
+	T("LspSemanticDiagnostics:partial_failed_recovery_not_retried", test_partial_failed_recovery_not_retried),
+	T("LspSemanticDiagnostics:partial_failed_every_file_open", test_partial_failed_every_file_open),
+	T("LspSemanticDiagnostics:partial_failed_completion_rescheduled", test_partial_failed_completion_rescheduled),
 	()
 ];
 class SemanticTestSession {
@@ -1920,4 +1925,259 @@ def test_partial_snapshot_reports_complete(t: Tester) {
 		t.assert(field(result, "complete") == JsonValue.Bool(!partial), "the snapshot reports whether it is complete");
 		s.close();
 	}
+}
+
+// Failed completions (ADR-0021, section 7): a server on the synthetic worker
+// with partial analyses on, whose closed C.v3 spells
+// SyntheticAnalysisWorker.COLLECTED_TOO_LARGE, so that an analysis that
+// collects C.v3's occurrences, a complete one, fails as too large, and a
+// partial one succeeds. A.v3 is open, and B.v3 and C.v3 are closed.
+class CompletionFailureSession(t: Tester) {
+	def supervisor = AnalysisSupervisor.new(HostOs.executablePath(), AnalysisWorkerLimits.new());
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	def replies = Vector<HashMap<string, JsonValue>>.new();
+	def published = Vector<string>.new();	// the URI of each publication
+	var base: string;
+	var failures: int;
+	var warnings: int;	// window/showMessage
+	var nextId = 100;
+	var version = 1;
+	new() {
+		HostOs.ignoreSigpipe();
+		base = partialBase(t, Strings.format2("// %s\n%s", SyntheticAnalysisWorker.COLLECTED_TOO_LARGE, PARTIAL_C));
+		server.partialAnalyses(true);
+		server.sendNotification = receive;
+		server.warnProject = warn;
+		server.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"rootUri\":\"%s\"}}",
+			ProjectFiles.uri(base)));
+		open("A.v3", PARTIAL_A);
+		settle();
+	}
+	def receive(bytes: Array<byte>) {
+		var msg = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
+		var name = if(msg.has("method"), JsonValue.String.!(msg["method"]).v);
+		if (name == null) {
+			replies.put(msg);
+		} else if (Strings.equal(name, "window/showMessage")) {
+			warnings++;
+		} else if (Strings.equal(name, "textDocument/publishDiagnostics")) {
+			published.put(JsonValue.String.!(params(msg)["uri"]).v);
+		}
+	}
+	def warn(msg: string) {
+		if (Strings.startsWith(msg, "automatic analysis of project")) failures++;
+	}
+	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
+	def context() -> ProjectContext { return server.projects.forDocument(uri("A.v3")).active; }
+	// The automatic analyses completed or failed so far.
+	def analyses() -> int {
+		return failures + if(supervisor.snapshot != null, supervisor.snapshot.generation);
+	}
+	// The publications for {name} so far.
+	def publications(name: string) -> int {
+		var n = 0, u = uri(name);
+		for (i < published.length) { if (Strings.equal(u, published[i])) n++; }
+		return n;
+	}
+	def open(name: string, text: string) {
+		server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"virgil\",\"version\":1,\"text\":%s}}}",
+			uri(name), rendered(JsonValue.String(text))));
+	}
+	// Replaces A.v3 with {text} followed by a new line for each edit so far,
+	// which moves none of its positions.
+	def edit(text: string) {
+		version++;
+		for (i = 1; i < version; i++) text = Strings.format1("%s\n", text);
+		server.handle(StringBuilder.new()
+			.put2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"version\":%d},", uri("A.v3"), version)
+			.put1("\"contentChanges\":[{\"text\":%s}]}}", rendered(JsonValue.String(text))).extract());
+	}
+	def at(method: string, name: string, line: int, character: int, rest: string) -> int {
+		var id = nextId++;
+		server.handle(StringBuilder.new()
+			.put2("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",", id, method)
+			.put3("\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":%d,\"character\":%d}", uri(name), line, character)
+			.put1("%s}}", rest).extract());
+		return id;
+	}
+	// The references to Shape from open A.v3, which read every file.
+	def references() -> int { return referencesIn("A.v3"); }
+	// The references to Shape from A.v3 or from its use in closed B.v3.
+	def referencesIn(name: string) -> int {
+		return at("textDocument/references", name, 0, shape(name), ",\"context\":{\"includeDeclaration\":true}");
+	}
+	// A hover on Shape in open A.v3, or on its use in closed B.v3.
+	def hover(name: string) -> int { return at("textDocument/hover", name, 0, shape(name), ""); }
+	private def shape(name: string) -> int { return if(Strings.equal(name, "B.v3"), 23, 6); }
+	def reply(id: int) -> HashMap<string, JsonValue> {
+		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
+		return null;
+	}
+	def settle() {
+		var fds = Array<int>.new(4);
+		server.onPoll();
+		while (server.analyzing()) {
+			var count = supervisor.pollFds(fds, 0);
+			HostOs.poll(fds, count, server.pollTimeout());
+			server.onPoll();
+		}
+	}
+	def current() -> bool {
+		var ctx = context();
+		return ctx.snapshot != null && LspAnalysisCapture.current(server.documents, ctx, ctx.snapshot);
+	}
+}
+def TOO_LARGE_REASON = "the program is too large to analyze";
+// Whether {r} is RequestFailed with the failure of a too-large complete analysis.
+def failedTooLarge(t: Tester, r: HashMap<string, JsonValue>, what: string) {
+	if (r == null || !r.has("error")) return t.fail(Strings.format1("%s: no error reply", what));
+	var error = JsonValue.JObject.!(r["error"]).v;
+	t.asserti(LspErrorCode.REQUEST_FAILED, JsonValue.Int.!(error["code"]).v);
+	var message = JsonValue.String.!(error["message"]).v;
+	t.assert(Strings.startsWith(message, TOO_LARGE_REASON), Strings.format2("%s: %s", what, message));
+}
+def latched(s: CompletionFailureSession) -> bool {
+	var reason = s.context().completionFailure;
+	return reason != null && Strings.startsWith(reason, TOO_LARGE_REASON);
+}
+// A completion that fails and leaves the context no current snapshot, because
+// admission freed it or it is stale, is followed by one partial analysis,
+// which publishes the open document's diagnostics and answers its hover.
+// The latch stays set: a request that needs a complete analysis fails at once.
+// After the recovery succeeds, the next failure is reported again.
+def test_partial_failed_completion_recovers(t: Tester) {
+	for (freed in [false, true]) {
+		var s = CompletionFailureSession.new(t), ctx = s.context();
+		t.assert(ctx.snapshot != null && !ctx.snapshot.complete, "the open document's analysis is partial");
+		var before = s.analyses(), generation = ctx.snapshot.generation, publications = s.publications("A.v3");
+		s.edit(PARTIAL_A);
+		// Admission frees the context's own snapshot when it needs room.
+		if (freed) ctx.snapshot = null;
+		var references = s.references();
+		t.assert(s.reply(references) == null, "the references wait for a complete analysis");
+		s.settle();
+		failedTooLarge(t, s.reply(references), "the waiting references");
+		t.asserti(before + 2, s.analyses());
+		t.asserti(1, s.failures);
+		t.assertz(true, latched(s));
+		t.assert(ctx.snapshot != null && ctx.snapshot.generation == generation + 1 && !ctx.snapshot.complete,
+			"the recovery's partial snapshot");
+		t.assertz(true, s.current());
+		t.asserti(publications + 1, s.publications("A.v3"));
+		var hover = s.hover("A.v3"), closed = s.hover("B.v3"), again = s.references();
+		var r = s.reply(hover);
+		t.assert(r != null && r.has("result") && JsonValue.JObject.?(r["result"]), "the open document's hover is answered");
+		failedTooLarge(t, s.reply(closed), "the closed file's hover");
+		failedTooLarge(t, s.reply(again), "the latched references");
+		t.assertz(false, s.server.analyzing());
+		t.asserti(before + 2, s.analyses());
+		t.asserti(1, s.warnings);
+		// The recovery succeeded, so the next failure is reported.
+		s.edit(PARTIAL_A);
+		t.assert(s.context().completionFailure == null, "the edit clears the latch");
+		var next = s.references();
+		t.assert(s.reply(next) == null, "the references wait for a complete analysis again");
+		s.settle();
+		failedTooLarge(t, s.reply(next), "the next references");
+		t.asserti(2, s.warnings);
+		s.server.close();
+	}
+}
+// A completion that fails while its context's partial snapshot is current
+// schedules nothing more. While the failure is latched, a request that needs
+// a complete analysis fails at once with its reason and starts nothing, and
+// one about the open document is answered. The next edit clears the latch,
+// and such a request waits for a complete analysis again. That analysis fails
+// too, leaving the edited context's snapshot stale, so a recovery follows.
+def test_partial_failed_completion_latched(t: Tester) {
+	var s = CompletionFailureSession.new(t), ctx = s.context();
+	var snapshot = ctx.snapshot, before = s.analyses();
+	var references = s.references();
+	t.assert(s.reply(references) == null, "the references wait for a complete analysis");
+	s.settle();
+	failedTooLarge(t, s.reply(references), "the waiting references");
+	t.asserti(before + 1, s.analyses());
+	t.assert(ctx.snapshot == snapshot && s.current(), "the current partial snapshot stays");
+	t.assertz(true, latched(s));
+	var every = s.references(), closed = s.hover("B.v3"), open = s.hover("A.v3");
+	failedTooLarge(t, s.reply(every), "the latched references");
+	failedTooLarge(t, s.reply(closed), "the closed file's hover");
+	var r = s.reply(open);
+	t.assert(r != null && r.has("result") && JsonValue.JObject.?(r["result"]), "the open document's hover is answered");
+	t.assertz(false, s.server.analyzing());
+	s.settle();
+	t.asserti(before + 1, s.analyses());
+	s.edit(PARTIAL_A);
+	t.assert(ctx.completionFailure == null, "the edit clears the latch");
+	var waiting = [s.references(), s.hover("B.v3")];
+	for (id in waiting) t.assert(s.reply(id) == null, "the request waits for a complete analysis");
+	s.settle();
+	for (id in waiting) failedTooLarge(t, s.reply(id), "a request after the edit");
+	t.asserti(before + 3, s.analyses());
+	t.assertz(true, latched(s));
+	t.assertz(true, s.current());
+	t.asserti(1, s.warnings);
+	s.server.close();
+}
+// A partial recovery that fails schedules nothing more. A.v3, open, spells
+// the marker too, so the recovery, which selects it, fails as well.
+def test_partial_failed_recovery_not_retried(t: Tester) {
+	var s = CompletionFailureSession.new(t), ctx = s.context();
+	var snapshot = ctx.snapshot, before = s.analyses();
+	s.edit(Strings.format2("%s// %s\n", PARTIAL_A, SyntheticAnalysisWorker.COLLECTED_TOO_LARGE));
+	var references = s.references();
+	s.settle();
+	failedTooLarge(t, s.reply(references), "the waiting references");
+	t.asserti(before + 2, s.analyses());
+	t.asserti(2, s.failures);
+	t.assert(ctx.snapshot == snapshot && !s.current(), "the stale snapshot stays");
+	t.assertz(true, latched(s));
+	t.assertz(false, s.server.analyzing());
+	t.asserti(1, s.warnings);
+	s.server.close();
+}
+// With every file open, a failed complete analysis is an ordinary failure:
+// nothing is latched or follows it, and a request gets its method's reply.
+def test_partial_failed_every_file_open(t: Tester) {
+	var s = CompletionFailureSession.new(t), ctx = s.context();
+	s.open("B.v3", PARTIAL_B);
+	s.open("C.v3", Strings.format2("// %s\n%s", SyntheticAnalysisWorker.COLLECTED_TOO_LARGE, PARTIAL_C));
+	s.settle();
+	t.asserti(1, s.failures);
+	var generation = ctx.snapshot.generation, before = s.analyses();
+	t.assert(ctx.completionFailure == null, "nothing is latched");
+	t.assertz(false, s.current());
+	var references = s.references();
+	var r = s.reply(references);
+	t.assert(r != null && r.has("result") && r["result"] == JsonValue.Null, "the references get their method's reply");
+	s.settle();
+	t.asserti(before, s.analyses());
+	t.asserti(generation, ctx.snapshot.generation);
+	t.asserti(1, s.warnings);
+	s.server.close();
+}
+// An edit while a completion runs keeps its failure from latching: the edit's
+// waiting analysis is the only one that follows, and requests that waited for
+// the completion still fail with its reason. They ask about closed B.v3, so
+// that the edit doesn't change their document.
+def test_partial_failed_completion_rescheduled(t: Tester) {
+	var s = CompletionFailureSession.new(t), ctx = s.context();
+	var before = s.analyses(), generation = ctx.snapshot.generation;
+	var references = s.referencesIn("B.v3");
+	t.assertz(true, s.supervisor.busy());
+	var hover = s.hover("B.v3");
+	s.edit(PARTIAL_A);
+	s.settle();
+	failedTooLarge(t, s.reply(references), "the waiting references");
+	failedTooLarge(t, s.reply(hover), "the waiting hover");
+	t.assert(ctx.completionFailure == null, "the edit keeps the latch clear");
+	t.asserti(before + 2, s.analyses());
+	t.assert(ctx.snapshot.generation == generation + 1 && !ctx.snapshot.complete && s.current(), "the edit's partial analysis");
+	var again = s.references();
+	t.assert(s.reply(again) == null, "a request waits for a complete analysis");
+	s.settle();
+	failedTooLarge(t, s.reply(again), "the next references");
+	// The edit's analysis succeeded between the two failures.
+	t.asserti(2, s.warnings);
+	s.server.close();
 }
