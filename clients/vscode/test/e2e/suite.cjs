@@ -375,6 +375,12 @@ async function workspace(extension, workspacePart) {
   const root = configuredRoot || path.join(path.dirname(selectedServer()), 'virgil');
   if (configuredRoot) assert.ok(channelLog().includes(`Virgil root: ${root} (from virgil.virgilRoot)`),
     'the Virgil root was not taken from virgil.virgilRoot');
+  // The server's own informational lines keep that level in the log.
+  const watches = 'virgil-lsp: the client watches project files and sources';
+  await waitFor('the server\'s watched-files line', () => channelLog().includes(watches));
+  const startupLog = channelLog();
+  assert.ok(startupLog.includes(`[info] ${watches}`), 'the server\'s info line was not logged as information');
+  assert.ok(!startupLog.includes(`[error] ${watches}`), 'the server\'s info line was logged as an error');
   checks.passed();
   checks.flush();
 
