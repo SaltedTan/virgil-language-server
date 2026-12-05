@@ -725,6 +725,15 @@ class ShardTest(_Fixture):
         self.assertEqual("##>0 unit tests\n", result.stdout)
         self.assert_restored()
 
+    def test_consecutive_stars_match_like_one_star(self):
+        stars = "*" * 64
+        patterns = (f"{stars}x", f"G{stars}a:{stars}")
+        result = self.run_shards(*patterns)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual([["unit-tests-1", *patterns]], self.logged())
+        self.assertEqual("##>1 unit tests\n##+Gamma:one\n##-ok\n", result.stdout)
+        self.assert_restored()
+
     def test_patterns_need_the_separator(self):
         result = subprocess.run([sys.executable, str(self.run_py), str(self.build), str(self.shards[0]), "Alpha:*"],
                                 capture_output=True, text=True, timeout=60, check=False)

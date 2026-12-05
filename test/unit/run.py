@@ -139,7 +139,8 @@ def shard(name, count):
 def matches(pattern, name):
     """Whether {name} matches {pattern} as the executable's GlobMatcher
     matches it: * matches any sequence and ? any one byte."""
-    expression = re.escape(os.fsencode(pattern)).replace(rb"\*", b".*").replace(rb"\?", b".")
+    glob = re.sub(rb"\*{2,}", b"*", os.fsencode(pattern))
+    expression = re.escape(glob).replace(rb"\*", b".*").replace(rb"\?", b".")
     return re.fullmatch(expression, name.encode(), re.DOTALL) is not None
 
 
