@@ -411,6 +411,7 @@ jobs:
     # the weekly editor tests its failure fails the run.
     # The artifact holds the test's output and, if a launch failed, that
     # launch's VS Code logs.
+    # The runner image includes xvfb-run.
     if: inputs.lanes == 'all' || inputs.lanes == 'minimum-vscode'
     continue-on-error: ${{ inputs.lanes == 'minimum-vscode' }}
     name: VS Code Extension Host test (bundled VSIX, linux, minimum VS Code)
@@ -418,12 +419,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: Install Xvfb if missing
-        run: |
-          if ! command -v xvfb-run >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install --yes --no-install-recommends xvfb
-          fi
       - uses: actions/download-artifact@v8
         with:
           name: vsix-linux-x64
@@ -439,7 +434,6 @@ jobs:
         run: |
           sed -n 's/^PRETTY_NAME=//p' /etc/os-release
           node --version
-          command -v xvfb-run
       - name: Install client dependencies from the lockfile
         working-directory: clients/vscode
         run: npm ci
