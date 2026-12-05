@@ -721,25 +721,50 @@ class StandIn(unittest.TestCase):
             return {int(pid): state for pid, pgid, state in (line.split() for line in listing.stdout.splitlines())
                     if int(pgid) == group and not state.startswith("Z")}
 
-        for entry in ("harness", "helpers", "direct", "closing"):
+        for entry in ("harness", "helpers", "direct", "closing", "polling"):
             for signum in (signal.SIGTERM, signal.SIGHUP):
                 with self.subTest(entry=entry, signum=signum), tempfile.TemporaryDirectory() as directory:
                     exe = fake_server(directory, "stopped-group")
                     ready = Path(str(exe) + ".group")
                     closing = Path(directory) / "closing"
                     script = textwrap.dedent("""\
-                        import runpy, sys, time, unittest
+                        import faulthandler, os, runpy, signal, sys, time, unittest
                         from pathlib import Path
+                        faulthandler.register(signal.SIGUSR1)
                         sys.path.insert(0, %r)
                         import source_mutations as sm
                         from worker import Session
                         from reply_shapes import ReplyValidator
                         mode = %r
+                        CLOSING = %r
+                        SIGNUM = %d
                         close_input = Session.close_input
+                        class Taken:
+                            # Popen.poll() takes this lock without blocking, before its try. The first such call
+                            # touches CLOSING and signals this process, so the cancellation is raised here, with
+                            # the lock taken (#659). The test sends no signal of its own to this probe.
+                            def __init__(self, lock):
+                                self.lock = lock
+                            def acquire(self, blocking=True, timeout=-1):
+                                taken = self.lock.acquire(blocking, timeout)
+                                if taken and not blocking and not Path(CLOSING).exists():
+                                    Path(CLOSING).touch()
+                                    os.kill(os.getpid(), SIGNUM)
+                                    raise AssertionError("the cancellation was not raised with the lock taken")
+                                return taken
+                            def __getattr__(self, name):
+                                return getattr(self.lock, name)
+                            def __enter__(self):
+                                return self.acquire()
+                            def __exit__(self, *exc):
+                                self.lock.release()
                         def close(session):
                             session.deadlines.run = min(session.deadlines.run, time.monotonic() + 0.2)
                             close_input(session)
-                            Path(%r).touch()
+                            if mode == "polling":
+                                session.proc._waitpid_lock = Taken(session.proc._waitpid_lock)
+                            else:
+                                Path(CLOSING).touch()
                         Session.close_input = close
                         class Probe(unittest.TestCase):
                             def runTest(self):
@@ -749,14 +774,14 @@ class StandIn(unittest.TestCase):
                                 try:
                                     session.call("initialize", {}, 1)
                                     key, deadline = session.request("textDocument/hover", {}, 2)
-                                    if mode == "closing":
+                                    if mode in ("closing", "polling"):
                                         while not Path(%r).exists():
                                             time.sleep(0.005)
                                     else:
                                         session.collect({key: deadline})
                                 finally:
                                     session.close()
-                        if mode in ("direct", "closing"):
+                        if mode in ("direct", "closing", "polling"):
                             with sm.cancellation():
                                 Probe().runTest()
                         elif mode == "helpers":
@@ -765,7 +790,8 @@ class StandIn(unittest.TestCase):
                         else:
                             sys.argv = [%r, %r, "--cases", "1", "--artifacts", %r]
                             runpy.run_path(sys.argv[0], run_name="__main__")
-                        """) % (str(Path(sm.__file__).parent), entry, str(closing), str(exe), str(closing) + ".start",
+                        """) % (str(Path(sm.__file__).parent), entry, str(closing), signum, str(exe),
+                                  str(closing) + ".start",
                                   str(Path(__file__)),
                                   str(Path(sm.__file__)), str(exe), directory)
                     process = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE,
@@ -788,20 +814,36 @@ class StandIn(unittest.TestCase):
                         else:
                             self.fail("the stand-in server group did not stop before cancellation")
                         self.assertIn(owned["worker"], live)
-                        if entry == "closing":
+                        if entry in ("closing", "polling"):
                             Path(str(closing) + ".start").touch()
                             deadline = time.monotonic() + 2
                             while not closing.exists() and process.poll() is None and time.monotonic() < deadline:
                                 time.sleep(0.005)
                             self.assertTrue(closing.exists())
-                        process.send_signal(signum)
+                        # The polling probe signals itself, at the point that the entry tests.
+                        if entry != "polling":
+                            process.send_signal(signum)
                         deadline = time.monotonic() + 2
                         while not closing.exists() and process.poll() is None and time.monotonic() < deadline:
                             time.sleep(0.005)
                         self.assertTrue(closing.exists())
-                        if entry != "closing" and process.poll() is None:
+                        if entry not in ("closing", "polling") and process.poll() is None:
                             process.send_signal(signal.SIGHUP if signum == signal.SIGTERM else signal.SIGTERM)
-                        stdout, stderr = process.communicate(timeout=8)
+                        try:
+                            stdout, stderr = process.communicate(timeout=8)
+                            late = False
+                        except subprocess.TimeoutExpired as expired:
+                            # The probe's faulthandler writes where it waits to stderr. A timeout
+                            # that carries no output must not drop what the first one captured.
+                            late = True
+                            process.send_signal(signal.SIGUSR1)
+                            try:
+                                stdout, stderr = process.communicate(timeout=2)
+                            except subprocess.TimeoutExpired as stuck:
+                                stdout, stderr = stuck.stdout or expired.stdout, stuck.stderr or expired.stderr
+                        if late:
+                            self.fail("the probe did not exit within 8 s of the signal; stdout: %r; stderr:\n%s" % (
+                                stdout, (stderr or b"").decode(errors="replace")))
                         self.assertEqual(process.returncode, 128 + signum, (stdout, stderr))
                         deadline = time.monotonic() + 2
                         while members(group) and time.monotonic() < deadline:
