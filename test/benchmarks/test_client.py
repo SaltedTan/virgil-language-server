@@ -812,6 +812,54 @@ class SummaryTest(unittest.TestCase):
                 self.assertNotIn("_snapshot_generations", semantic)
 
 
+    def test_references_after_edit_needs_one_complete_analysis_only_after_a_partial_snapshot(self):
+        pinned = json.loads(bench.corpus.MANIFEST.read_text())
+        argv = ["bench-lsp.py", "--require-probes", "--cpu", "none", "--project", "small",
+                "--blocks", "1", "--operations", "1", "--warmups", "0"]
+        worker = ("parse_us", "verify_us", "collect_us", "query_us", "request_decode_us", "result_encode_us",
+                  "gc_count", "allocated_bytes", "heap_after_handle_bytes", "live_after_gc_bytes", "force_gc_us",
+                  "result_bytes")
+        server = ("capture_us", "prepare_us", "request_encode_us", "result_decode_us", "roundtrip_us", "gc_count",
+                  "allocated_bytes", "snapshot_bytes", "complete_us")
+
+        def analysis(complete=1, omit=None):
+            return ("".join(f"BENCH worker 3 {metric} 1\n" for metric in worker if metric != omit) +
+                    "".join(f"BENCH server 7 {metric} 1\n" for metric in server if metric != omit) +
+                    ("" if omit == "snapshot_complete" else f"BENCH server 7 snapshot_complete {complete}\n"))
+
+        def capture(complete_before, trace):
+            sample = {"scenario": "references_after_edit", "iteration": 0, "warmup": False, "latency_ms": 5.0,
+                      "complete_before": complete_before, "probes": bench.probes(trace)}
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "binary_info", return_value={}), \
+                    mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
+                    mock.patch.object(bench.corpus, "generate", return_value=pinned), \
+                    mock.patch.object(bench.Block, "run", lambda block: block.row["samples"].append(sample)), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()) as stderr:
+                bench.main()
+            return json.loads(stdout.getvalue()), stderr.getvalue()
+
+        result, stderr = capture(False, analysis())
+        self.assertIn("references_after_edit: median 5.000 ms", stderr)
+        # The flag is a raw probe: it has no summary row of its own.
+        metrics = {row["metric"] for row in result["summary"]}
+        self.assertIn("server.snapshot_bytes", metrics)
+        self.assertNotIn("server.snapshot_complete", metrics)
+        # After a complete snapshot, which a build before selections always has: no transaction.
+        result, _ = capture(True, "")
+        self.assertEqual([row["metric"] for row in result["summary"]], ["latency_ms"])
+        for complete_before, trace, problem in (
+                (True, analysis(), "unexpected analysis"),
+                (False, "", "missing/duplicate transaction probes"),
+                (False, analysis() + analysis(), "missing/duplicate transaction probes"),
+                (False, analysis(omit="roundtrip_us"), "missing/duplicate transaction probes"),
+                (False, analysis(omit="snapshot_complete"), "missing/duplicate transaction probes"),
+                (False, analysis(complete=0), "wasn't complete"),
+                (False, analysis() + "BENCH server 7 worker_start_us 1\n", "worker replacement")):
+            with self.subTest(complete_before=complete_before, problem=problem), \
+                    self.assertRaisesRegex(AssertionError, problem):
+                capture(complete_before, trace)
+
+
 class ResourceTest(unittest.TestCase):
     def sampler(self, *passes):
         reads = list(passes)
