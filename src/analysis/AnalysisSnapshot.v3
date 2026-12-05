@@ -33,10 +33,11 @@ class AnalysisSnapshot {
 	def stats: AnalysisSnapshotStats;
 	// True if the analysis collected occurrences; otherwise none are recorded.
 	def hasOccurrences: bool;
-	// True if the analysis's request selected no files (AnalysisWire.SELECT_FILES),
-	// so that it collected every file's occurrences if it collected any. A
-	// partial snapshot has occurrence data only for the paths that {fileIndex}
-	// finds. The snapshot's fixed charge covers this field.
+	// True unless the analysis's request selected files (AnalysisWire.SELECT_FILES)
+	// that leave out one of its distinct paths, so that it collected every
+	// file's occurrences if it collected any. A partial snapshot has
+	// occurrence data only for the paths that {fileIndex} finds. The
+	// snapshot's fixed charge covers this field.
 	def var complete = true;
 	// Every declaration named in the files that have occurrence data, every
 	// program file unless the snapshot is partial, or that an occurrence in
@@ -115,8 +116,8 @@ class AnalysisSnapshot {
 		return -1;
 	}
 
-	// Records that the analysis's request selected files, so that the
-	// snapshot is not complete.
+	// Records that the analysis's request selected files that leave out one
+	// of its distinct paths, so that the snapshot is not complete.
 	def recordSelection() {
 		complete = false;
 	}
