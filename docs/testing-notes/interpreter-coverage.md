@@ -162,7 +162,8 @@ component SubsetMain {
 ```
 
 ```sh
-$A -run -coverage='*' -output="$SCRATCH" "$SCRATCH/SubsetMain.v3" test/unit/JsonRpcJsonTest.v3 \
+$A -run -coverage='*' -output="$SCRATCH" "$SCRATCH/SubsetMain.v3" test/unit/UnitShards.v3 \
+  test/unit/JsonRpcJsonTest.v3 \
   src/protocol/JsonRpcJson.v3 vendor/virgil/lib/file/json/JsonParser.v3 \
   vendor/virgil/lib/util/*.v3 vendor/virgil/lib/test/*.v3 'JsonRpcJson:*'
 ```
@@ -198,7 +199,7 @@ The same command with a pattern that matches no test takes under 0.01 s, so the 
 
 The full report lists 151 methods, including library methods the tests call, 109 of them at 100%, and `JsonParser.new` appears twice, on lines 8 and 30.
 
-Every method of `JsonRpcJson` and `JsonRpcJsonParser` is listed, all at 100% except `96% JsonRpcJson.render`. The `DocumentUri` group also passes this way, in 0.01 s.
+Every method of `JsonRpcJson` and `JsonRpcJsonParser` is listed, all at 100% except `96% JsonRpcJson.render`. The `DocumentUri` group also passes this way, in 0.01 s. Include `test/unit/UnitShards.v3` with that group's sources as well.
 
 `ProjectExpansion` and `LspWorkspaceSymbols` can't be run this way: they need `HostOs` or the Aeneas adapter, which brings in `AnalysisSingleFileParser`.
 

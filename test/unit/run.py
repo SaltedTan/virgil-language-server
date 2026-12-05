@@ -16,7 +16,8 @@ every group.
 With patterns, the shards that the scan below finds matching tests in run
 with them, under `prepare.py BUILD --run` when that is one shard. Several
 run one after another, each after a line naming it, with the fixtures
-restricted around them all. Patterns that match no test run in every shard.
+restricted around them all. Patterns with no scanned match run in the first
+shard.
 Without patterns, each group runs in a process of its own, in its shard.
 Analyses in one process leave compiler state behind that makes every later one
 slower, so in a single process the late groups ran several times slower than
@@ -39,16 +40,16 @@ more than one slot, each group's output is printed whole once the group
 finishes.
 
 The executables have no option to list their tests, so the tests come from the
-names that the .v3 files next to this script register with T(...) or
-UnitShards.register(...). The run fails unless each shard's own count of all
+names that the .v3 files next to this script register with UnitShards.register
+or its T alias. The run fails unless each shard's own count of all
 its tests is that of its groups in the scan, each group's count in its shard
 is the scan's, and the shards together hold the scan's tests: a test the scan
 misses, a group in the wrong shard, a test that every shard drops, and a test
 registered around the filter with UnitTests.register, which every shard would
-hold, all fail it. A source that calls UnitTests.register fails it too. The
-two fixture directories that must be unreadable are restricted in every slot
-for the whole run and restored however it ends, as `prepare.py BUILD --run`
-does. Afterwards it lists the slowest tests.
+hold, all fail it. The runner also reports references to UnitTests.register
+outside the filter. The two fixture directories that must be unreadable are
+restricted in every slot for the whole run and restored however it ends, as
+`prepare.py BUILD --run` does. Afterwards it lists the slowest tests.
 """
 from contextlib import nullcontext
 import os
@@ -66,9 +67,17 @@ import time
 
 DIR = Path(__file__).resolve().parent
 PREPARE = DIR.parent / "fixtures" / "projects" / "prepare.py"
-REGISTRATION = re.compile(r'\b(?:T|register)\(\s*"([A-Za-z0-9_]+):([^"\\]*)"')
-# Registers a test in every shard, around UnitShards.register's filter.
-UNFILTERED = re.compile(r"\bUnitTests\s*\.\s*register")
+REGISTRATION = re.compile(
+    r"""
+      (?P<alias>\bdef[ \t]+T[ \t]*=[ \t]*UnitShards[ \t]*\.[ \t]*register[ \t]*;)
+    | (?:(?P<alias_call>(?<![\w.])T)|\bUnitShards[ \t]*\.[ \t]*register)
+      [ \t]*\([ \t]*"(?P<group>[A-Za-z0-9_]+):(?P<test>[^"\\\n]*)"
+    | (?P<bypass>\bUnitTests[ \t]*\.[ \t]*register\b)
+    | //[^\n]* | /\*[\s\S]*?\*/
+    | "(?:[^"\\\n]|\\.)*" | '(?:[^'\\\n]|\\.)*'
+    """,
+    re.VERBOSE,
+)
 FILTER = "UnitShards.v3"
 SCANNED = f"{DIR.parent.name}/{DIR.name}"
 HEADER = re.compile(rb"##>(\d+) unit tests")
@@ -101,26 +110,24 @@ class Children:
             process.kill()
 
 
-def groups():
-    """The groups that the sources register, in order of first registration,
-    each with the names of its tests."""
-    found = {}
-    for source in sorted(DIR.glob("*.v3")):
-        for match in REGISTRATION.finditer(source.read_text(encoding="utf-8")):
-            found.setdefault(match.group(1), []).append(f"{match.group(1)}:{match.group(2)}")
-    return found
-
-
-def unfiltered():
-    """Where the sources register a test around the shard filter."""
-    found = []
+def inventory():
+    """Test names by group in registration order, and references that bypass
+    the filter."""
+    groups = {}
+    bypasses = []
     for source in sorted(DIR.glob("*.v3")):
         if source.name == FILTER:
             continue
-        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
-            if UNFILTERED.search(line):
-                found.append(f"{SCANNED}/{source.name}:{number}")
-    return found
+        text = source.read_text(encoding="utf-8")
+        tokens = [match for match in REGISTRATION.finditer(text) if match.lastgroup]
+        has_alias = any(match["alias"] for match in tokens)
+        for match in tokens:
+            if match["bypass"]:
+                line = text.count("\n", 0, match.start()) + 1
+                bypasses.append(f"{SCANNED}/{source.name}:{line}")
+            elif (group := match["group"]) and (has_alias or not match["alias_call"]):
+                groups.setdefault(group, []).append(f"{group}:{match['test']}")
+    return groups, bypasses
 
 
 def shard(name, count):
@@ -131,9 +138,9 @@ def shard(name, count):
 
 def matches(pattern, name):
     """Whether {name} matches {pattern} as the executable's GlobMatcher
-    matches it: * matches any sequence and ? any one character."""
-    expression = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern)
-    return re.fullmatch(expression, name, re.DOTALL) is not None
+    matches it: * matches any sequence and ? any one byte."""
+    expression = re.escape(os.fsencode(pattern)).replace(rb"\*", b".*").replace(rb"\?", b".")
+    return re.fullmatch(expression, name.encode(), re.DOTALL) is not None
 
 
 def total(build, unit_tests, children):
@@ -303,12 +310,13 @@ def cpus():
 
 
 def selected(unit_tests, patterns):
-    """The shards that hold tests matching {patterns}: every shard if they
-    match none in the scan, or hold only options."""
+    """The shards that hold tests matching {patterns}, or the first shard
+    when the scan finds no matches."""
     globs = [pattern for pattern in patterns if not pattern.startswith("-")]
-    found = sorted({shard(name, len(unit_tests)) for tests in groups().values() for name in tests
+    groups, _ = inventory()
+    found = sorted({shard(name, len(unit_tests)) for tests in groups.values() for name in tests
                     if not globs or any(matches(pattern, name) for pattern in globs)})
-    return [unit_tests[index] for index in found] or list(unit_tests)
+    return [unit_tests[index] for index in found] or unit_tests[:1]
 
 
 def main(jobs, build, unit_tests, patterns, shuffle=False, seed=None):
@@ -368,7 +376,7 @@ def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
         expected.append(total(build, executable, children))
         if children.signum:
             return 0
-    tests = groups()
+    tests, bypasses = inventory()
     names = list(tests)
     active_seed = secrets.randbits(32) if shuffle else seed
     if active_seed is not None:
@@ -416,7 +424,8 @@ def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
             errors.append(f"{group.name}: exit status {group.status}")
         if group.count is not None and group.count != len(tests[group.name]):
             errors.append(f"{group.name}: {shown[group.shard]} has {group.count} tests in the group, "
-                          f"but the scan of {SCANNED} finds {len(tests[group.name])}")
+                          f"but the scan of {SCANNED} finds {len(tests[group.name])}. The group may be in "
+                          f"another shard because UnitShards.shard and {SCANNED}/run.py's shard() disagree")
     misplaced = False
     for index, executable in enumerate(shown):
         scanned = sum(len(tests[name]) for name in tests if shard(name, len(shown)) == index)
@@ -439,9 +448,8 @@ def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
     elif held < registered:
         errors.append(f"the shards hold {held} tests together, but the scan of {SCANNED} finds {registered}: "
                       f"every shard drops some")
-    for place in unfiltered():
-        errors.append(f"{place}: registers a test with UnitTests.register, around the shard filter, "
-                      f"so every shard holds it; use UnitShards.register")
+    for place in bypasses:
+        errors.append(f"{place}: names UnitTests.register. Tests must register through UnitShards.register")
 
     durations = sorted((d for group in runner.ran for d in group.durations), reverse=True)
     print(f"\nslowest {min(SLOWEST, len(durations))} unit tests:")

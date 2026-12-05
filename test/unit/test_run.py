@@ -626,6 +626,7 @@ class RunTest(_Fixture):
 # passes those of its tests that match an argument.
 SHARD_STAND_IN = """\
 #!/bin/sh
+export LC_ALL=C
 if [ "$#" = 1 ] && [ "$1" = '*' ]; then
     printf '##>%s unit tests\\n' {total}
     exec sleep 60
@@ -702,10 +703,23 @@ class ShardTest(_Fixture):
         self.assertEqual([f"unit tests: {self.shards[1]} Alpha:* Gamma:*", "##>1 unit tests"], lines[6:8])
         self.assert_restored()
 
-    def test_patterns_that_match_nothing_run_in_every_shard(self):
+    def test_question_mark_matches_one_byte_in_a_test_name(self):
+        (self.run_py.parent / "AlphaTest.v3").write_text(
+            'def T = UnitShards.register;\ndef x = T("Alpha:café", one);\n', encoding="utf-8",
+        )
+        self.shard_stand_ins(tests=("Alpha:café", "Gamma:one"), totals=(1, 1))
+        result = self.run_shards("Alpha:caf??", "Gamma:*")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual([["unit-tests-0", "Alpha:caf??", "Gamma:*"], ["unit-tests-1", "Alpha:caf??", "Gamma:*"]],
+                         self.logged())
+        self.assertIn("##+Alpha:café\n##-ok", result.stdout)
+        self.assert_restored()
+
+    def test_patterns_that_match_nothing_run_once(self):
         result = self.run_shards("Delta:*")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual(["unit-tests-0", "unit-tests-1"], [run[0] for run in self.logged()])
+        self.assertEqual([["unit-tests-0", "Delta:*"]], self.logged())
+        self.assertEqual("##>0 unit tests\n", result.stdout)
         self.assert_restored()
 
     def test_patterns_need_the_separator(self):
@@ -726,11 +740,32 @@ class ShardTest(_Fixture):
         self.assert_restored()
 
     def test_a_source_registering_around_the_filter_fails_the_run(self):
-        (self.run_py.parent / "DeltaTest.v3").write_text("def T = UnitTests.register;\n", encoding="utf-8")
+        (self.run_py.parent / "DeltaTest.v3").write_text(
+            'def T = UnitTests.register;\ndef x = T("Delta:one", one);\n'
+            'def one(t: Tester) {}\n', encoding="utf-8",
+        )
+        self.shard_stand_ins(tests=("Alpha:one Alpha:two Delta:one", "Gamma:one Delta:one"), totals=(3, 2))
         result = self.run_shards()
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
-        self.assertIn("error: test/unit/DeltaTest.v3:1: registers a test with UnitTests.register, around the "
-                      "shard filter, so every shard holds it; use UnitShards.register", result.stdout)
+        self.assertIn("error: the shards hold 5 tests together, but the scan of test/unit finds 3", result.stdout)
+        self.assertIn("error: test/unit/DeltaTest.v3:1: names UnitTests.register. "
+                      "Tests must register through UnitShards.register", result.stdout)
+        self.assert_restored()
+
+    def test_unrelated_calls_and_comments_do_not_count_as_registrations(self):
+        (self.run_py.parent / "OtherTest.v3").write_text(
+            'component Other { def register(name: string, func: Tester -> ()) {} }\n'
+            'def T = Other.register; // def T = UnitShards.register;\n'
+            'def x = Other.register("Gamma:extra", one);\n'
+            'def y = T("Alpha:extra", one);\n'
+            '// UnitTests.register("Gamma:commented", one);\n'
+            '/* UnitTests.register("Gamma:commented", one); */\n'
+            'def text = "UnitTests.register";\n'
+            'def one(t: Tester) {}\n', encoding="utf-8",
+        )
+        result = self.run_shards()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("unit tests: 3 passed, 0 failed, in 2 groups", result.stdout)
         self.assert_restored()
 
     def test_a_test_every_shard_drops_fails_the_run(self):
@@ -753,6 +788,19 @@ class ShardTest(_Fixture):
         self.assertIn(f"error: {self.shards[0]} has 3 tests, but the scan of test/unit finds 2", result.stdout)
         self.assertIn("error: the shards hold 3 tests together, as many as the scan finds, but not in the shards "
                       "that test/unit/run.py computes: UnitShards.shard and its shard() must agree", result.stdout)
+        self.assert_restored()
+
+    def test_swapped_groups_report_a_hash_disagreement_with_equal_shard_totals(self):
+        (self.run_py.parent / "AlphaTest.v3").write_text(
+            'def x = UnitShards.register("Alpha:one", one);\n', encoding="utf-8",
+        )
+        self.shard_stand_ins(tests=("Gamma:one", "Alpha:one"), totals=(1, 1))
+        result = self.run_shards()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for group, executable in zip(("Alpha", "Gamma"), self.shards):
+            self.assertIn(f"error: {group}: {executable} has 0 tests in the group, "
+                          "but the scan of test/unit finds 1. The group may be in another shard because "
+                          "UnitShards.shard and test/unit/run.py's shard() disagree", result.stdout)
         self.assert_restored()
 
 
