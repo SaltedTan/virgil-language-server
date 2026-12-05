@@ -6,6 +6,9 @@ import contextlib
 import sys
 from unittest import mock
 
+# Every worker's start time in clock ticks, unless a test says otherwise.
+START = 4321
+
 
 def fake_mover(bench, *outputs):
     mover = bench.WorkerCpu.__new__(bench.WorkerCpu)
@@ -13,13 +16,14 @@ def fake_mover(bench, *outputs):
     mover.info = {"requested": 14, "sessions": 0, "workers_moved": 0, "moved_at_end": 0, "problems": []}
     lines = iter(outputs)
     mover.lines = lambda: next(lines, [])
+    mover.start_ticks = lambda pid, server: START
     mover.close = lambda: None
     return mover
 
 
 @contextlib.contextmanager
 def worker_capture(bench, script, output, final_cpu, cpu_before_move_ns, *args):
-    mover = fake_mover(bench, [], [f"moved 5 7 1 {cpu_before_move_ns}"])
+    mover = fake_mover(bench, [], [f"moved 5 7 {START} 1 {cpu_before_move_ns}"])
     affinity = {"effective": [12]}
     with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch.object(sys, "argv", [script, "--smoke", "--cpu", "12",

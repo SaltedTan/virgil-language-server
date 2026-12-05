@@ -51,7 +51,14 @@ were still pending when this wait began or were first seen during it. The JSON
 records the helper next to `host.affinity` as
 `host.worker_affinity`: the requested CPU, the method, the helper's PID and
 affinity, and the run's totals. Each session's record has its moves under
-`worker_cpu`. For each successful move, `cpu_before_move_ns` starts with the
+`worker_cpu`. Each move names its worker by PID (`worker`) and start time
+(`start_ticks`, field 22 of `/proc/PID/stat`, in clock ticks after boot), so
+a replacement that reuses an earlier worker's PID is another worker, with its
+own move and its own count in the totals. A `gone` move has a null
+`start_ticks` when the worker exited before the helper could read its start
+time. Captures made before
+[#647](https://github.com/SaltedTan/virgil-language-server/issues/647) have no
+`start_ticks`. For each successful move, `cpu_before_move_ns` starts with the
 main thread's accounted CPU time from `/proc/PID/schedstat`, read just before
 the helper moves it. The sample excludes CPU time the worker can accrue on the
 destination while the helper waits for `sched_setaffinity` to return. The
@@ -71,6 +78,9 @@ The final process listing (`resources` in bench-lsp, `final_resources` in
 tolerance and memory soak) has each process's `cpus_allowed`. The run fails
 if a worker seen by the client or helper, reported in the server's retirement
 or failure logs, or reported by a `BENCH=1` start probe wasn't moved.
+The client's final wait compares PIDs and start times with the helper's reports.
+The logs, the probes, and the process listings give only PIDs, which a move of
+any worker with that PID satisfies.
 It also fails if a move's `cpu_before_move_ns` exceeds 5 ms, if a worker is on
 another CPU at the end of its session, or if its sampled affinity is off target
 both before and after an accounted CPU-time reading above 5 ms. The limit also

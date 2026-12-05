@@ -315,7 +315,7 @@ class ObservationTest(unittest.TestCase):
         run = soak.Soak.__new__(soak.Soak)
         run.s, run.result, run.findings = Mock(proc=Mock(pid=5)), {}, []
         run.owned, run.cleanup = {7: 1}, Mock()
-        run.mover = fake_mover(soak.bench, ["moved 5 7 1 1000000"])
+        run.mover = fake_mover(soak.bench, ["moved 5 7 4321 1 1000000"])
         now_us = 0
         rows = {5: ("server", 1, 1), 7: ("worker", 1, 1)}
         trees = iter([rows, None, rows, rows, rows])
