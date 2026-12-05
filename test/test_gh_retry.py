@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+# Copyright 2026 The Virgil Language Server Authors.
+# SPDX-License-Identifier: Apache-2.0
+"""Check scripts/gh-retry.sh with a stand-in gh first on PATH.
+
+The stand-in gh counts its calls and answers the Nth one from files in a state
+directory: status-N, stdout-N, and stderr-N. It records the arguments of each
+call as JSON in args-N.json. GH_RETRY_DELAYS is "0 0", and TMPDIR points at an
+empty directory so a temporary file left behind is visible.
+"""
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "gh-retry.sh"
+
+FAKE_GH = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import json
+    import os
+    from pathlib import Path
+    import sys
+
+    state = Path(os.environ["FAKE_GH_STATE"])
+    counter = state / "counter"
+    try:
+        attempt = int(counter.read_text()) + 1
+    except FileNotFoundError:
+        attempt = 1
+    counter.write_text(str(attempt))
+    (state / f"args-{attempt}.json").write_text(json.dumps(sys.argv[1:]))
+
+    def write(stream, name):
+        path = state / name
+        if path.exists():
+            stream.buffer.write(path.read_bytes())
+            stream.buffer.flush()
+
+    write(sys.stdout, f"stdout-{attempt}")
+    write(sys.stderr, f"stderr-{attempt}")
+    status = state / f"status-{attempt}"
+    sys.exit(int(status.read_text()) if status.exists() else 0)
+""")
+
+
+class GhRetryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="gh-retry-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.bin = self.root / "bin"
+        self.state = self.root / "state"
+        self.tmpdir = self.root / "tmp"
+        for directory in (self.bin, self.state, self.tmpdir):
+            directory.mkdir()
+        gh = self.bin / "gh"
+        gh.write_text(FAKE_GH)
+        gh.chmod(gh.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    def reset(self):
+        for path in self.state.iterdir():
+            path.unlink()
+
+    def respond(self, attempt, status=0, stdout=b"", stderr=b""):
+        (self.state / f"status-{attempt}").write_text(str(status))
+        (self.state / f"stdout-{attempt}").write_bytes(stdout)
+        (self.state / f"stderr-{attempt}").write_bytes(stderr)
+
+    def calls(self):
+        counter = self.state / "counter"
+        return int(counter.read_text()) if counter.exists() else 0
+
+    def arguments(self, attempt):
+        return json.loads((self.state / f"args-{attempt}.json").read_text())
+
+    def run_script(self, *args, env=None):
+        environment = os.environ.copy()
+        environment["PATH"] = f"{self.bin}{os.pathsep}{environment.get('PATH', '')}"
+        environment["FAKE_GH_STATE"] = str(self.state)
+        environment["GH_RETRY_DELAYS"] = "0 0"
+        environment["TMPDIR"] = str(self.tmpdir)
+        if env:
+            environment.update(env)
+        return subprocess.run([str(SCRIPT), *args], env=environment,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def retry_lines(self, stderr):
+        return [line for line in stderr.splitlines() if line.startswith(b"gh-retry:")]
+
+    def test_success_on_first_attempt_passes_output_through_byte_for_byte(self):
+        for output in (b"one\ntwo\n", b"no final line end", b"\x00\xff\r\nbytes"):
+            with self.subTest(output=output):
+                self.reset()
+                self.respond(1, stdout=output)
+                result = self.run_script("run", "list")
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(output, result.stdout)
+                self.assertEqual(b"", result.stderr)
+                self.assertEqual(1, self.calls())
+
+    def test_empty_output_is_passed_through(self):
+        self.respond(1, stdout=b"")
+        result = self.run_script("run", "list")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(b"", result.stdout)
+        self.assertEqual(1, self.calls())
+
+    def test_failure_then_success_keeps_only_the_successful_output(self):
+        self.respond(1, 1, b"partial page\n", b"gh: Server Error (HTTP 502)\n")
+        self.respond(2, 0, b"whole page\n")
+        result = self.run_script("api", "repos/o/r/actions/runs/1/jobs")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(b"whole page\n", result.stdout)
+        self.assertNotIn(b"partial", result.stdout)
+        self.assertEqual(2, self.calls())
+        self.assertIn(b"gh: Server Error (HTTP 502)\n", result.stderr)
+        lines = self.retry_lines(result.stderr)
+        self.assertEqual(1, len(lines))
+        self.assertIn(b"attempt 1", lines[0])
+        self.assertIn(b"exit status 1", lines[0])
+
+    def test_success_on_third_attempt_returns_the_third_output(self):
+        self.respond(1, 1, b"first\n")
+        self.respond(2, 1, b"second\n")
+        self.respond(3, 0, b"third\n")
+        result = self.run_script("api", "x")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(b"third\n", result.stdout)
+        self.assertEqual(3, self.calls())
+        self.assertEqual(2, len(self.retry_lines(result.stderr)))
+
+    def test_three_failures_return_the_last_status_and_no_output(self):
+        for attempt, status, output in ((1, 7, b"first\n"), (2, 23, b"second\n"),
+                                        (3, 42, b"third\n")):
+            self.respond(attempt, status, output)
+        result = self.run_script("api", "x")
+        self.assertEqual(42, result.returncode)
+        self.assertEqual(b"", result.stdout)
+        self.assertEqual(3, self.calls())
+        lines = self.retry_lines(result.stderr)
+        self.assertEqual(2, len(lines))
+        self.assertIn(b"attempt 1", lines[0])
+        self.assertIn(b"7", lines[0])
+        self.assertIn(b"attempt 2", lines[1])
+        self.assertIn(b"23", lines[1])
+        self.assertEqual([], list(self.tmpdir.iterdir()))
+
+    def test_arguments_reach_gh_unchanged(self):
+        arguments = ["api", "repos/o/r/issues?state=open&per_page=100",
+                     "with space", 'double"quote', "single'quote", "a >= b",
+                     "wild*card", "--jq", '.items[] | select(.name >= "x")']
+        self.respond(1, stdout=b"[]\n")
+        result = self.run_script(*arguments)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(1, self.calls())
+        self.assertEqual(arguments, self.arguments(1))
+
+    def test_gh_standard_error_reaches_the_caller(self):
+        self.respond(1, stdout=b"json\n", stderr=b"gh: a warning\nsecond line\n")
+        result = self.run_script("run", "list")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(b"json\n", result.stdout)
+        self.assertEqual(b"gh: a warning\nsecond line\n", result.stderr)
+
+    def test_no_arguments_exits_2_with_a_usage_line(self):
+        result = self.run_script()
+        self.assertEqual(2, result.returncode)
+        self.assertIn(b"usage:", result.stderr)
+        self.assertEqual(0, self.calls())
+        self.assertEqual([], list(self.tmpdir.iterdir()))
+
+    def test_no_temporary_file_is_left_behind(self):
+        self.respond(1, 1, b"partial\n")
+        self.respond(2, 0, b"ok\n")
+        result = self.run_script("api", "x")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([], list(self.tmpdir.iterdir()))
+
+    def test_script_is_executable(self):
+        self.assertTrue(SCRIPT.is_file(), f"{SCRIPT} missing")
+        self.assertTrue(SCRIPT.stat().st_mode & 0o111, f"{SCRIPT} not executable")
+
+
+if __name__ == "__main__":
+    unittest.main()

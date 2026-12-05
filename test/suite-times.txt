@@ -29,6 +29,7 @@
      0.5 s  python3 test/benchmarks/test_client.py
      0.5 s  python3 test/benchmarks/test_tolerance.py
      0.4 s  test/cli/run.sh build/virgil-lsp basics stdio
+     0.4 s  python3 test/test_gh_retry.py
      0.3 s  python3 scripts/bench-lsp.py --smoke --exe build/virgil-lsp --output /dev/null
      0.3 s  python3 test/protocol/out_of_sync_edits.py build/virgil-lsp
      0.3 s  python3 test/protocol/test_reply_shapes.py

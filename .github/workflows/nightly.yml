@@ -334,13 +334,13 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -o pipefail
-          runs=$(gh run list --repo "$REPO" --workflow ci.yml --event pull_request \
+          runs=$(scripts/gh-retry.sh run list --repo "$REPO" --workflow ci.yml --event pull_request \
             --status completed --limit 30 --json databaseId --jq '.[].databaseId')
           jobs_file="$RUNNER_TEMP/ci-runs.json"
           : > "$jobs_file"
           count=0
           for run in $runs; do
-            gh api "repos/$REPO/actions/runs/$run/jobs?filter=all&per_page=100" >> "$jobs_file"
+            scripts/gh-retry.sh api "repos/$REPO/actions/runs/$run/jobs?filter=all&per_page=100" >> "$jobs_file"
             count=$((count + 1))
           done
           echo "Fetched $count PR runs of ci.yml."
@@ -359,8 +359,9 @@ jobs:
       # Counts #205 Extension Host relaunches across recent completed runs and
       # fails if the relaunch rate exceeds 2%. Only fetches annotations for
       # Extension Host, "JVM archive and VSIX", and Remote-SSH test jobs to
-      # stay well within the Check Runs API rate limit. A failed fetch fails
-      # the step. See scripts/check-vscode-relaunch-rate.py.
+      # stay well within the Check Runs API rate limit. Each read-only API
+      # call is tried up to three times; a fetch that still fails fails the
+      # step. See scripts/check-vscode-relaunch-rate.py.
       - name: Count Extension Host relaunches (#205) and gate on the rate
         id: relaunch
         env:
@@ -378,11 +379,11 @@ jobs:
               ci.yml) limit=100 ;;
               *) limit=30 ;;
             esac
-            run_ids=$(gh run list --repo "$REPO" --workflow "$workflow" --status completed \
+            run_ids=$(scripts/gh-retry.sh run list --repo "$REPO" --workflow "$workflow" --status completed \
               --created ">=$cutoff" --limit "$limit" --json databaseId --jq '.[].databaseId')
             for run_id in $run_ids; do
               total_runs=$((total_runs + 1))
-              gh api "repos/$REPO/actions/runs/$run_id/jobs?filter=all&per_page=100" --paginate \
+              scripts/gh-retry.sh api "repos/$REPO/actions/runs/$run_id/jobs?filter=all&per_page=100" --paginate \
                 --jq '.jobs[] | select((.name | contains("Extension Host") or contains("JVM archive and VSIX") or contains("Remote-SSH test")) and .status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped") | @json' \
                 >> "$jobs_file"
             done
@@ -394,7 +395,7 @@ jobs:
             [ -n "$job_line" ] || continue
             job_id=$(printf '%s' "$job_line" | python3 -c 'import json, sys; print(json.loads(sys.stdin.read()).get("id") or "")')
             [ -n "$job_id" ] || continue
-            annotations=$(gh api "repos/$REPO/check-runs/$job_id/annotations?per_page=100" --paginate)
+            annotations=$(scripts/gh-retry.sh api "repos/$REPO/check-runs/$job_id/annotations?per_page=100" --paginate)
             python3 - "$job_line" "$annotations" >> "$records" <<'PY'
           import json, sys
           job = json.loads(sys.argv[1])
