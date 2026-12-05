@@ -171,6 +171,12 @@ Which extension owns semantic coloring is still for the two maintainers to agree
 
 No CI job repeats this test, since CI downloads no other extension. To repeat it, package both extensions, install them as above, and run **Developer: Inspect Editor Tokens and Scopes** on a name, which shows its semantic token type, or compare the legends as the test did.
 
+### With the Marketplace extension ahuoguo.virgil installed
+
+The Visual Studio Marketplace has another Virgil extension, [`ahuoguo.virgil`](https://marketplace.visualstudio.com/items?itemName=ahuoguo.virgil) ("Syntax highlighting for Virgil", version 0.0.2, last updated on 2024-08-03). It is not `titzer.virgil`, which the section above covers.
+
+A test with the 1.0.0-rc.1 release's VSIX on macOS, with both extensions installed, found that `ahuoguo.virgil` failed to activate, with an error about a missing tree-sitter module, and that this extension's grammar, semantic tokens, and server features worked. `virgil.semanticTokens` at `auto` defers only to `titzer.virgil`, so this extension still sends semantic tokens with `ahuoguo.virgil` installed. To avoid the other extension's activation error, disable it for the workspace: in the Extensions view, choose **Disable (Workspace)** from its gear menu. No CI job repeats this test either.
+
 ## Development
 
 ```sh
