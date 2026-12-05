@@ -6,7 +6,7 @@
 // In the texts below, "$" marks the query's offset and is removed; a member's
 // name usually follows it, so that the fixture verifies. A candidate renders
 // as its name and level, and "(truncated)" ends a capped answer.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisMembers:classes", test_classes),
 	T("AnalysisMembers:inheritance_and_privacy", test_inheritance_and_privacy),

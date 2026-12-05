@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 def X = [
-	UnitTests.register("LspInlayHints:target_identity_once", target_identity_once),
+	UnitShards.register("LspInlayHints:target_identity_once", target_identity_once),
 	()
 ];
 def MAIN = "test/fixtures/analysis/inlay-hints/cross-file/Main.v3";

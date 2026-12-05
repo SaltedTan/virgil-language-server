@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [T("ParseableTextCache:lru_and_metadata", test_lru),
 	T("ParseableTextCache:context_and_membership", test_lifetime), ()];
 def context() -> ProjectContext { return ProjectContext.new(ProjectRevision.new("file:///project.json", 1), null); }

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 def X = [
-	UnitTests.register("AnalysisTypeTargets:checkpoints", checkpoints),
-	UnitTests.register("AnalysisTypeTargets:malformed", malformed),
-	UnitTests.register("AnalysisTypeTargets:merged_names", merged_names),
-	UnitTests.register("AnalysisTypeTargets:record_writer", record_writer),
+	UnitShards.register("AnalysisTypeTargets:checkpoints", checkpoints),
+	UnitShards.register("AnalysisTypeTargets:malformed", malformed),
+	UnitShards.register("AnalysisTypeTargets:merged_names", merged_names),
+	UnitShards.register("AnalysisTypeTargets:record_writer", record_writer),
 	()
 ];
 def base(count: int, site: bool) -> DataWriter {

@@ -3,7 +3,7 @@
 
 // Drive the real worker explicitly: a document mutation happens after begin
 // and before any worker result can be accepted, without timing-dependent sleeps.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisDocumentVersions:pending_change", test_pending_change),
 	T("AnalysisDocumentVersions:version_only", test_version_only),

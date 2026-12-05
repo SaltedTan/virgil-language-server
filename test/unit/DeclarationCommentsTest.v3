@@ -6,7 +6,7 @@
 // (AnalysisDeclarationComments), read back from the text
 // (DeclarationComments.text), which must give what the old parse at each
 // request did (reference).
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("DeclarationComments:adjacent", test_adjacent),
 	T("DeclarationComments:modifiers", test_modifiers),

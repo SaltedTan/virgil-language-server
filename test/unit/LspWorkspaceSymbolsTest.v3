@@ -7,7 +7,7 @@
 // own sources and shared/ and lib/ as dependencies; project two has two/ and
 // shared/ among its own. So shared/ is two's own source, and lib/ is only a
 // dependency.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspWorkspaceSymbols:matching_and_ranking", test_matching_and_ranking),
 	T("LspWorkspaceSymbols:kinds", test_kinds),

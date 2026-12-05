@@ -4,7 +4,7 @@
 // The cursor scanner, its context classification, the keyword table, and
 // textDocument/completion. In the texts below, "$" marks the cursor and is
 // removed before scanning.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspCompletion:comments", test_comments),
 	T("LspCompletion:strings", test_strings),

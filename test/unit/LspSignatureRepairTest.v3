@@ -10,7 +10,7 @@
 // is removed before they are sent. LspSignatureHelpTest covers the replies
 // from snapshots, where the document parses, and AnalysisCallQueryTest the
 // query itself.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspSignatureRepair:incomplete_calls", test_incomplete_calls),
 	T("LspSignatureRepair:number_calls", test_number_calls),

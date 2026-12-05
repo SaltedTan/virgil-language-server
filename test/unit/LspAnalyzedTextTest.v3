@@ -4,7 +4,7 @@
 // Reading a retained snapshot's sources again with the real worker. The
 // project-fixtures/analyzed-text directory is the build's own copy, so each
 // session rewrites its sources before the project is loaded.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspAnalyzedText:provenance_charge", test_provenance_charge),
 	T("LspAnalyzedText:overlays", test_overlays),

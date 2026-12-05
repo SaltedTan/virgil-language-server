@@ -9,7 +9,7 @@
 // definition and hover, which LspDefinitionTest covers in full; these tests
 // cover the call and parameter it selects, what it shows, and that it takes
 // part in the shared rules.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspSignatureHelp:cursor_boundaries", test_cursor_boundaries),
 	T("LspSignatureHelp:comments_between_arguments", test_comments_between_arguments),

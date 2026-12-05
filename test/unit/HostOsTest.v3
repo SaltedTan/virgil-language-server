@@ -4,7 +4,7 @@
 // The thread CPU time and context-switch readings the worker's collection
 // probes use (one per target, see src/os/<target>/HostOs.v3), and the delta
 // and validity logic that turns two readings into the reported fields.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("HostOs:thread_metrics", test_thread_metrics),
 	T("GcCpu:deltas", test_gc_cpu_deltas),

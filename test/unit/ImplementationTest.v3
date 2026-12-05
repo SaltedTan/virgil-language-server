@@ -6,7 +6,7 @@
 // selects a declaration as references do: a use's target, or else the
 // declaration whose name is at the offset. The fixtures put non-ASCII text
 // before their targets, so byte offsets differ from characters.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("Implementation:classes", classes),
 	T("Implementation:methods", methods),

@@ -8,7 +8,7 @@
 // edited program's analysis must bind the same uses, so the reverse rename
 // passes its own preflight and edits the same tokens. LspPrepareRenameTest
 // covers eligibility, which rename shares, in full.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("LspRename:locals_and_parameters", test_locals_and_parameters),
 	T("LspRename:fields_and_methods", test_fields_and_methods),

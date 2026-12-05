@@ -9,7 +9,7 @@
 // first (AnalysisTables.probes) grow about linearly from n keys to 2n, as
 // they would not if the keys collided. The key stays the fixed one that
 // tests start with, apart from the test that changes it.
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("AnalysisTables:reserved_indexes", test_reserved_indexes),
 	T("AnalysisTables:reserved_strings", test_reserved_strings),

@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("DocumentStore:overlay_precedence", test_store_overlay_precedence),
 	T("DocumentStore:wsl_overlay_and_disk_fallback", test_store_wsl_overlay_and_disk_fallback),

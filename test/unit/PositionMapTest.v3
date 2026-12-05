@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-def T = UnitTests.register;
+def T = UnitShards.register;
 def X = [
 	T("PositionMap:empty_document", test_empty_document),
 	T("PositionMap:lf_lines", test_lf_lines),
