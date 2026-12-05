@@ -11,6 +11,57 @@ vim.api.nvim_create_autocmd("FileType", {
   callback = function(args) vim.bo[args.buf].expandtab = false end,
 })
 
+-- Neovim asks for inlay hints when it sends changes with hints enabled.
+-- Pause them while typing to reduce requests that bypass the analysis debounce.
+-- To keep hints in Insert mode, delete this block through ModeChanged.
+local paused_hints = {}
+local hints_group = vim.api.nvim_create_augroup("virgil_lsp_insert_hints", { clear = true })
+
+local function pause_hints(buf)
+  if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype == "virgil"
+    and vim.lsp.inlay_hint.is_enabled({ bufnr = buf }) then
+    paused_hints[buf] = true
+    vim.lsp.inlay_hint.enable(false, { bufnr = buf })
+  end
+end
+
+local function pause_during_insert(buf)
+  local mode = vim.api.nvim_get_mode().mode
+  if mode:match("^[iR]") or mode:match("^ni") then pause_hints(buf) end
+end
+
+vim.api.nvim_create_autocmd("InsertEnter", {
+  group = hints_group,
+  callback = function(args) pause_hints(args.buf) end,
+})
+vim.api.nvim_create_autocmd("BufEnter", {
+  group = hints_group,
+  callback = function(args) pause_during_insert(args.buf) end,
+})
+vim.api.nvim_create_autocmd("LspAttach", {
+  group = hints_group,
+  callback = function(args)
+    -- Wait until Snacks' scheduled callback has enabled LazyVim's hints.
+    vim.schedule(function()
+      vim.schedule(function() pause_during_insert(args.buf) end)
+    end)
+  end,
+})
+vim.api.nvim_create_autocmd("ModeChanged", {
+  group = hints_group,
+  pattern = { "*:n", "*:nt" },
+  callback = function()
+    vim.schedule(function()
+      local mode = vim.api.nvim_get_mode().mode
+      if mode ~= "n" and mode ~= "nt" then return end
+      for buf in pairs(paused_hints) do
+        paused_hints[buf] = nil
+        if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
+      end
+    end)
+  end,
+})
+
 local root_markers = { ".virgil-lsp.json", "DEPS", ".git" }
 
 return {
