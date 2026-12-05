@@ -179,7 +179,6 @@ class WorkerCpu:
     HELPER = ROOT / "scripts/bench-worker-cpu.py"
     METHOD = ("sched_setaffinity on every worker thread, by scripts/bench-worker-cpu.py on the worker CPU "
               "at nice 19, polling the servers' children in /proc about every millisecond")
-    start_ticks = staticmethod(worker_affinity.start_ticks)
 
     def __init__(self, cpu, executables, timeout=10):
         self.cpu, self.offset, self.moves, self.late = cpu, 0, collections.defaultdict(list), {}
@@ -237,7 +236,7 @@ class WorkerCpu:
         while True:
             self.collect()
             reported = {worker_key(move) for move in self.moves.get(server, ())}
-            workers = {(pid, self.start_ticks(pid, server))
+            workers = {(pid, worker_affinity.start_ticks(pid, server))
                        for pid, (role, _, _) in (process_tree(server) or {}).items() if role == "worker"}
             workers = {worker for worker in workers if worker[1] is not None}
             late.update(workers - reported)

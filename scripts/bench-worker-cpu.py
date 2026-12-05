@@ -22,9 +22,9 @@ It writes `ready CPUS` once pinned, then one line per worker:
     failed SERVER WORKER START ERROR
 
 START is `-` in a `gone` line when the worker exited before its start time
-could be read and the helper has no retained report for that PID. If the
-helper reads a different start time after moving the threads, it reports
-failure for the original start time.
+could be read and the helper has no retained report for that PID from the
+same server. If the helper reads a different start time after moving the
+threads, it reports failure for the original start time.
 
 It exits when its standard input closes, which happens when the client
 closes it or exits. It runs on the worker's CPU, never the client's, and
@@ -100,8 +100,8 @@ class Mover:
         self.readlink, self.cpu_time, self.start = readlink, cpu_time, start
         self.preemptions, self.clock = preemptions, clock
         self.write = write or (lambda line: (sys.stdout.write(line + "\n"), sys.stdout.flush()))
-        # (PID, start time) of the workers already handled, among the servers'
-        # current children. A later process that reuses a PID has another
+        # (Server PID, worker PID, start time) of each server's current workers
+        # already handled. A later process that reuses a worker PID has another
         # start time, so it is moved too, even if no poll saw the PID free.
         self.done = set()
 
@@ -118,11 +118,13 @@ class Mover:
             for worker in self.children(server):
                 start = self.start(worker, server)
                 if start is None:
-                    previous = {key for key in self.done if key[0] == worker}
+                    # A stale listing and a replacement that already exited look
+                    # the same without a start time, so credit the earlier report.
+                    previous = {key for key in self.done if key[0] == server and key[1] == worker}
                     if previous:
                         live.update(previous)
                         continue
-                key = (worker, start)
+                key = (server, worker, start)
                 live.add(key)
                 if key not in self.done:
                     self.done.add(key)

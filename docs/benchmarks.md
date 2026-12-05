@@ -56,10 +56,11 @@ affinity, and the run's totals. Each session's record has its moves under
 a replacement that reuses an earlier worker's PID is another worker, with its
 own move and its own count in the totals. A `gone` move has a null
 `start_ticks` when the worker exited before the helper could read its start
-time and the helper has no retained report for that PID. If the PID is still
-listed after a report and its start time is unreadable, the helper keeps the
-earlier report. A different start time read after moving the threads produces
-a failed move for the original start time. Captures made before
+time and the helper has no retained report for that PID from the same server.
+If the server still lists the PID after a report and its start time is
+unreadable, the helper keeps the earlier report. A different start time read
+after moving the threads produces a failed move for the original start time.
+Captures made before
 [#647](https://github.com/SaltedTan/virgil-language-server/issues/647) have no
 `start_ticks`. For each successful move, `cpu_before_move_ns` starts with the
 main thread's accounted CPU time from `/proc/PID/schedstat`, read just before

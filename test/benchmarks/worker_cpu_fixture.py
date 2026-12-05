@@ -16,7 +16,6 @@ def fake_mover(bench, *outputs):
     mover.info = {"requested": 14, "sessions": 0, "workers_moved": 0, "moved_at_end": 0, "problems": []}
     lines = iter(outputs)
     mover.lines = lambda: next(lines, [])
-    mover.start_ticks = lambda pid, server: START
     mover.close = lambda: None
     return mover
 
@@ -32,6 +31,7 @@ def worker_capture(bench, script, output, final_cpu, cpu_before_move_ns, *args):
                 (bench, "worker_cpu_problem", None), (bench, "pin_cpu", affinity),
                 (bench, "WorkerCpu", mover), (bench, "binary_info", {}), (bench.corpus, "git_revision", "revision"),
                 (bench, "process_tree", {5: ("server", 1, 1), 7: ("worker", 1, 1)}),
+                (bench.worker_affinity, "start_ticks", START),
                 (bench, "logs", "BENCH server 1 worker_pid 7\n")):
             stack.enter_context(mock.patch.object(obj, name, return_value=value))
         stack.enter_context(mock.patch.object(bench, "allowed_cpus", side_effect={5: [12], 7: [final_cpu]}.get))

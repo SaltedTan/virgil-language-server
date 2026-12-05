@@ -681,6 +681,18 @@ class WorkerCpuTest(unittest.TestCase):
         self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000", "moved 200 300 2000 1 1000000"])
         self.assertEqual(proc.moved, [(300, {14}), (300, {14})])
 
+    def test_mover_keeps_worker_reports_separate_by_server(self):
+        proc = FakeProc({100: [200], 200: [300]}, {300: [300]}, {200: "/server", 201: "/server"})
+        starts = {(300, 200): 1000, (300, 201): None}
+        move = proc.mover(start=lambda pid, parent: starts[pid, parent])
+        move.poll()
+
+        proc.children[100].append(201)
+        proc.children[201] = [300]
+        move.poll()
+        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000", "gone 201 300 -"])
+        self.assertEqual(proc.moved, [(300, {14})])
+
     def test_mover_checks_worker_identity_after_moving_all_threads(self):
         moved = "moved 200 300 1000 2 1000000"
         for final_start, report in ((1000, moved), (None, moved),
@@ -918,7 +930,8 @@ class WorkerCpuTest(unittest.TestCase):
                     "moves": [{"status": "moved", "worker": 7, "start_ticks": START, "threads": 1,
                                "cpu_before_move_ns": used}]})
 
-    def test_settle_gives_up_on_a_worker_the_helper_never_reports(self):
+    @mock.patch.object(bench.worker_affinity, "start_ticks", return_value=START)
+    def test_settle_gives_up_on_a_worker_the_helper_never_reports(self, _start_ticks):
         move = fake_mover(bench, ["moved 5 7 4321 1 1000000"])
         with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}):
             move.settle(5)  # Already reported: no wait.
@@ -931,11 +944,11 @@ class WorkerCpuTest(unittest.TestCase):
         self.assertEqual((record["moved_at_end"], record["problems"]), (0, [("workers that weren't moved", [8])]))
         self.assertEqual(move.info["problems"], [{"server": 5, "problem": ("workers that weren't moved", [8])}])
 
-    def test_session_keeps_each_lifetime_of_a_reused_pid(self):
+    @mock.patch.object(bench.worker_affinity, "start_ticks", return_value=2000)
+    def test_session_keeps_each_lifetime_of_a_reused_pid(self, _start_ticks):
         # Two workers with PID 7 and different start times (#647) are two
         # moves, and a move of the first doesn't satisfy the second.
         move = fake_mover(bench, ["moved 5 7 1000 1 1000000", "moved 5 7 2000 1 1000000"])
-        move.start_ticks = lambda pid, server: 2000
         with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}):
             move.settle(5)
         record = move.session(5, logged=[7])
@@ -943,7 +956,6 @@ class WorkerCpuTest(unittest.TestCase):
         self.assertEqual([m["start_ticks"] for m in record["moves"]], [1000, 2000])
         self.assertEqual(move.info["workers_moved"], 2)
         move = fake_mover(bench, ["moved 5 7 1000 1 1000000"])
-        move.start_ticks = lambda pid, server: 2000
         with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}):
             move.settle(5, timeout=0.01)
         record = move.session(5, [{"role": "worker", "pid": 7, "cpus_allowed": [14]}], logged=[7])
