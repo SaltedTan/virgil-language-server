@@ -749,14 +749,7 @@ class Block:
             raise
 
     def editor_session(self, iteration):
-        """Replay the recorded Neovim pattern while typing fixed text.
-
-        A didChange carries the whole text and is sent at once after 150 ms
-        without one, or held and sent 150 ms after the last; a request first
-        sends a held change. An inlay hint follows every change unless hints
-        are hidden in Insert mode, completion follows identifier keys for the
-        current word, and semantic tokens start 200 ms after the last change.
-        """
+        """Replay the typing pattern described in docs/benchmarks.md#editor-session."""
         self.restore()
         inputs = editor_session_input(self.row["project"], self.p, self.text)
         typed, prefix, suffix = inputs["typed"], inputs["prefix"], inputs["suffix"]
@@ -906,7 +899,6 @@ class Block:
             key_times.append(now)
             value = typed[index]
             is_ident = identifier(value)
-            # Neovim coalesces changes to one per 150 ms.
             if last_change_ns is None or now - last_change_ns >= EDITOR_CHANGE_MS * 1_000_000:
                 send_change(current_text)
             else:

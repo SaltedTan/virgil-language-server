@@ -167,10 +167,12 @@ Every measured operation checks its answer before accepting the sample. Analyses
 require the scenario's expected diagnostics, the exact source list, current
 document versions, and an advancing generation. Navigation checks the definition's
 exact location, hover's signature prefix and range, and every reference location.
-Completion requires the named semantic item and its detail, so a keyword-only
-fallback fails. Rename requires every expected edit, the new name, and each
-document's expected version; the returned edits are never applied. Diagnostics
-must have the exact code, message, range, source, severity, URI, and edited version.
+`completion_miss` and `completion_hit` require the named semantic item and its
+detail, so a keyword-only fallback fails. See [Editor session](#editor-session) for
+completion checks during the replay. Rename requires every expected edit, the
+new name, and each document's expected version. The client never applies the
+returned edits. Diagnostics must have the exact code, message, range, source,
+severity, URI, and edited version.
 
 ## Scenarios and boundaries
 
@@ -194,9 +196,8 @@ analyses in one worker; process command lines record the override. The separate
 [memory soak](#memory-soak) covers default worker retirement; members and broader
 cursor distributions need separate benchmarks. The
 [typing-burst scenario](#cancelled-completion-typing-burst) covers a fixed burst
-of cancelled completions, and the [editor-session scenario](#editor-session)
-replays a recorded editor's interleaved changes, inlay hints, completions, and
-semantic tokens.
+of cancelled completions. See [Editor session](#editor-session) for the typing
+replay.
 
 ### Error-result regression
 
@@ -242,35 +243,35 @@ not continuous typing or a general cancellation latency budget.
 
 ### Editor session
 
-With `--editor-session`, each block also replays the messages that a recording
-of Neovim 0.11.6 with LazyVim and blink.cmp sent while a user typed into a
-method body. The operation first restores a current project, then types, key by
-key, the following text before the line that holds the pinned query anchor,
-using that line's indentation:
+With `--editor-session`, each block also replays a message pattern recorded
+while typing into a method body in Neovim 0.11.6 with LazyVim and blink.cmp.
+The operation first restores a current project, then types the following text
+key by key before the line that holds the pinned query anchor, using that
+line's indentation.
 
 ```text
 var benchA = {token};
 var benchB = benchA;
 ```
 
-`{token}` is the project's `query.token`; all three reviewed tokens are ASCII,
-and another token fails before measurement. `--key-ms` sets the mean gap
-between keys (default 100 ms); a fixed-seed generator moves each key by up to
-30% of that gap. `--editor-hints` chooses whether every change is followed by
-an inlay-hint request (`every-change`, the default) or only the last key is
+The replay requires an ASCII `query.token` for `{token}`. `--key-ms` sets the
+nominal gap between keys (default 100 ms) and must be positive and finite. A
+fixed-seed generator moves each scheduled key by up to 30% of that gap.
+`--editor-hints` chooses whether every change is followed by an inlay-hint
+request (`every-change`, the default) or only the last key is
 (`after-typing`, for an editor that hides hints in Insert mode).
 `--editor-session` can't be combined with `--first-semantic`, `--parse-work`,
 or `--smoke`. The two editor options apply only to this scenario. The replay
-uses a separate server session that advertises inlay-hint refresh support.
+uses a separate server session in each block that advertises completion context
+and inlay-hint refresh support.
 
 The recorded pattern models four messages:
 
 - `textDocument/didChange` carries the whole text. It is sent at once when at
   least 150 ms have passed since the last change; otherwise the latest text is
-  held and sent 150 ms after the previous change. Sending any request first
-  sends a held change.
-- `textDocument/inlayHint` covers the whole document after every change, except
-  with `after-typing`.
+  held and sent when the 150 ms interval elapses. A completion request or the
+  `after-typing` hint request sends any held change first.
+- `textDocument/inlayHint` requests hints for the whole document.
 - `textDocument/completion` has `triggerKind` 1 after an identifier character
   when no completion was requested for the current word, and `triggerKind` 3
   after another identifier character if the last reply for that word was
@@ -278,20 +279,23 @@ The recorded pattern models four messages:
   further identifier requests. A `.` after an identifier sends `triggerKind` 2
   with `triggerCharacter` ".". Any non-identifier character ends the word and
   cancels an unanswered request for it with `$/cancelRequest`.
-- `textDocument/semanticTokens/full` is sent 200 ms after the last change; a
-  later change restarts the wait.
+- `textDocument/semanticTokens/full` is scheduled 200 ms after the last change
+  is sent. Sending another change restarts the timer.
 
 After the last key and any held change, the operation waits for exactly one
 reply to every request, a nonempty inlay-hint reply for the final text, a
-successful semantic-tokens reply sent after the last change, and the final
-version's exact semantic diagnostic. As in the other edit scenarios, the
+successful reply to the semantic-tokens request sent after the last change, and
+the final version's exact semantic diagnostic. As in the other edit scenarios, the
 corpus's appended unresolved name makes that diagnostic observable, and an
-empty parser publication cannot finish the interval. An empty hint reply for
-the final text is re-requested on `workspace/inlayHint/refresh` or after 50 ms.
+empty parser publication cannot finish the interval. After an empty hint reply
+for the final text, the client retries once a `workspace/inlayHint/refresh`
+has arrived or 50 ms have elapsed since sending the hint request.
 Every reply to a cancelled completion must be `RequestCancelled` (-32800) or
-a normal result. The sample
-retains every emitted probe, including cancelled transactions;
-`--require-probes` requires the final automatic analysis to finish.
+a normal result. Token requests before the final change may return
+`ContentModified` (-32801). The sample retains every probe emitted during the
+replay, including those from cancelled transactions. `--require-probes`
+checks for the final automatic analysis's worker result, server round trip,
+and completion probes after the final change's parser diagnostics probe.
 Names for the query token must contain the completion label and its
 hover detail. Names for `benchA` must contain `benchA`. The run does not require
 that names arrive: whether they do, and how soon, is what the scenario measures.
@@ -313,7 +317,8 @@ that names arrive: whether they do, and how soon, is what the scenario measures.
 
 Summaries report each numeric field as the other scenarios report `latency_ms`;
 `names_latency_ms` is pooled, and the human summary adds the pooled
-`completion_names / completion_requests` ratio. This is a model of one editor's
+`completion_names / completion_requests` ratio. Benchmark comparison and
+resource reports skip `editor_session` rows. This is a model of one editor's
 message pattern at one speed with fixed text. It does not measure an editor,
 other completion clients, navigation, folding, or document highlights, and a
 different typing speed, hint setting, or text changes the mix. It measures how
@@ -372,10 +377,10 @@ final hint, tokens, and diagnostic settled about 0.46 s after the last key.
 
 ### First semantic diagnostics
 
-With `--first-semantic`, each block runs fresh launches instead of the scenarios
-above; the option can't be combined with `--error-result`, `--typing-burst`, or
-`--inlay-refresh`. Every sample, warmups included, starts a new server with no
-extra options, and that server starts its own worker. After `initialize` and
+With `--first-semantic`, each block runs fresh launches. Select this workload
+by itself and leave `--inlay-refresh` unset. Every sample, warmups included,
+starts a new server with no extra options, and that server starts its own
+worker. After `initialize` and
 `initialized`, the client opens the project's unsaved configuration and the
 query file with the pinned unresolved-name edit already appended, at version 1.
 `first_semantic_config_first` opens the configuration first, and
@@ -534,9 +539,10 @@ measured operations; use raw block IDs when comparing correlated samples.
 Process records include current RSS, and Linux adds process peak RSS when
 readable; macOS uses `ps` and leaves peak RSS null.
 
-[First-semantic](#first-semantic-diagnostics) sessions and every session of an
-`--error-result` or [`--parse-work`](#parse-work) run also keep a
-`resource_summary`; the default run isn't sampled. A sampler thread reads the server and its child processes every 50 ms,
+[First-semantic](#first-semantic-diagnostics) and [`--parse-work`](#parse-work)
+sessions also keep a `resource_summary`. With `--error-result`, sessions for
+the ordinary scenarios and error-result workload keep it too. A sampler thread
+reads the server and its child processes every 50 ms,
 when the session starts and stops, when the scenario changes, and again at once
 when it sees the set of processes change. On Linux it reads `/proc` without
 starting a process, about 33 µs per pass on the reference host, and that time
