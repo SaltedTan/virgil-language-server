@@ -143,6 +143,7 @@ class LspDevelopmentAnalysis(store: DocumentStore, supervisor: AnalysisSuperviso
 		if (s == null) return JsonValue.Null;
 		var obj = Strings.newMap<JsonValue>();
 		obj["generation"] = JsonValue.Int(s.generation);
+		obj["complete"] = JsonValue.Bool(s.complete);
 		if (s.projectRevision != null) {
 			var stamp = Strings.newMap<JsonValue>();
 			stamp["uri"] = JsonValue.String(s.projectRevision.uri);

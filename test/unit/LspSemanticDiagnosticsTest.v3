@@ -52,6 +52,7 @@ def X = [
 	T("LspSemanticDiagnostics:partial_coalesced_edit_keeps_complete", test_partial_coalesced_edit_keeps_complete),
 	T("LspSemanticDiagnostics:partial_demand_kind", test_partial_demand_kind),
 	T("LspSemanticDiagnostics:partial_every_file_requests", test_partial_every_file_requests),
+	T("LspSemanticDiagnostics:partial_snapshot_reports_complete", test_partial_snapshot_reports_complete),
 	()
 ];
 class SemanticTestSession {
@@ -1843,4 +1844,14 @@ def test_partial_every_file_requests(t: Tester) {
 		if (i < complete.length) t.assert(contains(complete[i], "B.v3"), Strings.format1("reply %d reaches the closed file", i));
 	}
 	t.assert(complete.length > 7 && contains(complete[7], "placeholder"), "the rename is prepared");
+}
+// virgil-lsp/snapshot reports whether the last analysis was complete.
+def test_partial_snapshot_reports_complete(t: Tester) {
+	for (partial in [false, true]) {
+		var s = PartialServerSession.new(t, partial);
+		var id = s.request("virgil-lsp/snapshot", "null"), r = s.reply(id);
+		var result = if(r != null && r.has("result"), r["result"], JsonValue.Null);
+		t.assert(field(result, "complete") == JsonValue.Bool(!partial), "the snapshot reports whether it is complete");
+		s.close();
+	}
 }
