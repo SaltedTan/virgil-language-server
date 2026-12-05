@@ -183,6 +183,28 @@ class ValidationTest(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "must occur once"):
                     bench.parse_work_inputs(name, {**project, "edits": {"semantic": {"append": PARSE_WORK_DUPLICATE[name]}}})
 
+    def test_editor_session_input_inserts_corpus_text_before_the_anchor(self):
+        projects = json.loads(bench.corpus.MANIFEST.read_text())["projects"]
+        for name, project in projects.items():
+            with self.subTest(project=name):
+                path = ROOT / project["query"]["path"]
+                if not path.exists():
+                    self.skipTest("vendor/virgil is not initialized")
+                text = path.read_text()
+                inputs = bench.editor_session_input(name, project, text)
+                data = text.encode()
+                token = project["query"]["token"].encode()
+                self.assertEqual(inputs["prefix"] + inputs["suffix"], data)
+                self.assertEqual(inputs["line"], project["query"]["range"]["start"]["line"])
+                self.assertTrue(inputs["prefix"].endswith(b"\n"))
+                rest = data[data.rfind(b"\n", 0, project["query"]["offset"]) + 1:]
+                indent = rest[:len(rest) - len(rest.lstrip(b"\t "))]
+                self.assertEqual(inputs["typed"],
+                                 indent + b"var benchA = " + token + b";\n" +
+                                 indent + b"var benchB = benchA;\n")
+        with self.assertRaisesRegex(AssertionError, "ASCII"):
+            bench.editor_session_input("bad", {**self.project, "query": {**self.project["query"], "token": "é"}},
+                                       "é")
 
     def test_capture_split_probes_match_every_capture(self):
         split = list(bench.CAPTURE_SPLIT_METRICS)
@@ -240,18 +262,50 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual([row["metric"] for row in bench.summaries(blocks)], ["latency_ms"])
 
     def test_first_semantic_cannot_be_combined_with_other_workloads(self):
-        for flag in ("--error-result", "--typing-burst", "--inlay-refresh", "--parse-work"):
+        for flag in ("--error-result", "--typing-burst", "--inlay-refresh", "--parse-work", "--editor-session"):
             result = subprocess.run([sys.executable, ROOT / "scripts/bench-lsp.py", "--first-semantic", flag,
                                      "--output", "/dev/null"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("--first-semantic runs alone", result.stderr)
 
     def test_parse_work_cannot_be_combined_with_other_workloads(self):
-        for flag in ("--error-result", "--typing-burst", "--inlay-refresh"):
+        for flag in ("--error-result", "--typing-burst", "--inlay-refresh", "--editor-session"):
             result = subprocess.run([sys.executable, ROOT / "scripts/bench-lsp.py", "--parse-work", flag,
                                      "--output", "/dev/null"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("--parse-work runs alone", result.stderr)
+
+    def test_editor_session_cannot_be_combined_with_first_semantic_or_parse_work(self):
+        for flag in ("--first-semantic", "--parse-work"):
+            result = subprocess.run([sys.executable, ROOT / "scripts/bench-lsp.py", flag, "--editor-session",
+                                     "--output", "/dev/null"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("runs alone", result.stderr)
+
+    def test_editor_session_key_ms_must_be_positive(self):
+        for value in ("0", "-1"):
+            result = subprocess.run([sys.executable, ROOT / "scripts/bench-lsp.py", "--editor-session",
+                                     "--key-ms", value, "--output", "/dev/null"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("--key-ms must be positive", result.stderr)
+
+    def test_editor_session_samples_summarize_their_own_metrics(self):
+        sample = {"scenario": "editor_session", "warmup": False, "keys": 45, "changes": 34,
+                  "completion_requests": 6, "completion_names": 2, "completion_keywords_only": 1,
+                  "completion_empty_incomplete": 1, "completion_empty": 1, "completion_cancelled": 0,
+                  "names_latency_ms": [2.0, 4.0], "word_first_names_ms": {"total": 3.0, "benchA": None},
+                  "hints_ms": 1.0, "tokens_ms": 2.0, "diagnostic_latency_ms": 3.0,
+                  "analyses_discarded": 0, "worker_replacements": 1, "probes": []}
+        rows = {row["metric"]: row for row in
+                bench.summaries([{"build": 0, "project": "aeneas", "samples": [sample]}])}
+        self.assertNotIn("latency_ms", rows)
+        self.assertEqual(rows["keys"]["median"], 45)
+        self.assertEqual(rows["names_latency_ms"]["n"], 2)
+        self.assertEqual(rows["names_latency_ms"]["median"], 3)
+        # A null first-reply time is omitted, not summarized as zero.
+        self.assertEqual(rows["word_first_names_ms.total"]["median"], 3)
+        self.assertNotIn("word_first_names_ms.benchA", rows)
+        self.assertEqual(rows["worker_replacements"]["median"], 1)
 
 
 class ResourceTest(unittest.TestCase):
