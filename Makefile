@@ -102,7 +102,10 @@ BUILDINFO   = $(BUILD)/gen/BuildInfo.v3
 # heap. Each holds the groups that test/unit/UnitShards.v3 puts in its shard;
 # when a shard nears the limit again, raise the count. See docs/development.md.
 UNIT_SHARDS ?= 2
-UNIT_SHARD_INDEXES := $(shell seq 0 $$(($(UNIT_SHARDS) - 1)) 2>/dev/null)
+UNIT_SHARD_INDEXES := $(shell UNIT_SHARDS='$(subst ','"'"',$(strip $(UNIT_SHARDS)))' \
+	awk 'BEGIN { count = ENVIRON["UNIT_SHARDS"]; \
+		if (count ~ /^[0123456789]+$$/ && count + 0 > 0) \
+			for (i = 0; i < count + 0; i++) print i }')
 ifeq ($(UNIT_SHARD_INDEXES),)
 $(error UNIT_SHARDS must be a positive integer, not '$(UNIT_SHARDS)')
 endif
@@ -267,7 +270,7 @@ project-fixtures:
 # Aeneas keeps only the last -redef-field, so BENCH_FIELDS joins the shard's.
 # `make -j` compiles the shards at once.
 $(UNIT_TEST_EXES): $(BUILD)/unit-tests-%: buildinfo project-fixtures $(TEST_SRC) $(SERVER_LIB) $(JVM_DEPS)
-	$(V3C) $(V3C_FLAGS) -redef-field=$(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))UnitShards.count=$(UNIT_SHARDS),UnitShards.index=$* \
+	$(V3C) $(V3C_FLAGS) -redef-field=$(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))UnitShards.count=$(words $(UNIT_SHARD_INDEXES)),UnitShards.index=$* \
 	  -output=$(BUILD) -program-name=unit-tests-$* \
 	  $(TEST_SRC) $(SERVER_LIB) $(BUILDINFO) $(AENEAS_SRC) $(VIRGIL_LIBS) $(VIRGIL)/lib/test/*.v3
 
