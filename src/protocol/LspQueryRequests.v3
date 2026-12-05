@@ -11,6 +11,7 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 	var answered: bool;
 	var job: LspAnalysisJob;
 	var refused: bool;
+	var documentClosed: bool;
 	// The open document as the request found it, its project, the text to
 	// analyze for it, as typed or repaired, and the query's offset, kinds,
 	// and prefix (AnalysisScopeRequest).
@@ -162,7 +163,8 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		if (r.answered) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the request was answered");
 		running = r;
 		var overlay = store.overlay(r.uri);
-		if (overlay == null || (overlay.identity != r.identity && !r.serves(overlay.text)) || !inCurrentProject(r)) {
+		if (r.documentClosed || overlay == null || (overlay.identity != r.identity && !r.serves(overlay.text))
+			|| !inCurrentProject(r)) {
 			return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document changed");
 		}
 		r.typedAhead = overlay.identity != r.identity;
@@ -223,6 +225,7 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		if (r.answered) return;
 		var refused = r.refusal();
 		if (refused != JsonValue.Null) return finish(r, JsonRpcReply.Result(refused));
+		if (r.documentClosed) return finish(r, r.fallback());
 		if (AnalysisOutcome.Completed.?(outcome) && r.generation != generation) {
 			var overlay = store.overlay(r.uri);
 			var sameIdentity = overlay != null && overlay.identity == r.identity;
@@ -281,6 +284,12 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 	// fallback is permanent because no later request can ask again.
 	def close() {
 		for (r in [waiting, running]) if (r != null) finish(r, r.permanentFallback());
+	}
+	def documentClosed(uri: string) {
+		for (r in [waiting, running]) {
+			if (r != null && Strings.equal(r.uri, uri)) r.documentClosed = true;
+		}
+		invalidate();
 	}
 	// Forgets the last reply, and makes the running analysis stale: the
 	// sources or the configuration may have changed. Called for document

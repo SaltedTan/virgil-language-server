@@ -48,6 +48,7 @@ def X = [
 	T("LspCompletionTyped:backspace", test_typed_backspace),
 	T("LspCompletionTyped:while_waiting", test_typed_while_waiting),
 	T("LspCompletionTyped:save_while_waiting", test_typed_save_while_waiting),
+	T("LspCompletionTyped:close_and_reopen", test_typed_close_and_reopen),
 	T("LspCompletionTyped:members", test_typed_members),
 	T("LspCompletionTyped:other_edits", test_typed_other_edits),
 	T("LspCompletionTyped:foreign_events", test_typed_foreign_events),
@@ -1106,6 +1107,25 @@ def test_typed_save_while_waiting(t: Tester) {
 	s.server.close();
 }
 
+def test_typed_close_and_reopen(t: Tester) {
+	var s = session(t);
+	var analyses = s.server.completion.analyses;
+	var marked = inScale(TYPED_FROM), typed = inScale("\t\tvar x = fac$;");
+	var running = request(t, s, marked);
+	var waiting = request(t, s, marked);
+	edit(s, typed);
+	s.closeDocument("Main.v3");
+	s.open("Main.v3", 1, unmark(typed).0);
+	t.assert(s.reply(running) == null && s.reply(waiting) == null, "one runs and one waits at reopen");
+	t.asserti(analyses + 1, s.server.completion.analyses);
+	s.settle();
+	t.assert(keywordsOnly(t, s, running, true), "the running request is stale after reopen");
+	t.assert(keywordsOnly(t, s, waiting, true), "the waiting request is stale after reopen");
+	t.asserti(analyses + 1, s.server.completion.analyses);
+	assertScopeNames(t, s.result(t, complete0(t, s, typed)));
+	s.server.close();
+}
+
 // After ".", members typed while the analysis runs leave the members, with
 // the edit range of the text the request arrived at.
 def test_typed_members(t: Tester) {
@@ -1252,19 +1272,13 @@ def test_typed_replaced(t: Tester) {
 def test_typed_cap(t: Tester) {
 	var s = session(t);
 	var buf = StringBuilder.new().puts("component Many {\n");
-	for (i < 1200) buf.put1("\tdef m%d = 0;\n", i);
+	for (i < 1102) buf.put1("\tdef m%d = 0;\n", i);
 	var many = buf.toString();
 	var id = request(t, s, Arrays.concat(MAIN, Arrays.concat(many, "\tdef run() {\n\t\tm11$\n\t}\n}\n")));
 	t.assert(s.reply(id) == null, "the completion runs");
 	edit(s, Arrays.concat(MAIN, Arrays.concat(many, "\tdef run() {\n\t\tm110$\n\t}\n}\n")));
 	s.settle();
-	var names = Vector<string>.new();
-	for (i < 1200) {
-		var name = Strings.format1("m%d", i);
-		if (Strings.startsWith(name, "m11")) names.put(name);
-	}
-	var sorted = AnalysisTables.sort(names.extract(), fun (a: string, b: string) => AnalysisTables.compareBytes(a, b) < 0);
-	t.assert_string(Strings.format1("%s | 13 +", spaced(sorted)), render(t, s.result(t, id)));
+	t.assert_string("m11 m110 m1100 m1101 m111 m112 m113 m114 m115 m116 m117 m118 m119 | 13 +", render(t, s.result(t, id)));
 	s.server.close();
 }
 

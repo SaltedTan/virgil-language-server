@@ -333,7 +333,6 @@ class LspCompletionRequest extends LspQueryRequest {
 	// the longer prefix and each item keeps the request's edit ranges.
 	def serves(current: Array<byte>) -> bool {
 		var old = requested;
-		if (old == null) return false;
 		var added = current.length - old.length;
 		if (added < 1) return false;
 		if (offset == cursor && !Char.isIdentStart(current[cursor])) return false;

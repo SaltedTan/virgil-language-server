@@ -256,7 +256,8 @@ class LspServer {
 	private def documentClosed(doc: DocumentOverlay) {
 		inlayHints.documentClosed(doc.uri);
 		semanticTokens.documentClosed(doc.uri);
-		invalidateQueries();
+		completion.documentClosed(doc.uri);
+		signatureHelp.documentClosed(doc.uri);
 		completion.resolver.closed(doc.uri);
 		if (reloadProjectFile(doc)) return;
 		parserDiagnostics.close(doc);
