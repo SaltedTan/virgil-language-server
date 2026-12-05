@@ -58,9 +58,10 @@ component LspItemFingerprint {
 // snapshot, whose files are the analysis's {versions}, in order; an open
 // file's analyzed text is its overlay in {store}. Neither the snapshot nor
 // {versions} is kept. Source {excluded}, the request's own
-// document when its analyzed text was repaired at the cursor, documents
-// nothing, and neither does a source whose analysis used substituted text:
-// their offsets aren't those of their current text.
+// document when its analyzed text was repaired at the cursor or is no longer
+// the document's text (LspQueryRequest.typedAhead), documents nothing, and
+// neither does a source whose analysis used substituted text: their offsets
+// aren't those of their current text.
 class LspCompletionItems(store: DocumentStore, list: LspCompletionDeclarations, snapshot: AnalysisSnapshot,
 		versions: Array<AnalysisDocumentVersion>, excluded: int) {
 	// Each source's index in the list's files plus one, or 0 before an item

@@ -217,9 +217,12 @@ class LspServer {
 		semanticTokens.scopesChanged();
 	}
 	private def documentOpened(doc: DocumentOverlay) {
+		invalidateQueries();
 		documentUpdated(doc, false);
 	}
-	private def documentChanged(doc: DocumentOverlay) {
+	private def documentChanged(doc: DocumentOverlay, replacements: Array<string>) {
+		completion.textChanged(doc, replacements);
+		signatureHelp.invalidate();
 		documentUpdated(doc, true);
 	}
 	// A didChange with no content changes. The text is byte-for-byte the same,
@@ -237,7 +240,6 @@ class LspServer {
 		semanticDiagnostics.schedule(mapping.contexts, false);
 	}
 	private def documentUpdated(doc: DocumentOverlay, debounce: bool) {
-		invalidateQueries();
 		if (reloadProjectFile(doc)) return;
 		var mapping = projects.forDocument(doc.uri);
 		parserDiagnostics.update(doc, mapping.compilerArgs());
@@ -253,7 +255,8 @@ class LspServer {
 	private def documentClosed(doc: DocumentOverlay) {
 		inlayHints.documentClosed(doc.uri);
 		semanticTokens.documentClosed(doc.uri);
-		invalidateQueries();
+		completion.documentClosed(doc.uri);
+		signatureHelp.invalidate();
 		completion.resolver.closed(doc.uri);
 		if (reloadProjectFile(doc)) return;
 		parserDiagnostics.close(doc);

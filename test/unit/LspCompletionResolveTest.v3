@@ -30,6 +30,7 @@ def X = [
 	T("LspCompletionResolve:project_change", test_project_change),
 	T("LspCompletionResolve:cancel", test_cancel),
 	T("LspCompletionResolve:repaired", test_repaired),
+	T("LspCompletionResolve:typed_ahead", test_typed_ahead),
 	T("LspCompletionResolve:restart", test_restart),
 	()
 ];
@@ -608,6 +609,36 @@ def test_repaired(t: Tester) {
 	expect(t, s, list, "Shape", "markdown: A shape with sides.");
 	expect(t, s, list, "Counter", "markdown: Counts \\*things\\*.");
 	s.server.close();
+}
+// A reply kept while more of the identifier was typed at its cursor, as its
+// analysis ran or waited, has no data for the request document's
+// declarations: that document's text is no longer the one analyzed. Other
+// files' declarations resolve.
+def test_typed_ahead(t: Tester) {
+	var s = session(t, null);
+	var id = request(t, s, PREFIX);
+	t.assert(s.reply(id) == null, "the completion runs");
+	edit(s, TYPED);
+	s.settle();
+	checkTypedAhead(t, s, s.result(t, id));
+	// While it waits behind a completion at the "x" of inc, whose cursor is
+	// before the edit, the capture records the typed text.
+	var head = unmark(PREFIX).0, x = 0;
+	while (!(head[x] == 'x' && head[x + 1] == ' ')) x++;
+	var running = request(t, s, Strings.format2("%s$%s", Arrays.range(head, 0, x + 1), Arrays.range(head, x + 1, head.length)));
+	id = request(t, s, PREFIX);
+	t.assert(s.reply(running) == null && s.reply(id) == null, "one runs and one waits");
+	edit(s, TYPED);
+	s.settle();
+	checkTypedAhead(t, s, s.result(t, id));
+	s.server.close();
+}
+def checkTypedAhead(t: Tester, s: RenameTestSession, list: JsonValue) {
+	for (name in ["inc", "run", "Main"]) {
+		if (hasData(named(t, list, name))) t.fail1("%s has data", name);
+	}
+	expect(t, s, list, "Shape", "markdown: A shape with sides.");
+	expect(t, s, list, "Counter", "markdown: Counts \\*things\\*.");
 }
 // A new server's list ids start again, so an item kept from an older server
 // comes back as sent: with no list in the new server, and with a list whose

@@ -25,6 +25,7 @@ def X = [
 	T("LspSignatureRepair:cancel", test_cancel),
 	T("LspSignatureRepair:invalidated_while_running", test_invalidated_while_running),
 	T("LspSignatureRepair:stale_reruns_once", test_stale_reruns_once),
+	T("LspSignatureRepair:typed_stale", test_typed_stale),
 	T("LspSignatureRepair:shutdown", test_shutdown),
 	T("LspSignatureRepair:worker_crash", test_worker_crash),
 	T("LspSignatureRepair:answer_too_large", test_answer_too_large),
@@ -514,6 +515,20 @@ def test_stale_reruns_once(t: Tester) {
 	t.asserti(2, analyses(s));
 	t.assert_string(expected(ADD, ADD_PARAMS, 0), help(t, s, marked));
 	t.asserti(3, analyses(s));
+	s.server.close();
+}
+
+// Unlike completion's, a signature help's answer is stale once more of the
+// identifier at its cursor is typed: the reply is null, without running
+// again.
+def test_typed_stale(t: Tester) {
+	var s = session(t), before = analyses(s);
+	var id = request(t, s, inRun("\t\tUtil.add(1, nn$"));
+	t.assert(s.reply(id) == null, "the request runs");
+	s.change("Main.v3", s.file("Main.v3").version + 1, unmark(inRun("\t\tUtil.add(1, nnn$")).0);
+	s.settle();
+	t.assert(isNull(s, id), "null when its document changed");
+	t.asserti(before + 1, analyses(s));
 	s.server.close();
 }
 
