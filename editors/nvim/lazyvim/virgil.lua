@@ -32,14 +32,6 @@ local function pause_during_insert(buf)
   if mode:match("^[iR]") or mode:match("^ni") then pause_hints(buf) end
 end
 
-local function resume_hints()
-  if vim.api.nvim_get_mode().mode ~= "n" then return end
-  for buf in pairs(paused_hints) do
-    paused_hints[buf] = nil
-    if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
-  end
-end
-
 vim.api.nvim_create_autocmd("InsertEnter", {
   group = hints_group,
   callback = function(args) pause_hints(args.buf) end,
@@ -51,19 +43,21 @@ vim.api.nvim_create_autocmd("BufEnter", {
 vim.api.nvim_create_autocmd("LspAttach", {
   group = hints_group,
   callback = function(args)
+    -- Wait until Snacks' scheduled callback has enabled LazyVim's hints.
     vim.schedule(function()
       vim.schedule(function() pause_during_insert(args.buf) end)
     end)
   end,
 })
-vim.api.nvim_create_autocmd("InsertLeave", {
-  group = hints_group,
-  callback = resume_hints,
-})
 vim.api.nvim_create_autocmd("ModeChanged", {
   group = hints_group,
-  pattern = "*:n",
-  callback = resume_hints,
+  pattern = { "*:n", "*:nt" },
+  callback = function()
+    for buf in pairs(paused_hints) do
+      paused_hints[buf] = nil
+      if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
+    end
+  end,
 })
 
 local root_markers = { ".virgil-lsp.json", "DEPS", ".git" }

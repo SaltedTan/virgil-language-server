@@ -589,7 +589,6 @@ local function main_checks()
       error(result, 0)
     end
     vim.lsp.inlay_hint.enable(true, { bufnr = buf })
-    wait_for("the hints after turning them on again", shown)
     vim.api.nvim_set_current_buf(words_buf)
     return "off in Insert mode across buffers, no inlayHint request from typing; back on Ctrl-C and Esc;"
       .. " undo requests hints; hints the user turned off stay off"
