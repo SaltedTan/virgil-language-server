@@ -535,8 +535,14 @@ local function main_checks()
       vim.schedule(function() flushed = true end)
       wait_for("Neovim's LspNotify of the didChange", function() return flushed end)
       assert(vim.api.nvim_get_mode().mode == "i", "left Insert mode: " .. vim.api.nvim_get_mode().mode)
+
+      vim.api.nvim_input("<C-o>:normal! 0<CR>")
+      wait_for("return to Insert mode after Ctrl-O moves the cursor", function()
+        return vim.api.nvim_get_mode().mode == "i" and vim.api.nvim_win_get_cursor(0)[2] == 0
+      end)
+      assert(not vim.lsp.inlay_hint.is_enabled({ bufnr = buf }), "Ctrl-O resumed inlay hints")
       local during_insert = vim.list_slice(requests(), before + 1)
-      assert(#during_insert == 0, "inlayHint requests while typing in Insert mode: " .. vim.inspect(during_insert))
+      assert(#during_insert == 0, "inlayHint requests while typing or using Ctrl-O: " .. vim.inspect(during_insert))
 
       vim.api.nvim_input("<C-c>")
       wait_for("Normal mode with the hints back after Ctrl-C", function()

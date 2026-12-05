@@ -53,10 +53,14 @@ vim.api.nvim_create_autocmd("ModeChanged", {
   group = hints_group,
   pattern = { "*:n", "*:nt" },
   callback = function()
-    for buf in pairs(paused_hints) do
-      paused_hints[buf] = nil
-      if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
-    end
+    vim.schedule(function()
+      local mode = vim.api.nvim_get_mode().mode
+      if mode ~= "n" and mode ~= "nt" then return end
+      for buf in pairs(paused_hints) do
+        paused_hints[buf] = nil
+        if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
+      end
+    end)
   end,
 })
 
