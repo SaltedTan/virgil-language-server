@@ -73,6 +73,7 @@ def X = [
 	T("LspSemanticDiagnostics:partial_idle_evicted", test_partial_idle_evicted),
 	T("LspSemanticDiagnostics:partial_idle_answers_references", test_partial_idle_answers_references),
 	T("LspSemanticDiagnostics:partial_idle_sends_nothing_new", test_partial_idle_sends_nothing_new),
+	T("LspSemanticDiagnostics:partial_idle_workspace_symbols", test_partial_idle_workspace_symbols),
 	()
 ];
 class SemanticTestSession {
@@ -2720,4 +2721,53 @@ def test_partial_idle_sends_nothing_new(t: Tester) {
 	t.asserti(tokens, s.tokenRefreshes);
 	t.asserti(hints, s.hintRefreshes);
 	s.server.close();
+}
+// Idle completion and workspace/symbol: a request that arrives while a
+// context only waits out its idle period, with nothing waiting or running,
+// is a request that needs a complete analysis. It selects the context for its
+// current partial snapshot, starts that context's complete analysis at once,
+// and is answered with the closed file's symbols. No idle completion follows,
+// however long the server idles. A request that arrives while an idle
+// completion runs joins it without another analysis.
+def test_partial_idle_workspace_symbols(t: Tester) {
+	var s = PartialServerSession.new(t, true), scheduler = s.server.rename.scheduler;
+	s.edit();
+	s.settle();
+	var partial = s.snapshot();
+	t.assert(partial != null && !partial.complete, "the edit's analysis is partial");
+	t.assert(scheduler.pollTimeout() > 0 && !scheduler.busy() && scheduler.waitingCount() == 0, "only the idle period is pending");
+	var id = s.request("workspace/symbol", "{\"query\":\"Square\"}");
+	t.assert(s.reply(id) == null, "the request waits for a complete analysis");
+	t.assert(s.supervisor.busy(), "which starts at once");
+	s.settle();
+	var complete = s.snapshot();
+	t.assert(complete != null && complete.complete && complete.generation == partial.generation + 1, "one complete analysis");
+	squareInB(t, s, id, "the request that waited");
+	t.asserti(-1, scheduler.pollTimeout());
+	scheduler.advance(10 * IDLE_MS);
+	s.server.onPoll();
+	t.assertz(false, s.server.analyzing());
+	t.assert(s.snapshot() == complete, "no idle completion follows");
+	// An idle completion that runs is joined.
+	s.edit();
+	s.settle();
+	partial = s.snapshot();
+	t.assert(partial != null && !partial.complete, "the next edit's analysis is partial");
+	scheduler.advance(IDLE_MS);
+	s.server.onPoll();
+	t.assert(s.supervisor.busy(), "the idle completion runs");
+	id = s.request("workspace/symbol", "{\"query\":\"Square\"}");
+	t.assert(s.reply(id) == null, "the request waits for the idle completion");
+	s.settle();
+	complete = s.snapshot();
+	t.assert(complete != null && complete.complete && complete.generation == partial.generation + 1, "only the idle completion ran");
+	squareInB(t, s, id, "the request that joined the idle completion");
+	t.asserti(-1, scheduler.pollTimeout());
+	s.close();
+}
+// Whether {id}'s reply is a SymbolInformation[] that holds closed B.v3's Square.
+def squareInB(t: Tester, s: PartialServerSession, id: int, what: string) {
+	var r = s.reply(id);
+	var result = if(r != null && r.has("result"), rendered(r["result"]));
+	t.assert(result != null && contains(result, "\"Square\"") && contains(result, "B.v3"), Strings.format2("%s: %s", what, result));
 }
