@@ -28,6 +28,12 @@ def X = [
 	T("LspDefinition:shutdown_and_end_answer_waiting", test_shutdown_and_end_answer_waiting),
 	T("LspDefinition:parse_failure_and_no_project", test_parse_failure_and_no_project),
 	T("LspDefinition:params", test_params),
+	T("LspDefinition:partial_every_file_waits", test_partial_every_file_waits),
+	T("LspDefinition:partial_named_file_at_once", test_partial_named_file_at_once),
+	T("LspDefinition:partial_closed_item_waits", test_partial_closed_item_waits),
+	T("LspDefinition:partial_document_changed", test_partial_document_changed),
+	T("LspDefinition:partial_incomplete_fails", test_partial_incomplete_fails),
+	T("LspDefinition:partial_waiting_bounded", test_partial_waiting_bounded),
 	()
 ];
 // Every declaration kind that occurrences record, a builtin member, and an
@@ -173,6 +179,31 @@ class DefinitionTestSession {
 	}
 	def context() -> ProjectContext {
 		return server.projects.forDocument(uri("Kinds.v3")).active;
+	}
+	// Sends {method} with the JSON {params} and returns its id.
+	def call(method: string, params: string) -> int {
+		var id = nextId++;
+		handled = server.handle(Strings.format3("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}", id, method, params));
+		return id;
+	}
+	// The JSON parameters of a request at {line}:{character} in {name}, with {rest}.
+	def at(name: string, line: int, character: int, rest: string) -> string {
+		return StringBuilder.new()
+			.put1("{\"textDocument\":{\"uri\":\"%s\"},", uri(name))
+			.put3("\"position\":{\"line\":%d,\"character\":%d}%s}", line, character, rest).extract();
+	}
+	// Whether the context's snapshot has occurrence data for {name}.
+	def hasData(name: string) -> bool {
+		var s = context().snapshot;
+		return s != null && s.fileIndex(path(name)) != null;
+	}
+	def complete() -> bool {
+		var s = context().snapshot;
+		return s != null && s.complete;
+	}
+	def generation() -> int {
+		var s = context().snapshot;
+		return if(s != null, s.generation);
 	}
 }
 // The LSP position of byte {skip} past the first {needle} in ASCII {text}.
@@ -680,5 +711,195 @@ def test_params(t: Tester) {
 		t.assert(r != null && r.has("error"), cases[i]);
 		if (r != null && r.has("error")) t.asserti(JsonRpcErrorCode.INVALID_PARAMS, intAt(r["error"], "code"));
 	}
+	s.server.close();
+}
+
+def rendered(v: JsonValue) -> string {
+	return JsonRpcJson.render(StringBuilder.new(), v).toString();
+}
+def contains(text: string, word: string) -> bool {
+	for (i = 0; i + word.length <= text.length; i++) {
+		if (Strings.equal(Arrays.range(text, i, i + word.length), word)) return true;
+	}
+	return false;
+}
+// Partial analyses (ADR-0021), with Use.v3 open and Kinds.v3 and Decl.v3
+// closed, after the first analysis, which is partial.
+def partialSession(t: Tester) -> DefinitionTestSession {
+	var s = DefinitionTestSession.new("definition", t);
+	s.server.partialAnalyses(true);
+	s.open("Use.v3", 1, USE);
+	s.settle();
+	t.assert(!s.complete() && s.hasData("Use.v3") && !s.hasData("Decl.v3"), "the snapshot is partial");
+	return s;
+}
+// The references to Decl.thing from its use in Use.v3, with the declaration.
+def partialReferences(s: DefinitionTestSession) -> int {
+	return s.call("textDocument/references", s.at("Use.v3", 2, USE_THING, ",\"context\":{\"includeDeclaration\":true}"));
+}
+// A request that reads every file waits for a complete analysis rather than
+// reading a current partial snapshot.
+def test_partial_every_file_waits(t: Tester) {
+	var s = partialSession(t), generation = s.generation();
+	var id = partialReferences(s);
+	t.assert(s.handled == null && s.reply(id) == null, "the references wait");
+	t.assertz(true, s.server.analyzing());
+	s.settle();
+	t.asserti(generation + 1, s.generation());
+	t.assertz(true, s.complete());
+	var result = s.result(t, id);
+	t.assert(JsonValue.JArray.?(result) && JsonValue.JArray.!(result).v.length == 2, "the use and the declaration");
+	t.assert(contains(rendered(result), s.uri("Decl.v3")), "the closed file's declaration");
+	s.server.close();
+}
+// A request about an open document is answered at once from a current partial
+// snapshot, even when its answer is in a closed file.
+def test_partial_named_file_at_once(t: Tester) {
+	var s = partialSession(t), generation = s.generation();
+	expectLocation(t, s.definition(t, "Use.v3", 2, USE_THING), s.uri("Decl.v3"), 2, DECL_THING, DECL_THING + 5);
+	t.assertz(false, s.server.analyzing());
+	t.asserti(generation, s.generation());
+	t.assertz(false, s.complete());
+	s.server.close();
+}
+// A hierarchy item request about a closed file waits for a complete analysis:
+// with a current partial snapshot, and with a stale snapshot that still has
+// the file's data while a partial analysis waits or runs.
+def test_partial_closed_item_waits(t: Tester) {
+	var s = DefinitionTestSession.new("definition", t);
+	s.open("Use.v3", 1, USE);
+	s.settle();
+	t.assertz(true, s.complete());
+	var run = at(KINDS, "def run(", 4);
+	var prepared = s.result(t, s.call("textDocument/prepareCallHierarchy", s.at("Kinds.v3", run.0, run.1, "")));
+	t.assert(JsonValue.JArray.?(prepared) && JsonValue.JArray.!(prepared).v.length == 1, "Kinds.run's item");
+	if (!JsonValue.JArray.?(prepared) || JsonValue.JArray.!(prepared).v.length != 1) return s.server.close();
+	var item = Strings.format1("{\"item\":%s}", rendered(JsonValue.JArray.!(prepared).v[0]));
+	var expected = rendered(s.result(t, s.call("callHierarchy/outgoingCalls", item)));
+	t.assert(contains(expected, "grow"), "the complete snapshot's outgoing calls");
+	s.server.partialAnalyses(true);
+	s.change("Use.v3", 2, Strings.format1("%s\n", USE));
+	s.settle();
+	t.assert(!s.complete() && !s.hasData("Kinds.v3"), "the current snapshot is partial");
+	for (round < 3) {
+		var generation = s.generation();
+		if (round == 1) {
+			// The stale snapshot has Kinds.v3's data; the edit's analysis waits.
+			s.change("Use.v3", 3, Strings.format1("%s\n\n", USE));
+			t.assert(s.hasData("Kinds.v3"), "the stale snapshot has the item's file");
+			t.assertz(false, s.supervisor.busy());
+		} else if (round == 2) {
+			// An edit nothing schedules, then a save, whose partial analysis runs.
+			t.assert(s.store.change(s.uri("Use.v3"), 4, Strings.format1("%s\n\n\n", USE)) == null, "edit");
+			s.save("Use.v3");
+			t.assertz(true, s.supervisor.busy());
+		}
+		var id = s.call("callHierarchy/outgoingCalls", item);
+		t.assert(s.reply(id) == null, "the request waits for a complete analysis");
+		s.settle();
+		t.assertz(true, s.complete());
+		t.asserti(generation + if(round == 2, 2, 1), s.generation());
+		var r = s.reply(id);
+		t.assert(r != null && r.has("result") && Strings.equal(expected, rendered(r["result"])), "answered from the complete snapshot");
+	}
+	s.server.close();
+}
+// A request whose own document changes while it waits gets the document-changed reply.
+def test_partial_document_changed(t: Tester) {
+	var s = partialSession(t);
+	var id = partialReferences(s);
+	t.assert(s.reply(id) == null, "the references wait");
+	s.change("Use.v3", 2, Strings.format1("\n%s", USE));
+	s.settle();
+	expectNull(t, s.result(t, id), "the document changed");
+	s.server.close();
+}
+// A scheduler stand-in that records whether each waiting request needs a
+// complete analysis and notifies them when told to.
+class CompletenessStub {
+	def candidates = Vector<LspSnapshotWaiters>.new();
+	def needs = Vector<bool>.new();
+	def replies = Vector<HashMap<string, JsonValue>>.new();
+	def whenAnalyzed(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool) -> LspSnapshotWaiters {
+		candidates.put(candidate);
+		needs.put(needsComplete);
+		return candidate;
+	}
+	def send(bytes: Array<byte>) {
+		replies.put(JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v);
+	}
+	def fire() {
+		for (c in candidates.extract()) c.analyzed();
+	}
+	def reply(id: int) -> HashMap<string, JsonValue> {
+		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
+		return null;
+	}
+}
+// Requests for {s}'s documents, answered by snapshot requests that wait with
+// {stub}: references, which read every file, and definitions and outgoing
+// calls, which read their named file.
+def stubbedRequests(s: DefinitionTestSession, stub: CompletenessStub) -> JsonRpcDispatcher {
+	var requests = LspSnapshotRequests.new(s.store, s.server.projects, stub.send), dispatcher = JsonRpcDispatcher.new();
+	requests.whenAnalyzed = stub.whenAnalyzed;
+	requests.registerPrepared(dispatcher, "textDocument/references", "references", LspReferences.REQUIRES, LspReferences.prepare).everyFile = true;
+	requests.register(dispatcher, "textDocument/definition", "definition", LspDefinition.answer);
+	var calls = LspCallHierarchy.new();
+	requests.registerItem(dispatcher, "callHierarchy/outgoingCalls", "outgoing calls", calls.ITEM_REQUIRES, calls.prepareItem(_, false));
+	return dispatcher;
+}
+def payload(id: int, method: string, params: string) -> string {
+	return Strings.format3("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}", id, method, params);
+}
+def expectIncomplete(t: Tester, r: HashMap<string, JsonValue>) {
+	t.assert(r != null && r.has("error"), "the request failed");
+	if (r == null || !r.has("error")) return;
+	t.asserti(LspErrorCode.REQUEST_FAILED, intAt(r["error"], "code"));
+	var message = member(r["error"], "message");
+	t.assert(JsonValue.String.?(message) && Strings.equal(LspSnapshotReasons.INCOMPLETE, JsonValue.String.!(message).v), "the complete analysis is not available");
+}
+// A request that needed a complete analysis and finds none when its wait
+// ends fails, though its method answers other failures with null.
+def test_partial_incomplete_fails(t: Tester) {
+	var s = DefinitionTestSession.new("definition", t);
+	s.open("Use.v3", 1, USE);
+	s.settle();
+	var run = at(KINDS, "def run(", 4);
+	var prepared = s.result(t, s.call("textDocument/prepareCallHierarchy", s.at("Kinds.v3", run.0, run.1, "")));
+	if (!JsonValue.JArray.?(prepared) || JsonValue.JArray.!(prepared).v.length != 1) {
+		t.fail("Kinds.run's item");
+		return s.server.close();
+	}
+	var item = Strings.format1("{\"item\":%s}", rendered(JsonValue.JArray.!(prepared).v[0]));
+	s.server.partialAnalyses(true);
+	s.change("Use.v3", 2, Strings.format1("%s\n", USE));
+	s.settle();
+	t.assert(!s.complete() && !s.hasData("Kinds.v3"), "the current snapshot is partial");
+	var stub = CompletenessStub.new(), dispatcher = stubbedRequests(s, stub);
+	t.assert(dispatcher.handle(payload(1, "textDocument/definition", s.at("Use.v3", 2, USE_THING, ""))) == null, "replies use the sink");
+	t.assert(stub.reply(1) != null && stub.reply(1).has("result"), "the open file's definition is answered at once");
+	t.asserti(0, stub.candidates.length);
+	dispatcher.handle(payload(2, "textDocument/references", s.at("Use.v3", 2, USE_THING, ",\"context\":{\"includeDeclaration\":true}")));
+	dispatcher.handle(payload(3, "callHierarchy/outgoingCalls", item));
+	t.assert(stub.reply(2) == null && stub.reply(3) == null, "both wait");
+	t.asserti(2, stub.needs.length);
+	for (i < stub.needs.length) t.assertz(true, stub.needs[i]);
+	stub.fire();
+	expectIncomplete(t, stub.reply(2));
+	expectIncomplete(t, stub.reply(3));
+	s.server.close();
+}
+// MAX_WAITING bounds requests that wait for a complete analysis too.
+def test_partial_waiting_bounded(t: Tester) {
+	var s = partialSession(t);
+	var stub = CompletenessStub.new(), dispatcher = stubbedRequests(s, stub);
+	var max = LspSnapshotRequests.new(null, null, null).MAX_WAITING;
+	var params = s.at("Use.v3", 2, USE_THING, ",\"context\":{\"includeDeclaration\":true}");
+	for (i < max + 1) dispatcher.handle(payload(i + 1, "textDocument/references", params));
+	t.asserti(1, stub.replies.length);
+	t.assert(stub.reply(1) != null && stub.reply(1)["result"] == JsonValue.Null, "the oldest is answered with its method's failure");
+	stub.fire();
+	t.asserti(max + 1, stub.replies.length);
+	for (i = 2; i <= max + 1; i++) expectIncomplete(t, stub.reply(i));
 	s.server.close();
 }
