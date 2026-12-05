@@ -223,7 +223,7 @@ class QueuedLanguageClient extends LanguageClient {
 // The program names that src/Log.v3 puts at the start of each line: the
 // server's own and, through the analysis worker whose stderr the server
 // passes on, the worker's.
-const SERVER_LOG_PREFIXES = ['virgil-lsp: ', 'virgil-lsp-worker: '];
+const SERVER_LOG_PREFIXES = ['virgil-lsp: ', `${WORKER_NAME}: `];
 
 // The level of one line of the server's standard error. The server prefixes
 // its own lines with its program name and, for an error or a warning, the

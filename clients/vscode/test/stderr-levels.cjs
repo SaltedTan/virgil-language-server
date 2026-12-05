@@ -66,6 +66,8 @@ test('the stderr hook logs every line, in order, with its text unchanged', async
     'virgil-lsp-worker: warning: the worker is slow',
     'virgil-lsp: the client watches project files and sources',
     'a runtime crashed',
+    '!NullCheckException',
+    '\tin Main.run() [Main.v3 @ 3:5]',
   ].join('\r\n'));
   await ended;
   await new Promise((resolve) => setImmediate(resolve));
@@ -74,5 +76,7 @@ test('the stderr hook logs every line, in order, with its text unchanged', async
     ['warn', 'virgil-lsp-worker: warning: the worker is slow'],
     ['info', 'virgil-lsp: the client watches project files and sources'],
     ['error', 'a runtime crashed'],
+    ['error', '!NullCheckException'],
+    ['error', '\tin Main.run() [Main.v3 @ 3:5]'],
   ]);
 });
