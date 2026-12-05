@@ -186,6 +186,7 @@ severity, URI, and edited version.
 | `completion_hit` | Immediately repeat the identical completion at the same position and version. |
 | `syntax_diagnostic` | Full-text `didChange` appending `def benchBroken = ;` to a nonempty `publishDiagnostics` for that version. Only the edited file's parser runs on this path. |
 | `semantic_diagnostic` | Full-text `didChange` appending an unresolved global to its nonempty diagnostic publication, including the 200 ms debounce and the project's automatic analysis. With partial analyses ([ADR-0021](decisions/0021-partial-analysis-snapshots.md)), that analysis collects occurrences for the open query document only. |
+| `references_after_edit` | After the restore, which edits the query document and waits for that edit's automatic analysis, `references` at once, to its decoded reply. With partial analyses, the request waits for one complete analysis; see [Complete snapshots](#complete-snapshots). |
 
 Before each error edit, an untimed restore sends the original text, awaits a
 successful definition reply, and checks its version. That reply drains the
@@ -242,6 +243,25 @@ builds that emit only `snapshot_bytes`, and summaries leave a null out. Generic
 probe summaries omit `snapshot_complete`. A build that emits it must emit it
 beside each `snapshot_bytes` in the session trace.
 `--require-probes` still checks the other probes on older builds.
+
+`references_after_edit` measures the first every-file request after an edit.
+Each operation runs the restore, an edit followed by a definition that waits
+for the edit's automatic analysis, and then times `references` at once,
+before the idle completion of ADR-0021's section 5 could run. Each sample records `complete_before`, whether
+the restore's `virgil-lsp/snapshot` reply was complete, read as the navigation
+inspection reads it, so that a missing member counts as complete only on a
+build known to predate version 19. With `--require-probes`, a sample whose
+snapshot was partial must show exactly one worker transaction, an automatic
+analysis whose `snapshot_complete` is 1, with no worker start. A sample whose
+snapshot was complete must show no transaction. This covers a build that
+predates version 19, a build with partial analyses off, and a project whose
+every file is open, where the automatic analysis selects every file and is
+complete. The scenario runs in every block, after `semantic_diagnostic`, and its
+`latency_ms` is summarized and compared like the other latency scenarios'.
+The [reference baseline](#reference-baseline) table and the
+[resource checks](#resource-checks) don't list it yet. With partial
+analyses on, the resource checks would warn about its unreviewed worker
+transactions.
 
 ### Error-result regression
 
