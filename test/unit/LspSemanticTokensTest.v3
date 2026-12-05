@@ -482,7 +482,7 @@ class TokenBaselineSession {
 		response = null;
 		dispatcher.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"textDocument/semanticTokens/full\",\"params\":{\"textDocument\":{\"uri\":\"%s\"}}}", main));
 	}
-	def wait(ctx: ProjectContext, candidate: LspSnapshotWaiters) -> LspSnapshotWaiters {
+	def wait(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool) -> LspSnapshotWaiters {
 		waiter = candidate;
 		return candidate;
 	}

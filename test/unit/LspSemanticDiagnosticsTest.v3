@@ -803,7 +803,7 @@ def test_urgent_context_starts_first(t: Tester) {
 	var fds = Array<int>.new(4);
 	while (semantic.pollTimeout() > 0) HostOs.poll(fds, 0, semantic.pollTimeout());
 	var listener = LspSnapshotWaiters.new(LspSnapshotRequests.new(store, projects, send));
-	t.assert(semantic.whenAnalyzed(second, listener) == listener, "the listener is registered");
+	t.assert(semantic.whenAnalyzed(second, listener, false) == listener, "the listener is registered");
 	t.assertz(true, supervisor.busy());
 	t.asserti(1, semantic.waitingCount());
 	while (semantic.busy()) {

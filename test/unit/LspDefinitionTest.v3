@@ -557,7 +557,7 @@ class RetainedListener {
 	var waiters: LspSnapshotWaiters;
 	var cancelling: bool;
 	def replies = Vector<HashMap<string, JsonValue>>.new();
-	def whenAnalyzed(ctx: ProjectContext, candidate: LspSnapshotWaiters) -> LspSnapshotWaiters {
+	def whenAnalyzed(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool) -> LspSnapshotWaiters {
 		if (waiters == null) waiters = candidate;
 		return waiters;
 	}

@@ -93,7 +93,7 @@ class LspRename(store: DocumentStore, projects: WorkspaceProjects, requests: Lsp
 		if (invalid != null) return respond(request.id, fail(invalid));
 		var r = LspRenameRequest.new(this, request.id, newName);
 		if (pending == null) pending = r;
-		var waiting = requests.submit(request, "rename", REQUIRES, r.prepare, fail, r.deliver, requestRefusal(r, _));
+		var waiting = requests.submit(request, "rename", REQUIRES, r.prepare, fail, r.deliver, requestRefusal(r, _), true);
 		if (pending == r) r.waiting = waiting;
 	}
 	private def requestRefusal(r: LspRenameRequest, key: string) -> string {
@@ -249,9 +249,11 @@ class LspRename(store: DocumentStore, projects: WorkspaceProjects, requests: Lsp
 		if (refusal != null) return fail(refusal);
 		// The preflight took time: every source must still be what was
 		// analyzed and edited, and the project the same, with the same files,
-		// as eligibility checks them.
+		// as eligibility checks them. The edits came from every file's
+		// references, which only a complete snapshot has; LspSnapshotRequests
+		// planned the rename from one.
 		var ctx = projects.forDocument(s.documentVersions[p.at.index].uri).active;
-		if (ctx != p.ctx || !requests.current(ctx, s)
+		if (ctx != p.ctx || !s.complete || !requests.current(ctx, s)
 				|| LspRenameEligibility.check(p.at, projects, p.selection.decl, p.selection.token) != null) {
 			return fail(CHANGED);
 		}
