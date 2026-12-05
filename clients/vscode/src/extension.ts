@@ -4,6 +4,7 @@
 import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import * as readline from 'node:readline';
 import { clearTimeout, setTimeout } from 'node:timers';
 import * as vscode from 'vscode';
 import {
@@ -21,6 +22,7 @@ import {
   ResponseError,
   ServerOptions,
   State,
+  StdioOptions,
   TransportKind,
 } from 'vscode-languageclient/node';
 
@@ -218,6 +220,46 @@ class QueuedLanguageClient extends LanguageClient {
   }
 }
 
+// The program names that src/Log.v3 puts at the start of each line: the
+// server's own and, through the analysis worker whose stderr the server
+// passes on, the worker's.
+const SERVER_LOG_PREFIXES = ['virgil-lsp: ', `${WORKER_NAME}: `];
+
+// The level of one line of the server's standard error. The server prefixes
+// its own lines with its program name and, for an error or a warning, the
+// severity, as src/Log.v3 writes them. A line without that prefix is not the
+// server's own log, such as a runtime crash and its stack trace, so it stays
+// an error as it was before.
+export function stderrLevel(line: string): 'info' | 'warn' | 'error' {
+  for (const prefix of SERVER_LOG_PREFIXES) {
+    if (!line.startsWith(prefix)) continue;
+    const message = line.slice(prefix.length);
+    if (message.startsWith('error: ')) return 'error';
+    if (message.startsWith('warning: ')) return 'warn';
+    return 'info';
+  }
+  return 'error';
+}
+
+// The language client's stdout and stderr hooks. It needs both: the server
+// writes only protocol messages to stdout, so the stdout hook should never
+// receive data, and one info line per line is the library's default.
+export const stdioOptions: Required<StdioOptions> = {
+  stdout(input, outputChannel) {
+    readline.createInterface({ input, crlfDelay: Infinity, terminal: false, historySize: 0 })
+      .on('line', (line) => outputChannel.info(line));
+  },
+  stderr(input, outputChannel) {
+    readline.createInterface({ input, crlfDelay: Infinity, terminal: false, historySize: 0 })
+      .on('line', (line) => {
+        const level = stderrLevel(line);
+        if (level === 'error') outputChannel.error(line);
+        else if (level === 'warn') outputChannel.warn(line);
+        else outputChannel.info(line);
+      });
+  },
+};
+
 export function activate(context: vscode.ExtensionContext): Promise<void> {
   extensionPath = context.extensionPath;
   deactivating = false;
@@ -356,6 +398,8 @@ async function start(): Promise<void> {
     // The client also writes the server's stderr here and, while the
     // channel's log level is Trace, the message trace.
     outputChannel: output,
+    // Keep the level that the server gave each of its stderr lines.
+    stdioOptions,
   };
   // The client ID `virgil` makes the client read `virgil.trace.server`.
   const started = new QueuedLanguageClient('virgil', CHANNEL_NAME, serverOptions, clientOptions);
