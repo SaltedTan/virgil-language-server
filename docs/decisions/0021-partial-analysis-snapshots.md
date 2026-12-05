@@ -1,0 +1,175 @@
+# 0021. Collect occurrences for open documents, and complete the snapshot on demand
+
+- Status: Proposed
+- Date: 2026-12-05
+- Discussion: [#668](https://github.com/SaltedTan/virgil-language-server/issues/668)
+
+## Context
+
+An automatic analysis collects, encodes, sends, and decodes the occurrences of every file of its project after every edit ([ADR-0004](0004-analysis-worker-process.md)). The requests an editor sends while the user types read only the open documents' occurrences. These are inlay hints, semantic tokens, document highlights, hover, definition, and signature help. On a large project, collecting the rest is most of the analysis.
+
+A recorded LazyVim session measured this on a Wizard engine checkout, an `x86-64-linux` unit-test project of 225 files and 3.3 MB, with one session per build. It compared `main` with an ablation that collects occurrences for the edited file only. Medians per automatic analysis:
+
+| Measure | `main` | Edited file only |
+| --- | ---: | ---: |
+| worker `adapter_us` (parse and verify) | 121.1 ms | 119.5 ms |
+| worker `collect_us` | 134.6 ms | 5.4 ms |
+| worker `result_encode_us` | 64.6 ms | 2.9 ms |
+| server `result_decode_us` | 18.6 ms | 1.0 ms |
+| server `roundtrip_us` | 363.2 ms | 141.8 ms |
+| `result_bytes` | 4.24 MB | 0.15 MB |
+| `textDocument/semanticTokens/full` reply, p50 | 449 ms | 144 ms |
+| `textDocument/inlayHint` reply, p50 | 643 ms | 230 ms |
+
+The open document's replies were the same in both builds.
+
+Four properties of the server shape the decision:
+
+- **Collection is per file and lazy.** `ProgramAnalysis` collects a file's occurrences, declaration sites, builtin uses, calls, hints, and parent links in one walk the first time anything asks for them (`AeneasAdapter.v3`, `declarationSites` and `parentLinks` call `file.occurrences()`). The encoder asks only for the files it is given (`AnalysisWire.encodeOccurrences`). Its declarations table holds those files' sites first, then the declarations their uses resolve to, the type targets they need, and any query answer's declarations. A site's parent is sent only when the parent is in that table. So a result that leaves a file out omits its occurrences, its sites, and the parents of its declarations, and the worker never walks it.
+- **Diagnostics come from verification**, which covers the whole program whatever is collected.
+- **A running analysis cannot be interrupted.** Replacing an obsolete analysis's worker was measured and rejected ([#262](../benchmarks.md#reclaiming-obsolete-jobs), [ADR-0004](0004-analysis-worker-process.md#restart-policy)). Any analysis started in front of the next keystroke delays that keystroke's analysis by its whole length.
+- **A request already waits for a missing analysis.** A request against a missing or stale snapshot joins the listener of its context's waiting or running analysis. After an eviction, it schedules an urgent demand analysis (`LspSnapshotRequests.submitAt`, `LspSemanticDiagnostics.whenAnalyzed`).
+
+## Decision
+
+### 1. The request names the files whose occurrences it wants
+
+`AnalysisWire.PROTOCOL_VERSION` becomes 19.
+
+- **`ANALYZE`** gets a flag, `SELECT_FILES` (8). With it, a count follows the sources and the target, then that many path indexes in strictly increasing order. A path index points into the request's distinct paths in order of first appearance, as `RESULT` path indexes do. The worker collects and encodes occurrence data only for the selected paths. Without the flag, it collects every distinct path, as in version 18. `SELECT_FILES` requires `WANT_OCCURRENCES` and excludes `WANT_SCOPE`: completion and signature-help queries are unchanged. The worker treats these requests as malformed: the flag without `WANT_OCCURRENCES` or with `WANT_SCOPE`; a negative count, or one above the distinct paths; and an index that is out of range or not above the previous one. `AnalysisWire.analyzeFrameSize` counts the selection.
+- **`RESULT`'s layout doesn't change.** Its files section holds exactly the selected files, each once. Given the request's selection, the decoder treats a result as malformed if it omits a selected file or names an unselected one. Without a selection, the selection is every distinct path. The declarations table, the call signatures, and the string table hold what the selected files need, as the encoder already builds them. Diagnostics, their omitted counts, and the statistics are unchanged. `collect_us` measures only the selected files.
+- **Who sends a selection.** Automatic project analyses send one (section 6). These analyses never do: a rename's preflight, the development request `virgil-lsp/analyze`, the CLI's `analyze`, and query analyses. A rename's preflight compares bindings in every file (`LspRenameBindings`). The development request replaces its project's snapshot, which requests don't wait for (`LspDevelopmentAnalysis.complete`). When the selection would hold every distinct path, the server omits the flag.
+
+The selection is the only change to what crosses the boundary. No compiler object crosses, and only `src/analysis/` touches Aeneas types.
+
+### 2. What a snapshot records
+
+A snapshot records whether it is **complete**: its request had no selection. Its files say which paths have occurrence data, since `AnalysisSnapshot.fileIndex(path)` is null for a path the result didn't name. A partial snapshot's `declarations` is "every declaration named in the selected files, or that an occurrence in them resolves to". Its parents cover only the selected files' declarations, and only when the parent is indexed. The development request `virgil-lsp/snapshot` reports `complete`.
+
+Every snapshot of an automatic analysis records document versions as today. An overlay version records the open document's identity, and a disk version records none (`LspAnalysisCapture.capture`). Opening or closing a document makes every snapshot that captured the file stale (`AnalysisDocumentVersion.matchesDocument`), and both events schedule an analysis (`LspServer.documentOpened`, `documentClosed`). So a **current** partial snapshot holds the occurrence data of every document of its context that is open now. Open-document comparisons for refreshes only run against current snapshots (`LspSemanticTokens.compare`, `LspInlayHints.compare`), so they never see an open document without data.
+
+### 3. Which requests need a complete snapshot
+
+A request reads one of three things:
+
+- **Named file**: the file the request names, plus the program-wide entries that this file's uses lead to. A position, range, or document request names its document. A type or call hierarchy item request names the item's file.
+- **Every file**: other files' occurrences, sites, calls, or parents.
+- **No occurrence data**.
+
+| Request | What it reads | Class |
+| --- | --- | --- |
+| `textDocument/hover` | its file's use or site; the target's signature, use type, and comment span in the declaration's record; the target file's text for the comment | Named file |
+| `textDocument/definition`, `textDocument/typeDefinition` | its file's use; the target's range and resolved type target in the declarations table | Named file |
+| `textDocument/documentHighlight` | `references` restricted to its own file | Named file |
+| `textDocument/inlayHint` | its file's hints; hint targets' ranges | Named file |
+| `textDocument/semanticTokens/full` | its file's uses and sites; targets' kinds, flags, and paths | Named file |
+| `textDocument/signatureHelp`, answered from the snapshot | its file's calls and their signatures | Named file |
+| `textDocument/documentSymbol` | the outline; signatures from its own file's sites, when the snapshot matches the document | Named file; never waits |
+| `textDocument/prepareCallHierarchy` | its file's use; the target's signature and its file's outline | Named file |
+| `callHierarchy/outgoingCalls` | the item file's sites and calls | Named file (the item's) |
+| `typeHierarchy/supertypes` | the item file's sites and their parents | Named file (the item's) |
+| `textDocument/prepareTypeHierarchy` | the target's parent, for a variant case's `variant` data, which a partial result drops when the case is declared in an unselected file | Every file |
+| `typeHierarchy/subtypes` | every file's parents | Every file |
+| `callHierarchy/incomingCalls` | every file's calls and sites | Every file |
+| `textDocument/references` | every file's occurrences | Every file |
+| `textDocument/implementation` | every file's parents | Every file |
+| `textDocument/prepareRename` | the override family (every file's parents) and its uses in every file | Every file |
+| `textDocument/rename` | as prepare rename, and its preflight compares every file's bindings | Every file |
+| `workspace/symbol` | every file's sites | Every file |
+| completion, completion resolve, signature help after repair | a temporary query analysis without occurrences | No occurrence data |
+| semantic diagnostics | verification | No occurrence data |
+| folding ranges, selection ranges, formatting, code actions | the document's own parse | No occurrence data |
+
+A **named-file** request needs a complete snapshot only when the snapshot has no data for its file. That happens for a request about a document that isn't open, such as an item in a closed file. An **every-file** request always needs one.
+
+### 4. Waiting for a complete snapshot
+
+`LspSnapshotRequests` answers a request at once when its context's snapshot is current and the request doesn't need a complete snapshot. Otherwise the request waits through `whenAnalyzed`, which takes whether the request needs a complete analysis:
+
+- **A waiting analysis of the context** becomes urgent, as today. If the request needs a complete analysis, the waiting one becomes complete.
+- **A running complete analysis**: the request joins its listener.
+- **A running partial analysis**: if the request needs a complete analysis, it waits for an urgent complete analysis queued after the running one. Otherwise it joins the running analysis.
+- **Nothing waiting or running**: if the request needs a complete analysis and the context's snapshot is current and partial, `whenAnalyzed` schedules an urgent complete analysis. This is the demand analysis of an eviction, which keeps its rules. Otherwise it returns null, as today.
+
+`MAX_WAITING` (256) bounds these requests, as it bounds the others. When the analysis ends, each request is answered once from the snapshot its context then holds, without waiting again. If an every-file request finds that snapshot partial, it gets its method's failure reply: "the project's complete analysis is not available". It doesn't get an answer from partial data.
+
+`workspace/symbol` becomes a deferred request through `LspSnapshotRequests`. Some loaded contexts may hold a snapshot that matches its project and is partial. Workspace symbols make each such context's complete analysis due, as an every-file request does, and the request answers once every one of those analyses has ended. Contexts without a snapshot, and stale snapshots, still contribute as today, file by file.
+
+### 5. Idle completion
+
+`IDLE_COMPLETION_MS` is 2,000 ms. A context gets a complete analysis when all of these hold:
+
+- its retained snapshot is current and partial;
+- no analysis of it waits or runs;
+- no job waits and no other context is due;
+- at least 2,000 ms have passed since the last event that scheduled it;
+- no complete analysis of it has failed since that event (section 7).
+
+That analysis is an ordinary automatic analysis without a selection, and it isn't urgent. Contexts take turns in `loadedContexts` order, one analysis at a time, so after a configuration change, contexts with no open document complete one by one.
+
+- **Debounce.** A partial analysis starts 200 ms after the last change (`DEBOUNCE_MS`). Idle completion waits 2,000 ms from the same event, so the worker is idle for about 1.66 s after a 142 ms partial analysis before it starts. Typing pauses shorter than 2 s never start one. Every change schedules a waiting partial analysis, which blocks idle completion until it has run.
+- **Turn-taking.** Idle completion has the lowest priority. Jobs and due or urgent contexts start first, and `jobLast` alternation is unchanged.
+- **Staleness.** An edit during an idle completion waits behind it, at most one complete analysis. The edit's partial analysis then runs as usual. The completed analysis still becomes the context's snapshot, as any completed automatic analysis does. Its diagnostics are discarded as stale, and the edit's partial snapshot replaces it. Idle completion is armed again by the next partial analysis.
+- **Worker replacement.** Idle completion adds at most one analysis per context for each pause of 2 s or more. These analyses count toward the worker's 100-analysis limit and its other limits like any other.
+- **Tests.** Idle completion is not `busy()`. A test's settle loop, which polls while `LspServer.analyzing()` is true, doesn't wait 2 s for it. `pollTimeout()` includes its due time. `advance(ms)` moves it as it moves the debounce.
+
+Replacing a partial snapshot with a complete one of the same inputs publishes and refreshes nothing new. Diagnostics are published only when their encoded notification differs from the last one sent (`LspDiagnosticLists.publish`). Token and inlay-hint refreshes compare content hashes of open documents, not declaration indexes (`LspSemanticTokens.remember`, `LspInlayHints.remember`, `targetFingerprint`).
+
+### 6. Document set and contexts
+
+An automatic analysis selects every source of its context whose document is open when its inputs are captured: the versions whose identity is not null. It selects all of these, not only the document that changed. A document open in several contexts is selected in each of their analyses, and requests use the active context's snapshot, as today. A context with no open document gets a partial analysis that selects nothing. Its result carries diagnostics and no files. Single-file mode has no context and no automatic analysis, so it is unaffected.
+
+### 7. Admission, eviction, and failure
+
+Admission is unchanged. Every automatic analysis reserves `MAX_RESULT_ALLOCATION` plus its provenance before it starts (`LspSemanticDiagnostics.start`), and a retained snapshot is charged what it decodes to. A partial snapshot is charged less, which leaves more room for other contexts. A partial and a complete analysis reserve the same amount, so admission never refuses one and accepts the other.
+
+A context's demand analysis after an eviction is complete when a waiting request needs a complete snapshot, and partial otherwise.
+
+A complete analysis can fail where a partial one succeeds: its result exceeds the 16 MiB decoding budget (`TOO_LARGE`), or it crashes or times out. The context then records that its complete analysis failed. This latch works like `ProjectContext.evicted`, and the next event that schedules the context clears it. Until then, neither idle completion nor an every-file request starts another complete analysis. Every-file requests get their failure reply with the reason. The warning that an automatic analysis failed (`window/showMessage`) is unchanged.
+
+### 8. Budgets and benchmark
+
+The [performance budgets](../performance-budgets.md#targets) ([ADR-0016](0016-performance-budgets.md)) keep their meaning:
+
+- **`references`, `prepareRename`, and `rename`** keep their meaning on a complete snapshot.
+- **`semantic_diagnostic`** and the two first-semantic rows measure from an edit or open to the diagnostics. They now measure a partial analysis, so their numbers fall on projects with closed files.
+- **`definition`, `hover`, `completion_miss`, `completion_hit`, and `syntax_diagnostic`** are unaffected. So are `fresh_analysis`, `reused_analysis`, `error_analysis`, and `refresh_analysis`, which use the development request and remain complete.
+
+Changing a budget's number is the maintainer's decision.
+
+`scripts/bench-lsp.py` changes in three ways:
+
+- **Navigation.** The benchmark opens only the query document. Its first automatic analysis, which the configuration's `definition` waits for, is therefore partial on any fixture with more than one file. Before the measured loop of `definition`, `hover`, `references`, `prepareRename`, and `rename`, one unmeasured `references` request waits for the complete analysis. The `snapshot()` precondition before each measured request also requires `complete`. Nothing in the loop replaces the snapshot. A rename's preflight and completion analyses are temporary, so every measured request sees a complete snapshot.
+- **Diagnostics and the editor session.** `syntax_diagnostic`, `semantic_diagnostic`, and `editor_session` keep their sequencing: `restore()`, then the measured edit or typing, with no pause of 2 s. Their samples record `complete_analyses`, the complete automatic analyses during the operation, so that an idle completion inside a measurement is visible.
+- **New scenario: `references_after_edit`.** Each operation runs `restore()`: an edit, and a `definition` answered from its partial analysis. It then measures `references` at once, which waits for one complete analysis. This proposes a new budget row for each fixture, with targets set from its first capture.
+
+## Consequences
+
+- **Faster while typing.** The analyses an editor waits for while typing take parse, verification, and the open documents' collection. Measured with one open file, the round trip falls from 363 ms to 142 ms, and semantic tokens and inlay hints arrive about three times sooner. Each further open document adds its own collection.
+- **What waits.** The first every-file request after an edit, made before idle completion, waits for one complete analysis: about 360 ms on the measured project, plus any partial analysis already running. So does a named-file request about a document that isn't open. Workspace symbols can wait for one complete analysis for each loaded context whose snapshot is partial.
+- **Memory.** Retained partial snapshots are charged less, so evictions are rarer. The peak doesn't change: complete analyses still run, and a complete snapshot decodes beside the partial one it replaces, as today.
+- **Worker analyses.** Idle completion adds up to one complete analysis per pause of 2 s or more, and every-file requests add demand analyses. In exchange, every analysis during typing is cheaper.
+- **Test surface.** These tests change:
+  - `AnalysisWire` tests: the protocol version, selection encoding and decoding, rejections, and result shapes with a selection.
+  - `AnalysisSupervisor` tests: the selection's frame size.
+  - `LspSemanticDiagnostics` tests: a complete demand analysis, upgrading a waiting analysis, queueing after a running partial one, idle completion and its due time, the failure latch, and that a partial-to-complete replacement sends no refresh.
+  - `LspSnapshotRequests` tests: waiting for a complete snapshot.
+  - Waiting `workspace/symbol`.
+  - The opt-in `test/protocol/evicted_snapshot.py`, which waits for 4 quiet seconds and requires that no analysis runs afterwards: its contexts now each get one idle completion first.
+
+  Tests that open every source of their project still get complete analyses and don't change. Unit tests that build snapshots directly from `AnalysisWire.encodeResult` also stay complete. Tests whose closed files are read by a cross-file request get correct answers after a wait.
+- **ADR-0004.** This changes ADR-0004's `ANALYZE` and `RESULT` rows, its occurrence-section description ("the files" become the selected files), and its first clients: automatic analyses send a selection. The implementation records version 19 in ADR-0004's wire table, as each earlier version did.
+- **Out of scope.** Parsing and verifying unchanged files, about 120 ms of the remaining 142 ms on the measured project ([parsed-tree ownership](../architecture.md#parsed-tree-ownership)). Reusing any file's occurrences across analyses, and interrupting an analysis.
+
+## Alternatives considered
+
+- **Complete the snapshot after every debounce.** A complete analysis would start as soon as each partial one ended. A keystroke within its length, which at 10 keys a second is the next one, would wait for it, giving back the gain. The 2 s idle period starts one only when the user has stopped.
+- **Collect only the changed document.** Another open document, such as a split view or the file a definition opened, would lack data in every snapshot. Its hover, highlights, hints, and tokens would wait for a complete analysis. Each analysis would also change which open documents have data, and refresh comparisons would ask clients for tokens and hints that the next request couldn't serve without waiting.
+- **Keep the verified program in the worker and answer a follow-up request for the remaining occurrences.** [ADR-0004](0004-analysis-worker-process.md#alternatives-considered) rejected a long-lived program because a crash or replacement loses it. The worker's heap also rules it out:
+  - The Aeneas sources' program needs 80 to 100 MB of live heap ([ADR-0004 measurements](0004-analysis-worker-process.md#measurements)). Kept across requests, it would exceed the live-heap limit of an eighth of the heap (48 MB) and retire the worker after every analysis.
+  - Every collection would copy it. One copying collection of the live program added 230 ms to an analysis ([supported program size](0004-analysis-worker-process.md#supported-program-size)).
+  - The forced collection after each sent result assumes nothing survives the request ([#283](0004-analysis-worker-process.md#supported-program-size), [ADR-0015](0015-gc-global-register-allocation.md)).
+  - A follow-up request couldn't be interrupted either, and would save only parse and verification, about 120 ms.
+- **Reuse unchanged files' occurrences from the previous snapshot.** An edit in one file changes other files' data. Uses in unchanged files resolve to declarations of the edited file, whose ranges and indexes move. A changed signature or a new declaration changes what an unchanged identifier binds to ("an edit to any file can change what an unchanged identifier binds to", `LspSnapshotRequests.current`; [parsed-tree ownership](../architecture.md#parsed-tree-ownership)). Telling which files are unaffected would need the dependency tracking that verification alone has.
+- **Kill a superseded analysis's worker.** [#262](../benchmarks.md#reclaiming-obsolete-jobs) measured replacing obsolete work: diagnostics after a typing burst arrived later, and a fresh worker's analysis is slower than a reused one's. Idle completion keeps a complete analysis out of the way of typing instead of killing it.
+- **Answer every-file requests from a partial snapshot.** References, rename, implementation, the hierarchies, and workspace symbols would silently omit closed files. Rename's preflight would refuse every rename, since its comparison requires the same files in both snapshots (`LspRenameBindings`).

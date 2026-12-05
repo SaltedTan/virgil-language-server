@@ -24,5 +24,6 @@ Short records of durable technical decisions. Each one states the context, the d
 | [0018](0018-native-target-analysis.md) | Analyze a project for a native target | Accepted; amends [0007](0007-bundled-virgil-library.md) and [0014](0014-compatibility-and-support-policy.md) |
 | [0019](0019-formatter.md) | Format Virgil code in its author's style, keeping line breaks | Accepted; supersedes the roadmap's formatter non-goal |
 | [0020](0020-jvm-fallback-for-apple-silicon.md) | Ship a JVM fallback for Apple Silicon without Rosetta 2 | Accepted; amends [0003](0003-supported-platforms.md) |
+| [0021](0021-partial-analysis-snapshots.md) | Collect occurrences for open documents, and complete the snapshot on demand | Proposed; would amend [0004](0004-analysis-worker-process.md) |
 
 To add one, copy [0000-template.md](0000-template.md) to the next number and open a pull request.
