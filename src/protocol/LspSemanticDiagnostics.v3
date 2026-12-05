@@ -42,6 +42,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	var parser: LspParserDiagnostics;
 	// See "Semantic diagnostics" in docs/architecture.md for the measurements.
 	def DEBOUNCE_MS = 200;
+	// A context whose snapshot is current and partial gets one complete
+	// analysis, an idle completion, once this long has passed since the last
+	// event that scheduled it and nothing else waits to start (ADR-0021).
+	def IDLE_COMPLETION_MS = 2000;
 	// Makes an automatic analysis that no request needs to be complete
 	// partial: it collects occurrences only for the open documents of its
 	// context (ADR-0021). Off until requests that read every file can wait for
@@ -55,6 +59,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	var compareOpen: (ProjectContext, AnalysisSnapshot, Array<ProjectContext>) -> void;
 	private var running: LspSemanticRun;
 	private var waiting = Vector<LspSemanticWait>.new();
+	// The contexts whose partial snapshot, which an automatic analysis
+	// installed, has not started an idle completion, so that each partial
+	// snapshot starts at most one. With partial analyses off it stays empty.
+	private var idle = Vector<ProjectContext>.new();
 	// The jobs waiting for the supervisor, first come first, and the one it
 	// runs. Each owner keeps at most one waiting: a rename has one pending
 	// at a time, and a completion replaces its waiting job.
@@ -89,6 +97,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		if (!closed) configurationChanged = true;
 	}
 	// True while the supervisor runs an analysis, or a context or a job waits.
+	// An idle completion that has yet to start is not counted until it runs.
 	def busy() -> bool {
 		return supervisor.busy() || waitingCount() > 0 || jobs.length > 0;
 	}
@@ -121,7 +130,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	def waitingCount() -> int {
 		return waiting.length;
 	}
-	// The poll timeout: the supervisor's deadline, or the next due context.
+	// The poll timeout: the supervisor's deadline, or the next due context or
+	// idle completion.
 	def pollTimeout() -> int {
 		var timeout = supervisor.pollTimeout();
 		if (closed || supervisor.busy()) return timeout;
@@ -130,12 +140,19 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			var remaining = Ints.max(0, waiting[i].due - now);
 			if (timeout < 0 || remaining < timeout) timeout = remaining;
 		}
+		for (i < idle.length) {
+			if (!idleReady(idle[i])) continue;
+			var remaining = idleRemaining(idle[i], now);
+			if (timeout < 0 || remaining < timeout) timeout = remaining;
+		}
 		return timeout;
 	}
-	// Brings every waiting context {ms} closer to due, as if that much more
-	// time had passed, for tests that would otherwise sleep out the debounce.
+	// Brings every waiting context and idle completion {ms} closer to due, as
+	// if that much more time had passed, for tests that would otherwise sleep
+	// out the debounce or the idle period.
 	def advance(ms: int) {
 		for (i < waiting.length) waiting[i].due -= ms;
+		for (ctx in projects.loadedContexts()) ctx.scheduledMs -= ms;
 	}
 	// Called after every poll. Completes the supervisor's analysis for its
 	// submitter, then starts the next one.
@@ -273,6 +290,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		runningJob = null;
 		jobs.clear();
 		waiting.clear();
+		idle.clear();
 		configurationChanged = false;
 	}
 	private def enqueue(contexts: Array<ProjectContext>, debounce: bool) {
@@ -288,8 +306,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		for (ctx in contexts) {
 			if (!ctx.config.current) continue;
 			// An event ends a latched completion failure, and one during an
-			// analysis keeps that analysis's failure from latching.
+			// analysis keeps that analysis's failure from latching. Idle
+			// completion counts from it.
 			ctx.completionFailure = null;
+			ctx.scheduledMs = now;
 			if (running != null && running.context == ctx) running.rescheduled = true;
 			// A waiting analysis keeps its completeness, urgency, and listener,
 			// and captures the latest inputs when it starts.
@@ -325,7 +345,15 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				startJob();
 				continue;
 			}
-			if (next == null) return;
+			if (next == null) {
+				// Idle completion comes last, and leaves the turns of jobs
+				// and due contexts as they were.
+				var ctx = nextIdle(now);
+				if (ctx == null) return;
+				removeIdle(ctx);
+				start(ctx, true);
+				continue;
+			}
 			jobLast = false;
 			var rest = Vector<LspSemanticWait>.new();
 			for (i < waiting.length) { if (waiting[i] != next) rest.put(waiting[i]); }
@@ -340,6 +368,46 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				finished(next.listener);
 			}
 		}
+	}
+	// Whether {ctx} can get an idle completion once its idle period has
+	// passed: its snapshot is current and partial, no analysis of it waits or
+	// runs, and no completion failure is latched. It is one of {idle}.
+	private def idleReady(ctx: ProjectContext) -> bool {
+		var s = ctx.snapshot;
+		if (!ctx.config.current || s == null || s.complete || ctx.completionFailure != null) return false;
+		if (running != null && running.context == ctx) return false;
+		for (i < waiting.length) { if (waiting[i].context == ctx) return false; }
+		return LspAnalysisCapture.current(store, ctx, s);
+	}
+	// The milliseconds until {ctx}'s idle period has passed, or 0.
+	private def idleRemaining(ctx: ProjectContext, now: int) -> int {
+		return Ints.max(0, ctx.scheduledMs + IDLE_COMPLETION_MS - now);
+	}
+	// The first context, in loadedContexts() order, of those in {idle} that
+	// are ready (idleReady) and whose idle period has passed, or null. Drops
+	// the contexts that no longer hold a partial snapshot: only another
+	// automatic analysis can give them one, and adds them again.
+	private def nextIdle(now: int) -> ProjectContext {
+		var k = 0, first: ProjectContext;
+		for (i < idle.length) {
+			var ctx = idle[i];
+			if (!ctx.config.current || ctx.snapshot == null || ctx.snapshot.complete) continue;
+			idle[k++] = ctx;
+			if (first == null && idleRemaining(ctx, now) == 0 && idleReady(ctx)) first = ctx;
+		}
+		idle.length = k;
+		if (first == null || k == 1) return first;
+		for (ctx in projects.loadedContexts()) {
+			if (ctx == first) return first;
+			if (idleRemaining(ctx, now) > 0 || !idleReady(ctx)) continue;
+			for (i < idle.length) { if (idle[i] == ctx) return ctx; }
+		}
+		return first;
+	}
+	private def removeIdle(ctx: ProjectContext) {
+		var k = 0;
+		for (i < idle.length) if (idle[i] != ctx) idle[k++] = idle[i];
+		idle.length = k;
 	}
 	// Starts an analysis of {ctx}, partial if partial analyses are on unless
 	// it must be {complete}. Failure to form a source URI or capture the
@@ -440,6 +508,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				run.inputs.cacheCompleted(ctx, projects.parseableText, snapshot);
 				snapshot.recordProject(ctx);
 				ctx.snapshot = snapshot;
+				// Each partial snapshot can start one idle completion.
+				if (!snapshot.complete) {
+					removeIdle(ctx);
+					idle.put(ctx);
+				}
 				if (BenchProbe.enabled) {
 					BenchProbe.server(snapshot.generation, "snapshot_bytes", snapshot.retainedBytes);
 					BenchProbe.server(snapshot.generation, "snapshot_complete", if(snapshot.complete, 1, 0));
