@@ -639,9 +639,11 @@ async function serverFiles(run) {
 // interrupt then stops the download, and the tar that extracts it, before the
 // runner exits. @vscode/test-electron marks a finished extraction, and
 // replaces a version's directory that has no mark, as one that an interrupt
-// stopped. Returns VS Code's executable.
+// stopped. The version is {run.version}, or VSCODE_VERSION without one.
+// Returns VS Code's executable.
 async function downloadVSCode(run) {
-  const result = await runGroup(process.execPath, [path.join(__dirname, '..', 'download.cjs'), VSCODE_VERSION, path.join(extension, '.vscode-test')], {
+  const version = run.version ?? VSCODE_VERSION;
+  const result = await runGroup(process.execPath, [path.join(__dirname, '..', 'download.cjs'), version, path.join(extension, '.vscode-test')], {
     env: run.env, timeout: DOWNLOAD_TIMEOUT_MS, signal: run.signal,
     onData: (data, name) => {
       if (name === 'stderr') process.stderr.write(data);
@@ -650,7 +652,7 @@ async function downloadVSCode(run) {
   run.checkpoint();
   const executable = result.stdout.toString().trim();
   if (!succeeded(result) || executable === '') {
-    throw infra(`could not download VS Code ${VSCODE_VERSION}: download.cjs ${outcome(result)}: ${result.stderr.trim()}`);
+    throw infra(`could not download VS Code ${version}: download.cjs ${outcome(result)}: ${result.stderr.trim()}`);
   }
   return executable;
 }

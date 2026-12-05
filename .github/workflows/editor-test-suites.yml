@@ -4,22 +4,25 @@
 name: Editor test suites
 
 # The weekly editor tests workflow runs all jobs in one call. The release
-# workflow calls the required and JVM preview jobs separately. Both test the
+# workflow calls the required jobs, the JVM preview jobs, and the minimum
+# VS Code job separately. Both test the
 # files of the run that calls this workflow: the archives in
 # its archive-x86-64-linux, archive-x86-64-darwin, and archive-jvm-arm64-darwin
 # artifacts and the VSIX in
 # its vsix-<target> artifacts, never building the server or packaging the VSIX again.
 # They run a clean README install in an Ubuntu container, the LazyVim test on
 # Linux with Neovim 0.11 and 0.12 and on macOS,
-# the Extension Host test on macOS on the installed VSIX, and the same suite
+# the Extension Host test on macOS on the installed VSIX, the same test on
+# Linux in the oldest VS Code that the extension accepts, and the same suite
 # through VS Code Remote-SSH on Linux. On macOS, the LazyVim and Extension Host
 # tests run twice: on the x86-64-darwin build under Rosetta 2, and on the JVM
 # build for Apple Silicon (the jvm-arm64-darwin archive and darwin-arm64-jvm
 # VSIX) on a runner with Rosetta 2 installed. test/jvm/native.py rejects
 # translation in every observed descendant and checks that every Java process
 # runs the bundled runtime's arm64 java. The LazyVim test installs the pinned
-# starter and plugins from GitHub, and the Remote-SSH test VS Code, Remote-SSH,
-# and the VS Code Server from Microsoft, without a cache. Each job uploads its
+# starter and plugins from GitHub, the Remote-SSH test VS Code, Remote-SSH,
+# and the VS Code Server from Microsoft, and the Extension Host jobs VS Code
+# from Microsoft, without a cache. Each job uploads its
 # results and logs, also when it fails. The LazyVim, Extension Host, and
 # Remote-SSH jobs also write and validate a result stream (test/e2e/RESULTS.md),
 # which is in the same artifact; a missing or invalid stream fails the job. See
@@ -35,8 +38,9 @@ on:
         required: true
       lanes:
         description: >-
-          Editor lanes to run: all, required (the release gates), or jvm
-          (the two advisory JVM preview editor tests).
+          Editor lanes to run: all, required (the release gates), jvm
+          (the two advisory JVM preview editor tests), or minimum-vscode
+          (the advisory Extension Host test in the minimum VS Code).
         type: string
         default: all
 
@@ -393,6 +397,67 @@ jobs:
         if: always()
         with:
           name: vscode-vsix-macos
+          path: ${{ runner.temp }}/vscode
+          if-no-files-found: warn
+          retention-days: 30
+
+  vscode-vsix-linux-minimum:
+    # The other jobs run the Extension Host test in the pinned VS Code,
+    # VSCODE_VERSION. This job runs it in the oldest VS Code that the
+    # extension's package.json accepts (engines.vscode), on the installed
+    # platform VSIX and its bundle: that VS Code's Node.js loads the packaged
+    # dependencies, and the suite's checks run against its editor. In a
+    # release the job is advisory, in a call of its own (see release.yml); in
+    # the weekly editor tests its failure fails the run.
+    # The artifact holds the test's output and, if a launch failed, that
+    # launch's VS Code logs.
+    # The runner image includes xvfb-run.
+    if: inputs.lanes == 'all' || inputs.lanes == 'minimum-vscode'
+    continue-on-error: ${{ inputs.lanes == 'minimum-vscode' }}
+    name: VS Code Extension Host test (bundled VSIX, linux, minimum VS Code)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix-linux-x64
+          path: ${{ runner.temp }}/vsix
+      - name: Check that the VSIX is the packaged one
+        run: |
+          cd "$RUNNER_TEMP/vsix"
+          sha256sum --check --strict linux-x64.sha256
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Show versions
+        run: |
+          sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+          node --version
+      - name: Install client dependencies from the lockfile
+        working-directory: clients/vscode
+        run: npm ci
+      - name: Extension Host test against the installed VSIX, in the minimum VS Code
+        working-directory: clients/vscode
+        run: |
+          set -o pipefail
+          mkdir "$RUNNER_TEMP/vscode"
+          results=(--results "$RUNNER_TEMP/vscode/vscode.jsonl" --purpose "$RESULTS_PURPOSE")
+          [[ -z $RESULTS_RELEASE ]] || results+=(--release "$RESULTS_RELEASE")
+          xvfb-run -a npm run test:e2e -- --minimum-vscode --vsix "$RUNNER_TEMP"/vsix/*.vsix \
+            --logs "$RUNNER_TEMP/vscode/logs" "${results[@]}" 2>&1 |
+            tee "$RUNNER_TEMP/vscode/test.log"
+      - name: Validate the Extension Host result stream
+        # Prints the stream's verdict in the log, and fails the job when the
+        # stream is missing or invalid (status 2), since a run without valid
+        # evidence isn't a pass. A valid stream of a run that didn't pass
+        # (status 1) only repeats the test step's failure.
+        if: always()
+        run: python3 scripts/editor-results.py validate "$RUNNER_TEMP/vscode/vscode.jsonl"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: vscode-vsix-linux-minimum
           path: ${{ runner.temp }}/vscode
           if-no-files-found: warn
           retention-days: 30

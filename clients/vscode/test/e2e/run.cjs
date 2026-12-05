@@ -10,7 +10,7 @@
 // server that the suite killed.
 // Usage, from clients/vscode after `npm run compile`:
 //
-//   node test/e2e/run.cjs [--vsix path/to/extension.vsix] [--logs DIR]
+//   node test/e2e/run.cjs [--vsix path/to/extension.vsix] [--logs DIR] [--minimum-vscode]
 //     [--results FILE [--release VERSION] [--purpose PURPOSE]] [path/to/virgil-lsp]
 //
 // Without --vsix the default is build/virgil-lsp at the repository root.
@@ -27,7 +27,9 @@
 // is retried once (see attempt). Without a display, run it under xvfb-run on
 // Linux. With --results, results.cjs also writes the run's result stream to
 // FILE, as test/e2e/RESULTS.md describes, and the exit status is 0 exactly
-// when that run passed.
+// when that run passed. With --minimum-vscode, the test runs in the oldest
+// VS Code that the extension's package.json accepts (see minimumVSCodeVersion)
+// instead of VSCODE_VERSION.
 
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -66,11 +68,22 @@ const CHROMIUM_LOG = 'chromium.log';
 const extension = path.resolve(__dirname, '../..');
 const repo = path.resolve(extension, '../..');
 
+// The oldest VS Code that {manifest}, the extension's package.json, accepts:
+// the version of its engines.vscode range, which must be a caret range of a
+// full version, such as ^1.91.0.
+function minimumVSCodeVersion(manifest = JSON.parse(fs.readFileSync(path.join(extension, 'package.json'), 'utf8'))) {
+  const range = manifest?.engines?.vscode;
+  const match = typeof range === 'string' ? /^\^((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(range) : null;
+  if (match === null) throw new Error(`engines.vscode in package.json must be a caret range such as ^1.91.0, not ${JSON.stringify(range)}`);
+  return match[1];
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     options: {
       vsix: { type: 'string' },
       logs: { type: 'string' },
+      'minimum-vscode': { type: 'boolean' },
       results: { type: 'string' },
       release: { type: 'string' },
       purpose: { type: 'string' },
@@ -86,15 +99,16 @@ async function main() {
   const argument = path.resolve(cwd, positionals[0] ?? path.join(repo, 'build/virgil-lsp'));
   const vsix = values.vsix === undefined ? undefined : path.resolve(cwd, values.vsix);
   // Emptied before the test does anything else, so that an earlier run's
-  // stream can't outlive a run that stops early.
+  // stream can't outlive a run that stops early, including during version resolution below.
   const results = values.results === undefined ? undefined : new Results({
     file: path.resolve(cwd, values.results),
     vsix,
     release: values.release ?? null,
     purpose: values.purpose,
     command: commandOf(process.argv.slice(2), cwd, process.env),
-    editorVersion: VSCODE_VERSION,
   });
+  const version = values['minimum-vscode'] ? minimumVSCodeVersion() : VSCODE_VERSION;
+  if (results !== undefined) results.editorVersion = version;
   // Whether the stream gets a run-end: not after a usage error, nor after an
   // interrupt.
   let finish = false;
@@ -148,7 +162,8 @@ async function main() {
       // deadline. Load here: that runner imports this module's shared settings.
       let executable;
       try {
-        executable = cachedVSCode(path.join(extension, '.vscode-test')) ?? await require('./remote-ssh/run.cjs').downloadVSCode({
+        executable = cachedVSCode(path.join(extension, '.vscode-test'), version) ?? await require('./remote-ssh/run.cjs').downloadVSCode({
+          version,
           env: process.env,
           signal: controller.signal,
           checkpoint: () => controller.signal.throwIfAborted(),
@@ -158,7 +173,7 @@ async function main() {
         throw preflightFailure(error.message);
       }
       results?.preflight({
-        observation: `VS Code ${VSCODE_VERSION} is available`
+        observation: `VS Code ${version} is available`
           + (vsix === undefined ? '' : ', the VSIX exists')
           + (server === undefined ? '' : ', and virgil-lsp and virgil-lsp-worker are executable'),
       });
@@ -192,7 +207,7 @@ async function main() {
           results.start();
         }
       }
-      console.log(`VS Code Extension Host test: VS Code ${VSCODE_VERSION}, ${server}`
+      console.log(`VS Code Extension Host test: VS Code ${version}, ${server}`
         + (vsix === undefined ? '' : `, extension installed from ${vsix}`));
       const servers = bundled ? [] : [server, path.join(path.dirname(server), 'virgil-lsp-worker')];
       const options = { executable, settings, project, vsix, servers, keep: logs !== undefined, signal: controller.signal };
@@ -259,9 +274,9 @@ async function main() {
 // no child-process or keeper startup cost. Incomplete extractions must go
 // through the interruptible download. Use the library's platform and path
 // resolution, including the current macOS app executable name.
-function cachedVSCode(cache) {
+function cachedVSCode(cache, version = VSCODE_VERSION) {
   const { systemDefaultPlatform, downloadDirToExecutablePath } = require('@vscode/test-electron/out/util');
-  const dir = path.join(cache, `vscode-${systemDefaultPlatform}-${VSCODE_VERSION}`);
+  const dir = path.join(cache, `vscode-${systemDefaultPlatform}-${version}`);
   return fs.existsSync(path.join(dir, 'is-complete')) ? downloadDirToExecutablePath(dir, systemDefaultPlatform) : undefined;
 }
 
@@ -812,7 +827,7 @@ function openedBeforeExit(input, uri) {
 
 // The Remote-SSH test, remote-ssh/run.cjs, uses the same VS Code version and
 // isolation.
-module.exports = { VSCODE_VERSION, cachedVSCode, attempt, escapeAnnotation, failure, isolatedEnv, keepLogs, retryable, runGroup, windowError };
+module.exports = { VSCODE_VERSION, cachedVSCode, minimumVSCodeVersion, attempt, escapeAnnotation, failure, isolatedEnv, keepLogs, retryable, runGroup, windowError };
 
 if (require.main === module) {
   main().catch((error) => {

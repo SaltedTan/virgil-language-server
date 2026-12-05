@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -93,17 +93,56 @@ test('a completed stable cache resolves exactly as test-electron does, without d
   assert.equal(cachedVSCode(root), undefined);
   fs.mkdirSync(dir);
   assert.equal(cachedVSCode(root), undefined);
-  fs.writeFileSync(path.join(dir, 'is-complete'), '');
+  const alternateDir = path.join(root, `vscode-${systemDefaultPlatform}-1.0.0`);
+  fs.mkdirSync(alternateDir);
   // On macOS the resolver reads the app's product name from Info.plist.
-  if (process.platform === 'darwin') {
-    const contents = path.join(dir, 'Visual Studio Code.app', 'Contents');
-    fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
-    fs.writeFileSync(path.join(contents, 'MacOS', 'Code'), '');
-    fs.writeFileSync(path.join(contents, 'Info.plist'), '<plist><dict><key>CFBundleExecutable</key><string>Code</string></dict></plist>');
+  for (const completed of [dir, alternateDir]) {
+    fs.writeFileSync(path.join(completed, 'is-complete'), '');
+    if (process.platform === 'darwin') {
+      const contents = path.join(completed, 'Visual Studio Code.app', 'Contents');
+      fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+      fs.writeFileSync(path.join(contents, 'MacOS', 'Code'), '');
+      fs.writeFileSync(path.join(contents, 'Info.plist'), '<plist><dict><key>CFBundleExecutable</key><string>Code</string></dict></plist>');
+    }
   }
   const { downloadAndUnzipVSCode, SilentReporter } = require('@vscode/test-electron');
   assert.equal(cachedVSCode(root), await downloadAndUnzipVSCode({
     version: VSCODE_VERSION, cachePath: root, reporter: new SilentReporter(),
   }));
   assert.equal(cachedVSCode(root), downloadDirToExecutablePath(dir, systemDefaultPlatform));
+  const alternate = cachedVSCode(root, '1.0.0');
+  assert.equal(alternate, downloadDirToExecutablePath(alternateDir, systemDefaultPlatform));
+  assert.notEqual(alternate, cachedVSCode(root));
+  assert.equal(cachedVSCode(root, '1.0.1'), undefined);
+});
+
+test('the minimum VS Code is the version of the manifest\'s engines.vscode caret range', () => {
+  const { minimumVSCodeVersion } = require('./e2e/run.cjs');
+  assert.equal(minimumVSCodeVersion({ engines: { vscode: '^1.91.0' } }), '1.91.0');
+  for (const range of ['1.91.0', '>=1.91.0', '^1.91', '^1.91.0 || ^2.0.0', '*', ['^1.91.0'], '^01.91.0', undefined]) {
+    assert.throws(() => minimumVSCodeVersion({ engines: { vscode: range } }), /engines\.vscode in package\.json must be a caret range/, String(range));
+  }
+  assert.throws(() => minimumVSCodeVersion({}), /engines\.vscode in package\.json must be a caret range/);
+  assert.match(minimumVSCodeVersion(), /^\d+\.\d+\.\d+$/);
+});
+
+test('a rejected minimum VS Code range leaves an empty result stream', (t) => {
+  const root = fs.mkdtempSync(path.join(__dirname, '.download-results-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const results = path.join(root, 'results.jsonl');
+  const preload = path.join(root, 'preload.cjs');
+  fs.writeFileSync(results, 'earlier run\n');
+  fs.writeFileSync(preload, `
+const fs = require('node:fs');
+const readFileSync = fs.readFileSync;
+fs.readFileSync = (file, ...options) => file === ${JSON.stringify(require.resolve('../package.json'))}
+  ? '{"engines":{"vscode":">=1.91.0"}}' : readFileSync(file, ...options);
+`);
+  const run = spawnSync(process.execPath, [
+    '--require', preload, path.join(__dirname, 'e2e/run.cjs'), '--minimum-vscode', '--results', results,
+  ], { encoding: 'utf8', timeout: 5000 });
+  assert.ifError(run.error);
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, /engines\.vscode in package\.json must be a caret range/);
+  assert.equal(fs.readFileSync(results, 'utf8'), '');
 });
