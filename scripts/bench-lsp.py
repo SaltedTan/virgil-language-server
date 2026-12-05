@@ -1371,10 +1371,13 @@ def summaries(blocks):
     groups = collections.defaultdict(list)
     for block in blocks:
         for sample in block["samples"]:
+            scenario = sample["scenario"]
+            if scenario == "editor_session":
+                check(sample["completion_requests"] > 0, "editor session sent no completion requests")
             if sample["warmup"]:
                 continue
-            key = (block["build"], block["project"], sample["scenario"])
-            if "latency_ms" in sample:
+            key = (block["build"], block["project"], scenario)
+            if scenario != "editor_session":
                 groups[key + ("latency_ms",)].append(sample["latency_ms"])
             for metric in ("diagnostic_latency_ms", "worker_replacements", "worker_starts", "open_latency_ms",
                            "config_open_latency_ms", "initialize_ms", "discarded_analyses",
@@ -1431,9 +1434,9 @@ def parse_args(argv=None):
     parser.add_argument("--editor-session", action="store_true",
                         help="also replay a recorded editor session: type fixed text key by key with "
                              "coalesced changes, inlay hints, completion and semantic tokens")
-    parser.add_argument("--editor-hints", choices=("every-change", "after-typing"), default="every-change",
+    parser.add_argument("--editor-hints", choices=("every-change", "after-typing"),
                         help="with --editor-session: inlay hints after every change, or one after typing")
-    parser.add_argument("--key-ms", type=float, default=100,
+    parser.add_argument("--key-ms", type=float,
                         help="with --editor-session: mean milliseconds between typed keys (default 100)")
     parser.add_argument("--first-semantic", action="store_true",
                         help="instead time fresh launches to the first semantic diagnostic, in both open orders (#338)")
@@ -1449,6 +1452,12 @@ def parse_args(argv=None):
         parser.error("--first-semantic runs alone; measure the other workloads separately")
     if args.parse_work and (args.error_result or args.typing_burst or args.inlay_refresh or args.editor_session):
         parser.error("--parse-work runs alone; measure the other workloads separately")
+    if not args.editor_session and (args.editor_hints is not None or args.key_ms is not None):
+        parser.error("--editor-hints and --key-ms require --editor-session")
+    if args.editor_hints is None:
+        args.editor_hints = "every-change"
+    if args.key_ms is None:
+        args.key_ms = 100
     if not math.isfinite(args.key_ms) or args.key_ms <= 0:
         parser.error("--key-ms must be positive and finite")
     if args.smoke and args.editor_session:
@@ -1586,9 +1595,8 @@ def main():
                     counts[0] += sample["completion_names"]
                     counts[1] += sample["completion_requests"]
         for (build, project), (names, requests) in sorted(editor.items()):
-            ratio = "n/a" if not requests else f"{names / requests:.1%}"
             print(f"build {build} {project} editor_session completion names/requests: "
-                  f"{names}/{requests} ({ratio})", file=sys.stderr)
+                  f"{names}/{requests} ({names / requests:.1%})", file=sys.stderr)
     except BaseException as error:
         result["error"] = repr(error)
         if args.output != "-" or (mover and mover.info["problems"]):

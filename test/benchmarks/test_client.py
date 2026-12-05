@@ -473,6 +473,9 @@ class SummaryTest(unittest.TestCase):
         blocks = [{"build": 0, "project": "small", "processes": [{"resources": []}], "samples": [
             {"scenario": "definition", "warmup": False, "latency_ms": 1.5, "probes": []}]}]
         self.assertEqual([row["metric"] for row in bench.summaries(blocks)], ["latency_ms"])
+        del blocks[0]["samples"][0]["latency_ms"]
+        with self.assertRaisesRegex(KeyError, "latency_ms"):
+            bench.summaries(blocks)
 
     def test_first_semantic_cannot_be_combined_with_other_workloads(self):
         for flag in ("--error-result", "--typing-burst", "--inlay-refresh", "--parse-work", "--editor-session"):
@@ -508,6 +511,15 @@ class SummaryTest(unittest.TestCase):
             args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", "75.5"])
             self.assertEqual((args.editor_session, args.editor_hints, args.key_ms), (True, mode, 75.5))
 
+    def test_explicit_editor_options_require_editor_session(self):
+        for argv in (["--editor-hints", "after-typing"], ["--key-ms", "75.5"],
+                     ["--editor-hints=every-change"], ["--key-ms=100"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as error:
+                    bench.parse_args(argv)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("require --editor-session", stderr.getvalue())
+
     def test_editor_session_samples_summarize_their_own_metrics(self):
         sample = {"scenario": "editor_session", "warmup": False, "keys": 45, "changes": 34,
                   "completion_requests": 6, "completion_names": 2, "completion_keywords_only": 1,
@@ -526,6 +538,13 @@ class SummaryTest(unittest.TestCase):
         self.assertNotIn("word_first_names_ms.benchA", rows)
         self.assertEqual(rows["discarded_analyses"]["median"], 7)
         self.assertEqual(rows["worker_replacements"]["median"], 1)
+
+    def test_editor_sample_without_completion_requests_cannot_be_summarized(self):
+        valid = {"scenario": "editor_session", "warmup": False, "completion_requests": 6, "probes": []}
+        for warmup in (False, True):
+            invalid = {**valid, "completion_requests": 0, "warmup": warmup}
+            with self.subTest(warmup=warmup), self.assertRaisesRegex(AssertionError, "no completion requests"):
+                bench.summaries([{"build": 0, "project": "small", "samples": [valid, invalid]}])
 
     def test_editor_capture_requires_final_analysis_and_keeps_probes_in_json(self):
         pinned = json.loads(bench.corpus.MANIFEST.read_text())

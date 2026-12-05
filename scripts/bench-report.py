@@ -152,7 +152,8 @@ def build_metadata(result, index, policy):
     manifest = build.get("build") or {}
     match = re.search(r"^\s*virgil revision: (\S+)$", build.get("version") or "", re.M)
     heaps = {probe["value"] for block in result.get("blocks", ()) if block["build"] == index
-             for sample in block["samples"] for probe in sample["probes"]
+             for sample in block["samples"] if sample["scenario"] != "editor_session"
+             for probe in sample["probes"]
              if probe["process"] == "server" and probe["metric"] == "worker_heap_bytes"}
     configuration = result.get("configuration") or {}
     metadata = {"virgil_revision": match and match[1],
@@ -187,6 +188,8 @@ def resource_cases(result, policy, groups):
     for block in result["blocks"]:
         workers = {}
         for sample in block["samples"]:
+            if sample["scenario"] == "editor_session":
+                continue
             server = sample.get("server_pid")
             for probe in sample["probes"]:
                 if probe["process"] == "server" and probe["metric"] == "worker_pid":
