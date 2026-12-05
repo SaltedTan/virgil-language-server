@@ -11,6 +11,8 @@ local O = {
   requests = {}, -- every textDocument/signatureHelp request, with its caller
   completions = {}, -- every textDocument/completion request, with its caller and reply
   formattings = {}, -- every textDocument/formatting request, with its reply
+  inlay_hints = {}, -- every textDocument/inlayHint request: its URI and the mode
+  changed = {}, -- by URI, the version of the last textDocument/didChange sent
   ui_enter = false, -- whether UIEnter fired, which LazyVim's VeryLazy waits for
 }
 _G.VirgilObs = O
@@ -41,6 +43,11 @@ end
 local Client = require("vim.lsp.client")
 local request = Client.request
 function Client:request(method, params, handler, bufnr)
+  if method == "textDocument/inlayHint" then
+    table.insert(O.inlay_hints, {
+      uri = vim.tbl_get(params or {}, "textDocument", "uri"), mode = vim.api.nvim_get_mode().mode,
+    })
+  end
   if method == "textDocument/formatting" then
     local record = { client_id = self.id, uri = vim.tbl_get(params or {}, "textDocument", "uri") }
     table.insert(O.formattings, record)
@@ -100,6 +107,15 @@ function Client:request(method, params, handler, bufnr)
     end
   end
   return request(self, method, params, handler, bufnr)
+end
+
+local notify = Client.notify
+function Client:notify(method, params, ...)
+  if method == "textDocument/didChange" then
+    local document = params and params.textDocument
+    if document then O.changed[document.uri] = document.version end
+  end
+  return notify(self, method, params, ...)
 end
 
 -- Every server and worker process that Neovim starts, appended to

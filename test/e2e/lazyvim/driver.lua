@@ -491,6 +491,93 @@ local function main_checks()
     return ": int at 5:34; count: at 5:42; hints enabled by LazyVim"
   end)
 
+  -- The spec turns hints off in Insert mode, so that typing sends no
+  -- inlayHint request, and back on when Insert mode ends, unless they were
+  -- already off.
+  step("lazyvim.inlay-hints.insert-mode", function()
+    vim.cmd.edit(vim.fn.fnameescape(vim.fs.joinpath(root, "words", "Inlay.v3")))
+    local buf = vim.api.nvim_get_current_buf()
+    local buf_uri = vim.uri_from_bufnr(buf)
+    local original = vim.api.nvim_buf_get_lines(buf, 0, -1, true)
+    local function shown()
+      local hints = vim.lsp.inlay_hint.get({ bufnr = buf })
+      local labels = {}
+      for _, hint in ipairs(hints) do
+        local label = hint.inlay_hint.label
+        labels[#labels + 1] = type(label) == "string" and label or label[1].value
+      end
+      table.sort(labels)
+      return vim.lsp.inlay_hint.is_enabled({ bufnr = buf }) and vim.deep_equal(labels, { ": int", "count:" })
+    end
+    local function requests()
+      return #vim.tbl_filter(function(r) return r.uri == buf_uri end, O.inlay_hints)
+    end
+    wait_for("the hints of words/Inlay.v3", shown)
+    local before, version = requests(), vim.lsp.util.buf_versions[buf]
+    -- A failure must not leave Insert mode, the typed text, or the hints off
+    -- for the steps after this one.
+    local ok, result = xpcall(function()
+      vim.api.nvim_win_set_cursor(0, { 1, 0 })
+      vim.api.nvim_input("A")
+      wait_for("Insert mode with hints off", function()
+        return vim.api.nvim_get_mode().mode == "i" and not vim.lsp.inlay_hint.is_enabled({ bufnr = buf })
+          and #vim.lsp.inlay_hint.get({ bufnr = buf }) == 0
+      end)
+      type_keys({ " ", "o", "k" })
+      wait_for("the didChange of the typed text", function()
+        return vim.endswith(vim.api.nvim_buf_get_lines(buf, 0, 1, true)[1], " ok")
+          and O.changed[buf_uri] == vim.lsp.util.buf_versions[buf]
+      end)
+      -- Neovim asks for hints from an LspNotify callback that it schedules as
+      -- it sends a didChange; a callback scheduled now runs after that one.
+      local flushed = false
+      vim.schedule(function() flushed = true end)
+      wait_for("Neovim's LspNotify of the didChange", function() return flushed end)
+      local changes = O.changed[buf_uri] - version
+      assert(vim.api.nvim_get_mode().mode == "i", "left Insert mode: " .. vim.api.nvim_get_mode().mode)
+      assert(requests() == before, string.format("%d inlayHint requests while typing in Insert mode: %s",
+        requests() - before, vim.inspect(vim.list_slice(O.inlay_hints, before + 1))))
+
+      vim.api.nvim_input("<Esc>")
+      wait_for("Normal mode with the hints back", function()
+        return vim.api.nvim_get_mode().mode == "n" and requests() > before and shown()
+      end)
+      vim.api.nvim_input("u")
+      wait_for("the undo of the typed text", function()
+        return vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, true), original)
+      end)
+      assert(not vim.bo[buf].modified, "words/Inlay.v3 is modified after the undo")
+
+      -- What LazyVim's <leader>uh toggle calls: Insert mode must not turn
+      -- them back on.
+      vim.lsp.inlay_hint.enable(false, { bufnr = buf })
+      vim.api.nvim_input("i")
+      wait_for("Insert mode", function() return vim.api.nvim_get_mode().mode == "i" end)
+      vim.api.nvim_input("<Esc>")
+      wait_for("Normal mode", function() return vim.api.nvim_get_mode().mode == "n" end)
+      assert(not vim.lsp.inlay_hint.is_enabled({ bufnr = buf }),
+        "leaving Insert mode turned on hints that the user had turned off")
+      return changes
+    end, debug.traceback)
+    if not ok then
+      local threw = wait_threw
+      if vim.api.nvim_get_mode().mode ~= "n" then
+        vim.api.nvim_input("<Esc>")
+        pcall(wait_for, "Normal mode", function() return vim.api.nvim_get_mode().mode == "n" end, 2000)
+      end
+      vim.api.nvim_buf_call(buf, function() vim.cmd("silent edit!") end)
+      vim.lsp.inlay_hint.enable(true, { bufnr = buf })
+      vim.api.nvim_set_current_buf(words_buf)
+      wait_threw = threw
+      error(result, 0)
+    end
+    vim.lsp.inlay_hint.enable(true, { bufnr = buf })
+    wait_for("the hints after turning them on again", shown)
+    vim.api.nvim_set_current_buf(words_buf)
+    return string.format("off in Insert mode, no inlayHint request over %d didChange versions; back on Esc;"
+      .. " hints the user turned off stay off", result)
+  end)
+
   step("lazyvim.semantic-tokens.response", function()
     vim.cmd.edit(vim.fn.fnameescape(vim.fs.joinpath(root, "words", "Inlay.v3")))
     local buf = vim.api.nvim_get_current_buf()

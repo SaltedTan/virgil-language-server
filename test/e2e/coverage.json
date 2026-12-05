@@ -2129,6 +2129,16 @@
       "description": "The editor inlay-hint API returns exactly : int at UTF-16 position 4:33 and count: at 4:41, after a comment containing non-ASCII text."
     },
     {
+      "id": "lazyvim.inlay-hints.insert-mode",
+      "suites": ["lazyvim"],
+      "profiles": ["main"],
+      "level": "api-ui-state",
+      "when": null,
+      "required": true,
+      "source": "test/e2e/lazyvim/driver.lua",
+      "description": "In words/Inlay.v3 with its hints shown, A enters Insert mode with the buffer's hints off and none shown; typing there sends a didChange and no textDocument/inlayHint request; Esc turns them on and both hints return. Hints turned off for the buffer before Insert mode stay off after it."
+    },
+    {
       "id": "vscode.semantic-tokens.response",
       "suites": ["vscode", "remote-ssh"],
       "profiles": ["workspace"],
@@ -3152,8 +3162,8 @@
       {
         "setup": "lazyvim-linux",
         "feature": "inlay-hints",
-        "level": "api",
-        "checks": ["lazyvim.inlay-hints.response"],
+        "level": "api-ui-state",
+        "checks": ["lazyvim.inlay-hints.response", "lazyvim.inlay-hints.insert-mode"],
         "notCovered": []
       },
       {
@@ -3301,8 +3311,8 @@
       {
         "setup": "lazyvim-macos",
         "feature": "inlay-hints",
-        "level": "api",
-        "checks": ["lazyvim.inlay-hints.response"],
+        "level": "api-ui-state",
+        "checks": ["lazyvim.inlay-hints.response", "lazyvim.inlay-hints.insert-mode"],
         "notCovered": []
       },
       {
