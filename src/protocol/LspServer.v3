@@ -220,8 +220,8 @@ class LspServer {
 		invalidateQueries();
 		documentUpdated(doc, false);
 	}
-	private def documentChanged(doc: DocumentOverlay) {
-		completion.textChanged(doc);
+	private def documentChanged(doc: DocumentOverlay, replacements: Array<string>) {
+		completion.textChanged(doc, replacements);
 		signatureHelp.invalidate();
 		documentUpdated(doc, true);
 	}

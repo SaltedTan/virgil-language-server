@@ -247,13 +247,21 @@ class RenameTestSession {
 		notify("textDocument/didClose", doc, null);
 	}
 	def change(name: string, version: int, text: string) {
-		var f = file(name), doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		f.text = text;
+		changeBatch(name, version, [text]);
+	}
+	def changeBatch(name: string, version: int, texts: Array<string>) {
+		var f = file(name), doc = Strings.newMap<JsonValue>();
+		f.text = texts[texts.length - 1];
 		f.version = version;
 		doc["uri"] = JsonValue.String(uri(name));
 		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
+		var changes = Array<JsonValue>.new(texts.length);
+		for (i < texts.length) {
+			var change = Strings.newMap<JsonValue>();
+			change["text"] = JsonValue.String(texts[i]);
+			changes[i] = JsonValue.JObject(change);
+		}
+		notify("textDocument/didChange", doc, changes);
 	}
 	// A didChange with no content changes: the text stays, the version moves.
 	def versionOnly(name: string, version: int) {

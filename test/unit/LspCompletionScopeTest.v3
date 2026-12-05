@@ -46,6 +46,8 @@ def X = [
 	T("LspCompletionScope:stale_document_or_superseded", test_stale_document_or_superseded),
 	T("LspCompletionTyped:while_running", test_typed_while_running),
 	T("LspCompletionTyped:backspace", test_typed_backspace),
+	T("LspCompletionTyped:batched_backspace", test_typed_batched_backspace),
+	T("LspCompletionTyped:batched_typing", test_typed_batched_typing),
 	T("LspCompletionTyped:while_waiting", test_typed_while_waiting),
 	T("LspCompletionTyped:foreign_while_waiting", test_typed_foreign_while_waiting),
 	T("LspCompletionTyped:close_and_reopen", test_typed_close_and_reopen),
@@ -1071,6 +1073,38 @@ def test_typed_backspace(t: Tester) {
 		t.assert(keywordsOnly(t, s, waiting, true), "the waiting completion is stale");
 		t.asserti(analyses + 1, s.server.completion.analyses);
 	}
+	s.server.close();
+}
+
+def test_typed_batched_backspace(t: Tester) {
+	var s = session(t);
+	var marked = inScale(TYPED_FROM);
+	var running = request(t, s, marked);
+	var waiting = request(t, s, marked);
+	t.assert(s.reply(running) == null && s.reply(waiting) == null, "one runs and one waits");
+	var fac = unmark(inScale("\t\tvar x = fac$;")).0;
+	var fact = unmark(inScale("\t\tvar x = fact$;")).0;
+	s.changeBatch("Main.v3", s.file("Main.v3").version + 1, [fac, fact, fac]);
+	s.settle();
+	var runningStale = keywordsOnly(t, s, running, true), waitingStale = keywordsOnly(t, s, waiting, true);
+	if (!runningStale || !waitingStale) {
+		t.fail2("expected incomplete keyword replies after batched Backspace (running %z, waiting %z)", runningStale, waitingStale);
+	}
+	s.server.close();
+}
+
+def test_typed_batched_typing(t: Tester) {
+	var s = session(t);
+	var marked = inScale(TYPED_FROM);
+	var running = request(t, s, marked);
+	var waiting = request(t, s, marked);
+	t.assert(s.reply(running) == null && s.reply(waiting) == null, "one runs and one waits");
+	var fac = unmark(inScale("\t\tvar x = fac$;")).0;
+	var fact = unmark(inScale("\t\tvar x = fact$;")).0;
+	s.changeBatch("Main.v3", s.file("Main.v3").version + 1, [fac, fact]);
+	s.settle();
+	assertScopeNames(t, s.result(t, running));
+	assertScopeNames(t, s.result(t, waiting));
 	s.server.close();
 }
 

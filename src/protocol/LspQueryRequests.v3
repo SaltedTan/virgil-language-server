@@ -75,9 +75,9 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 	def refusal() -> JsonValue {
 		return JsonValue.Null;
 	}
-	// Accepts an edit that extends the identifier at the typing cursor.
+	// Accepts a batch whose edits each extend the identifier at the typing cursor.
 	// Only completion enables this.
-	def acceptTyping(current: Array<byte>) -> bool {
+	def acceptTyping(replacements: Array<string>) -> bool {
 		return false;
 	}
 }
@@ -293,10 +293,10 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 	}
 	// As {invalidate}, except that each pending completion can accept a
 	// continuation at its own typing cursor.
-	def textChanged(doc: DocumentOverlay) {
+	def textChanged(doc: DocumentOverlay, replacements: Array<string>) {
 		for (r in [waiting, running]) {
 			if (r != null && r.typingIdentity != null) {
-				r.typingIdentity = if(Strings.equal(r.uri, doc.uri) && r.acceptTyping(doc.text), doc.identity);
+				r.typingIdentity = if(Strings.equal(r.uri, doc.uri) && r.acceptTyping(replacements), doc.identity);
 			}
 		}
 		forget();

@@ -20,7 +20,7 @@ class LspDocumentSync(store: DocumentStore, warn: string -> void) {
 	// closed. A didChange with no content changes reports the same text at a
 	// newer version to {onVersionChange} instead of {onChange}.
 	var onOpen: DocumentOverlay -> void;
-	var onChange: DocumentOverlay -> void;
+	var onChange: (DocumentOverlay, Array<string>) -> void;
 	var onVersionChange: DocumentOverlay -> void;
 	var onSave: DocumentOverlay -> void;
 	var onClose: DocumentOverlay -> void;
@@ -88,8 +88,9 @@ class LspDocumentSync(store: DocumentStore, warn: string -> void) {
 			if (reason == null && onVersionChange != null) onVersionChange(store.overlay(uri));
 			return;
 		}
-		var text: string;
-		for (change in changes) {
+		var replacements = Array<string>.new(changes.length);
+		for (i < changes.length) {
+			var change = changes[i];
 			if (!JsonValue.JObject.?(change)) {
 				rejected(n, doc, "invalid content change");
 				return;
@@ -103,15 +104,15 @@ class LspDocumentSync(store: DocumentStore, warn: string -> void) {
 				rejected(n, doc, "content change text must be a string");
 				return;
 			}
-			text = JsonValue.String.!(obj["text"]).v;
+			replacements[i] = JsonValue.String.!(obj["text"]).v;
 		}
-		// Each event replaces the whole text; only the last one survives.
+		// Store the final text and report the replacements in order.
 		// An accepted change clears an out-of-sync mark (DocumentStore.change).
-		var before = store.usedBytes(), reason = store.change(uri, version, text);
+		var before = store.usedBytes(), reason = store.change(uri, version, replacements[replacements.length - 1]);
 		rejected(n, doc, reason);
 		if (reason == null) {
 			rearmIfReleased(before);
-			if (onChange != null) onChange(store.overlay(uri));
+			if (onChange != null) onChange(store.overlay(uri), replacements);
 		}
 	}
 	private def didSave(n: JsonRpcMessage.Notification) {

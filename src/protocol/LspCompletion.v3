@@ -328,20 +328,24 @@ class LspCompletionRequest extends LspQueryRequest {
 		completion.resolver.keep(declarations);
 		declarations = null;
 	}
-	// Accepts one or more identifier bytes inserted at the current typing
+	// Each replacement must insert one or more identifier bytes at the typing
 	// cursor. If the prefix is empty, the first inserted byte must be an
 	// ASCII letter. Bytes before and after the insertion must match the
 	// previous text.
-	def acceptTyping(current: Array<byte>) -> bool {
+	def acceptTyping(replacements: Array<string>) -> bool {
 		var old = typingText, at = typingCursor;
-		var added = current.length - old.length;
-		if (added < 1) return false;
-		if (offset == at && !Char.isIdentStart(current[at])) return false;
-		for (i < at) if (current[i] != old[i]) return false;
-		for (i = at; i < at + added; i++) if (!LspCompletionRepair.isIdentMiddle(current[i])) return false;
-		for (i = at; i < old.length; i++) if (current[i + added] != old[i]) return false;
-		typingText = current;
-		typingCursor += added;
+		for (current in replacements) {
+			var added = current.length - old.length;
+			if (added < 1) return false;
+			if (offset == at && !Char.isIdentStart(current[at])) return false;
+			for (i < at) if (current[i] != old[i]) return false;
+			for (i = at; i < at + added; i++) if (!LspCompletionRepair.isIdentMiddle(current[i])) return false;
+			for (i = at; i < old.length; i++) if (current[i + added] != old[i]) return false;
+			old = current;
+			at += added;
+		}
+		typingText = old;
+		typingCursor = at;
 		return true;
 	}
 	// The empty list, incomplete, if its document was marked out of sync
