@@ -360,7 +360,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				run.inputs.cacheCompleted(ctx, projects.parseableText, snapshot);
 				snapshot.recordProject(ctx);
 				ctx.snapshot = snapshot;
-				if (BenchProbe.enabled) BenchProbe.server(snapshot.generation, "snapshot_bytes", snapshot.retainedBytes);
+				if (BenchProbe.enabled) {
+					BenchProbe.server(snapshot.generation, "snapshot_bytes", snapshot.retainedBytes);
+					BenchProbe.server(snapshot.generation, "snapshot_complete", if(snapshot.complete, 1, 0));
+				}
 				failureReported = false;
 				publish(run, snapshot);
 				if (BenchProbe.enabled) BenchProbe.server(0, "complete_us", long.view(BenchProbe.now() - completeStart));
