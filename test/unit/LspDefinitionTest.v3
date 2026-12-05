@@ -32,6 +32,7 @@ def X = [
 	T("LspDefinition:partial_named_file_at_once", test_partial_named_file_at_once),
 	T("LspDefinition:partial_closed_item_waits", test_partial_closed_item_waits),
 	T("LspDefinition:partial_document_changed", test_partial_document_changed),
+	T("LspDefinition:partial_excluded_body", test_partial_excluded_body),
 	T("LspDefinition:partial_incomplete_fails", test_partial_incomplete_fails),
 	T("LspDefinition:partial_waiting_bounded", test_partial_waiting_bounded),
 	()
@@ -854,9 +855,35 @@ def payload(id: int, method: string, params: string) -> string {
 def expectIncomplete(t: Tester, r: HashMap<string, JsonValue>) {
 	t.assert(r != null && r.has("error"), "the request failed");
 	if (r == null || !r.has("error")) return;
-	t.asserti(LspErrorCode.REQUEST_FAILED, intAt(r["error"], "code"));
+	t.asserti(-32803, intAt(r["error"], "code"));
 	var message = member(r["error"], "message");
-	t.assert(JsonValue.String.?(message) && Strings.equal(LspSnapshotReasons.INCOMPLETE, JsonValue.String.!(message).v), "the complete analysis is not available");
+	t.assert(JsonValue.String.?(message) && Strings.equal("the project's complete analysis is not available", JsonValue.String.!(message).v),
+		"the complete analysis is not available");
+}
+def test_partial_excluded_body(t: Tester) {
+	var s = DefinitionTestSession.new("definition", t);
+	var source = "component Use {\n\tdef get() -> int { %sreturn Decl.thing; }\n}\n";
+	s.server.partialAnalyses(true);
+	s.open("Use.v3", 1, Strings.format1(source, ""));
+	s.settle();
+	var edited = Strings.format1(source, "var x = ; "), position = at(edited, "Decl.thing", 5);
+	s.change("Use.v3", 2, edited);
+	s.settle();
+	var ctx = s.context(), snapshot = ctx.snapshot;
+	t.assert(snapshot != null && snapshot.parsed && !snapshot.complete && LspAnalysisCapture.current(s.store, ctx, snapshot),
+		"the broken edit has a current partial snapshot");
+	if (snapshot == null) return s.server.close();
+	var i = snapshot.documentIndex(s.uri("Use.v3"));
+	var offset = PositionMap.new(edited, PositionEncoding.UTF16).positionToOffset(position.0, position.1);
+	t.assert(i >= 0 && snapshot.effectiveOffset(i, offset) < 0, "the reference is inside the excluded body");
+	var stub = CompletenessStub.new(), dispatcher = stubbedRequests(s, stub);
+	var params = s.at("Use.v3", position.0, position.1, ",\"context\":{\"includeDeclaration\":true}");
+	dispatcher.handle(payload(1, "textDocument/references", params));
+	t.assert(stub.reply(1) == null && stub.needs.length == 1 && stub.needs[0], "references wait for completion");
+	stub.fire();
+	var r = stub.reply(1);
+	t.assert(r != null && r.has("result") && r["result"] == JsonValue.Null && !r.has("error"), "the excluded position gets a null result");
+	s.server.close();
 }
 // A request that needed a complete analysis and finds none when its wait
 // ends fails, though its method answers other failures with null.
@@ -893,7 +920,7 @@ def test_partial_incomplete_fails(t: Tester) {
 def test_partial_waiting_bounded(t: Tester) {
 	var s = partialSession(t);
 	var stub = CompletenessStub.new(), dispatcher = stubbedRequests(s, stub);
-	var max = LspSnapshotRequests.new(null, null, null).MAX_WAITING;
+	var max = 256;
 	var params = s.at("Use.v3", 2, USE_THING, ",\"context\":{\"includeDeclaration\":true}");
 	for (i < max + 1) dispatcher.handle(payload(i + 1, "textDocument/references", params));
 	t.asserti(1, stub.replies.length);

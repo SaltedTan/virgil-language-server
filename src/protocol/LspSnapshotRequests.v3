@@ -488,10 +488,6 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		if (!s.hasOccurrences) return reject(failure, "the project's analysis has no occurrences");
 		var i = s.documentIndex(key);
 		if (i < 0) return reject(failure, "the document is not part of the project's analysis");
-		if (!s.complete && (everyFile || !hasData(s, i))) {
-			if (needsComplete) return JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED, LspSnapshotReasons.INCOMPLETE));
-			return reject(failure, "the project's analysis has no occurrence data for the document");
-		}
 		var text = LspAnalysisCapture.analyzedText(store, s, i);
 		if (text == null) return reject(failure, "the analyzed text of the document is no longer available");
 		var currentText = LspAnalysisCapture.currentText(store, s, i, text);
@@ -502,6 +498,10 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			currentOffset, s.effectiveOffset(i, currentOffset));
 		if (offset < 0 && anchor == LspSnapshotAnchor.POSITION) {
 			return reject(failure, "the position is inside a method body excluded from the analysis");
+		}
+		if (!s.complete && (everyFile || !hasData(s, i))) {
+			if (needsComplete) return JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED, LspSnapshotReasons.INCOMPLETE));
+			return reject(failure, "the project's analysis has no occurrence data for the document");
 		}
 		var at = LspSnapshotPosition.new(store, s, i, text, map, ctx.definition.compilerArgs, ctx), found = lookup(at, offset);
 		// A cursor just past an identifier selects it. Something found at

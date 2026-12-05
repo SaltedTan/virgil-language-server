@@ -1627,7 +1627,8 @@ def test_partial_running_queues_complete(t: Tester) {
 	t.asserti(1, s.semantic.waitingCount());
 	// A waiting analysis takes precedence over the running one.
 	t.assert(s.semantic.whenAnalyzed(s.context(), later, false) == every, "a later request joins the waiting analysis");
-	while (!named.fired) s.poll();
+	while (!named.fired && s.semantic.busy()) s.poll();
+	t.assertz(true, named.fired);
 	var partial = s.context().snapshot;
 	t.assert(partial != null && !partial.complete, "the running analysis was partial");
 	t.assertz(false, every.fired);
@@ -1678,7 +1679,8 @@ def test_partial_coalesced_edit_keeps_complete(t: Tester) {
 	s.change(t, "C.v3", 2, Strings.format1("%s\n", PARTIAL_C));
 	s.semantic.schedule([s.context()], true);
 	t.asserti(1, s.semantic.waitingCount());
-	while (s.generation() == before) s.poll();
+	while (s.generation() == before && s.semantic.busy()) s.poll();
+	t.asserti(before + 1, s.generation());
 	// Urgent, the waiting analysis starts without the debounce.
 	t.assertz(true, s.supervisor.busy());
 	t.assertz(false, listener.fired);
@@ -1778,9 +1780,9 @@ class PartialServerSession(t: Tester, partial: bool) {
 // take, and, every other time, lets the edit's analysis finish before the
 // request. With partial analyses on, each request of a method that reads
 // every file finds a waiting partial analysis or a current partial snapshot,
-// and waits for a complete analysis. Returns the result or error of each reply.
-def everyFileReplies(t: Tester, partial: bool) -> Array<string> {
-	var s = PartialServerSession.new(t, partial), results = Vector<string>.new();
+// and waits for a complete analysis.
+def everyFileReplies(t: Tester, partial: bool) -> Array<JsonValue> {
+	var s = PartialServerSession.new(t, partial), results = Vector<JsonValue>.new();
 	var first = s.snapshot();
 	t.assert(first != null && first.complete != partial, "the open document's analysis is partial only with partial analyses on");
 	var last: JsonValue;
@@ -1800,7 +1802,11 @@ def everyFileReplies(t: Tester, partial: bool) -> Array<string> {
 	for (i < steps.length) {
 		var params = steps[i].1;
 		// An item request takes the item that the prepare request before it returned.
-		if (params == null) params = Strings.format1("{\"item\":%s}", rendered(JsonValue.JArray.!(last).v[0]));
+		if (params == null) {
+			var items = expectPartialArray(t, last, 1);
+			if (items.length != 1) break;
+			params = Strings.format1("{\"item\":%s}", rendered(items[0]));
+		}
 		s.edit();
 		if (i % 2 == 1) {
 			s.settle();
@@ -1814,36 +1820,90 @@ def everyFileReplies(t: Tester, partial: bool) -> Array<string> {
 		if (partial && waits) t.assert(s.reply(id) == null, "the request waits for a complete analysis");
 		s.settle();
 		var r = s.reply(id);
-		t.assert(r != null, "the request is answered");
-		if (r == null) {
-			results.put("no reply");
-			continue;
-		}
+		var succeeded = r != null && r.has("result") && !r.has("error");
+		t.assert(succeeded, Strings.format1("%s returns a result", steps[i].0));
+		if (!succeeded) break;
 		var snapshot = s.snapshot();
 		if (waits) t.assert(snapshot != null && snapshot.complete, "the request was answered from a complete snapshot");
-		last = if(r.has("result"), r["result"], JsonValue.Null);
-		results.put(if(r.has("result"), rendered(r["result"]), rendered(r["error"])));
+		last = r["result"];
+		results.put(last);
 	}
+	var replies = results.extract();
+	if (replies.length == steps.length) expectEveryFileResults(t, s, replies);
 	s.close();
-	return results.extract();
+	return replies;
+}
+def expectPartialArray(t: Tester, value: JsonValue, count: int) -> Array<JsonValue> {
+	if (!JsonValue.JArray.?(value)) {
+		t.fail("the result member is not an array");
+		return [];
+	}
+	var items = JsonValue.JArray.!(value).v;
+	t.asserti(count, items.length);
+	return if(items.length == count, items, []);
+}
+def expectPartialRange(t: Tester, range: JsonValue, line: int, begin: int, end: int) {
+	var start = field(range, "start"), stop = field(range, "end");
+	t.assert(field(start, "line") == JsonValue.Int(line) && field(start, "character") == JsonValue.Int(begin), "range start");
+	t.assert(field(stop, "line") == JsonValue.Int(line) && field(stop, "character") == JsonValue.Int(end), "range end");
+}
+def expectPartialLocations(t: Tester, value: JsonValue, expected: Array<(string, int, int, int)>) {
+	var locations = expectPartialArray(t, value, expected.length);
+	for (i < locations.length) {
+		var e = expected[i];
+		t.assert_string(e.0, JsonValue.String.!(field(locations[i], "uri")).v);
+		expectPartialRange(t, field(locations[i], "range"), e.1, e.2, e.3);
+	}
+}
+def expectEveryFileResults(t: Tester, s: PartialServerSession, replies: Array<JsonValue>) {
+	var a = s.uri("A.v3"), b = s.uri("B.v3"), c = s.uri("C.v3");
+	expectPartialLocations(t, replies[0], [(a, 0, 6, 11), (b, 0, 21, 26), (b, 4, 14, 19)]);
+	expectPartialLocations(t, replies[1], [(b, 1, 5, 9)]);
+	expectPartialLocations(t, replies[2], [(b, 0, 6, 12)]);
+	for (e in [(3, a, "Shape"), (4, b, "Square"), (5, a, "unit")]) {
+		for (item in expectPartialArray(t, replies[e.0], 1)) {
+			t.assert_string(e.1, JsonValue.String.!(field(item, "uri")).v);
+			t.assert_string(e.2, JsonValue.String.!(field(item, "name")).v);
+		}
+	}
+	var callers = [(b, "Square", "area", 1, 33), (b, "Use", "total", 4, 53), (c, "Extra", "more", 1, 33)];
+	var calls = expectPartialArray(t, replies[6], callers.length);
+	for (i < calls.length) {
+		var e = callers[i], from = field(calls[i], "from");
+		t.assert_string(e.0, JsonValue.String.!(field(from, "uri")).v);
+		t.assert_string(e.1, JsonValue.String.!(field(field(from, "data"), "container")).v);
+		t.assert_string(e.2, JsonValue.String.!(field(from, "name")).v);
+		for (range in expectPartialArray(t, field(calls[i], "fromRanges"), 1)) expectPartialRange(t, range, e.3, e.4, e.4 + 4);
+	}
+	t.assert_string("area", JsonValue.String.!(field(replies[7], "placeholder")).v);
+	expectPartialRange(t, field(replies[7], "range"), 1, 5, 9);
+	var documents = [(a, JsonValue.Int(s.version), [(1, 5, 9)]), (b, JsonValue.Null, [(1, 5, 9), (4, 39, 43)])];
+	var changes = expectPartialArray(t, field(replies[8], "documentChanges"), documents.length);
+	for (i < changes.length) {
+		var e = documents[i], doc = field(changes[i], "textDocument");
+		t.assert_string(e.0, JsonValue.String.!(field(doc, "uri")).v);
+		t.assert(field(doc, "version") == e.1, "rename document version");
+		var edits = expectPartialArray(t, field(changes[i], "edits"), e.2.length);
+		for (j < edits.length) {
+			var range = e.2[j];
+			t.assert_string("size", JsonValue.String.!(field(edits[j], "newText")).v);
+			expectPartialRange(t, field(edits[j], "range"), range.0, range.1, range.2);
+		}
+	}
 }
 // Every method that reads every file waits for a complete analysis and
 // replies as it does with partial analyses off, including the closed file's
 // reference, implementation, subtype, caller, and override.
 def test_partial_every_file_requests(t: Tester) {
 	var complete = everyFileReplies(t, false), partial = everyFileReplies(t, true);
-	t.asserti(complete.length, partial.length);
-	for (i < complete.length) {
-		if (i >= partial.length) break;
-		if (!Strings.equal(complete[i], partial[i])) {
-			t.fail(Strings.format3("reply %d differs: %s with partial analyses, %s without", i, partial[i], complete[i]));
+	t.asserti(9, complete.length);
+	t.asserti(9, partial.length);
+	for (i < Ints.min(complete.length, partial.length)) {
+		var expected = rendered(complete[i]), actual = rendered(partial[i]);
+		if (!Strings.equal(expected, actual)) {
+			t.fail(Strings.format3("reply %d differs: %s with partial analyses, %s without", i, actual, expected));
 		}
 	}
-	// The prepare requests' replies name A.v3 only; the others reach B.v3.
-	for (i in [0, 1, 2, 4, 6, 8]) {
-		if (i < complete.length) t.assert(contains(complete[i], "B.v3"), Strings.format1("reply %d reaches the closed file", i));
-	}
-	t.assert(complete.length > 7 && contains(complete[7], "placeholder"), "the rename is prepared");
 }
 // virgil-lsp/snapshot reports whether the last analysis was complete.
 def test_partial_snapshot_reports_complete(t: Tester) {
