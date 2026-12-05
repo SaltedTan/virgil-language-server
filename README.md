@@ -85,7 +85,26 @@ export PATH="$HOME/.local/bin:$PATH" &&
 virgil-lsp --version
 ```
 
-Keep the worker and `virgil/` beside the server. Add the `export PATH` line to your shell's startup file for future terminals, and start your editor from this terminal for the first install. For macOS downloads, checksum verification, and Rosetta 2, see [Installing](docs/releasing.md#installing).
+Keep the worker and `virgil/` beside the server. Add the `export PATH` line to your shell's startup file for future terminals, and start your editor from this terminal for the first install.
+
+On macOS, with `curl`, `tar`, `shasum`, and `xattr`, which macOS includes, run the following in a terminal. This block is for an Intel Mac or an Apple Silicon Mac with [Rosetta 2](docs/troubleshooting.md#apple-silicon-without-rosetta-2). On Apple Silicon without Rosetta 2, use the [JVM archive](docs/releasing.md#the-jvm-build-for-apple-silicon) instead. The block removes the quarantine attribute that a browser download sets ([macOS quarantine](docs/troubleshooting.md#macos-quarantine-on-an-archive-install)).
+
+```sh
+server_version=1.0.0
+download_url=https://github.com/SaltedTan/virgil-language-server/releases/download/v$server_version
+archive=virgil-lsp-$server_version-x86-64-darwin.tar.gz
+mkdir -p "$HOME/Downloads/virgil-lsp" &&
+cd "$HOME/Downloads/virgil-lsp" &&
+curl --fail --location "$download_url/$archive" -o "$archive" &&
+curl --fail --location "$download_url/SHA256SUMS" -o SHA256SUMS &&
+awk -v file="$archive" '$2 == file' SHA256SUMS | shasum -a 256 --check &&
+mkdir -p "$HOME/.local/opt" "$HOME/.local/bin" &&
+tar -xzf "$archive" -C "$HOME/.local/opt" &&
+xattr -dr com.apple.quarantine "$HOME/.local/opt/virgil-lsp-$server_version-x86-64-darwin" &&
+ln -sf "$HOME/.local/opt/virgil-lsp-$server_version-x86-64-darwin/virgil-lsp" "$HOME/.local/bin/virgil-lsp" &&
+export PATH="$HOME/.local/bin:$PATH" &&
+virgil-lsp --version
+```
 
 For VS Code, [install the VSIX](clients/vscode/README.md#installing-from-a-vsix). Neovim and LazyVim setup and integration status live in [`editors/nvim/`](editors/nvim/). For Helix, a best-effort, grammar-free configuration and setup guide live in [`editors/helix/`](editors/helix/); it is outside the [supported editor matrix](docs/compatibility.md#editors). A best-effort Emacs configuration for Eglot, outside the [tested editor matrix](docs/compatibility.md#editors), is in [`editors/emacs/`](editors/emacs/). Once the server is installed, [try your first project](docs/first-project.md): a small checked-in example with a deliberate type error, its one-word fix, and a hover and go-to-definition to check.
 

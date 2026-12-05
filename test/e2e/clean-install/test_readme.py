@@ -24,6 +24,16 @@ class ReadmeTests(unittest.TestCase):
         self.assertEqual(self.values["extension_version"], package["version"],
                          "README extension_version must match clients/vscode/package.json")
 
+    def test_unmarked_server_version_examples(self):
+        # The clean-install test runs on Linux, so the macOS install block has
+        # no marker. Its server_version must still match the Linux block's.
+        markdown = (REPO / "README.md").read_text()
+        versions = re.findall(r"^server_version=(\S+)$", markdown, re.M)
+        self.assertEqual(len(versions), 2, "expected Linux and macOS install examples")
+        for version in versions:
+            self.assertEqual(version, self.values["server_version"],
+                             "README server examples must match VERSION")
+
     def test_next_release_substitutions(self):
         # A release preparation changes every example before its tag exists.
         # Replace the extension version first: it can equal the server's.
