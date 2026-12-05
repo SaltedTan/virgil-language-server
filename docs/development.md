@@ -235,6 +235,8 @@ The [analysis snapshot freshness policy](architecture.md#analysis-snapshots-part
 
 `--stdio` accepts the same unstable `--worker-timeout-ms=<n>` and `--worker-max-analyses=<n>` policy overrides as the CLI `analyze` command. They also apply to automatic analyses. See the [restart policy](decisions/0004-analysis-worker-process.md#restart-policy) for the defaults and [semantic diagnostics](architecture.md#semantic-diagnostics) for automatic scheduling triggers.
 
+`--stdio` also accepts the unstable `--idle-completion-ms=<n>`, which sets the [idle completion](architecture.md#semantic-diagnostics) period, 2,000 ms by default, to a decimal value of at most nine digits; 0 turns idle completion off. Tests use 0 so that a complete analysis can't start in a pause between their messages and change the analyses and snapshots they expect. The unit tests' in-process servers and schedulers turn it off the same way (`LspServer.idleCompletion(0)`), except in the tests of idle completion.
+
 ## Tests
 
 `make test` and `make test-unit` also build `build/stall/virgil-lsp-worker`,
