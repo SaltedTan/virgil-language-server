@@ -23,7 +23,7 @@ mv "$nvim_config/lua/plugins/virgil.lua.part" "$nvim_config/lua/plugins/virgil.l
 
 Make sure `virgil-lsp` is on your `PATH`, or edit `cmd` to give an absolute path. Release archives include the default library; an optional `VIRGIL_LOC` overrides it ([The Virgil root](#the-virgil-root)).
 
-LazyVim turns on `expandtab`, which indents new lines with spaces. Virgil sources indent with tabs, so the spec turns `expandtab` off in Virgil buffers, as the VS Code extension sets `editor.insertSpaces` to `false`. It leaves `tabstop` and `shiftwidth` as they are.
+LazyVim turns on `expandtab`, which indents new lines with spaces. Virgil sources indent with tabs, so the spec turns `expandtab` off in Virgil buffers, as the VS Code extension sets `editor.insertSpaces` to `false`. It leaves `tabstop` and `shiftwidth` as they are. It also turns off the [inlay hints](#inlay-hints) of a Virgil buffer while you type in Insert mode.
 
 LazyVim's keys reach the server: `gd`, `gy` for type definition, `gI` for implementation, `K`, `gr`, and, for signature help, `gK` in Normal mode or `<C-k>` in Insert mode; noice.nvim also opens signature help as you type `(` or `,`. In LazyVim, `<C-s>` saves the file instead of showing signature help. For [completion](#completion), LazyVim needs nothing more. LazyVim binds no key to type hierarchy; `:lua vim.lsp.buf.typehierarchy("subtypes")` or `"supertypes"` lists the types one level below or above the one at the cursor in the quickfix list, in LazyVim and plain Neovim alike. For [call hierarchy](../../docs/architecture.md#call-hierarchy), `:lua vim.lsp.buf.incoming_calls()` and `vim.lsp.buf.outgoing_calls()` list the calls of the function at the cursor, and the calls it makes, in the quickfix list, and LazyVim's snacks picker binds them to `gai` and `gao`.
 
@@ -90,6 +90,35 @@ The server notices changes made outside the editor, such as a checkout, only fro
 ## Inlay hints
 
 The server supplies inferred local types and direct-call parameter names ([rules](../../docs/architecture.md#inlay-hints)). Plain Neovim enables their display with `vim.lsp.inlay_hint.enable(true)`; LazyVim enables them by default. To disable a kind independently, add `inlayHints = { types = false, parameterNames = true }` to the server's `init_options`, alongside `virgilRoot`. Both default to true. Restart the language server after changing these initialization options. The editor's own hint switch still controls display. The headless and LazyVim tests read exact labels and UTF-16 positions through `vim.lsp.inlay_hint.get()`.
+
+The LazyVim configuration turns a Virgil buffer's hints off when Insert mode begins and on again when it ends, so they come back when you press `<Esc>`. While hints are on, Neovim asks for them after every change, and each request makes the server analyze the program again, work that the next key press makes stale. Hints that were already off when Insert mode began, for example after LazyVim's `<leader>uh` toggle, stay off. An edit in Normal mode, such as `u` or `dd`, still updates them at once. The LazyVim test checks that typing in Insert mode sends no inlay hint request. To keep hints visible in Insert mode, delete from your copy of `virgil.lua` the lines from the comment that begins "Neovim asks for inlay hints" through the `InsertLeave` autocommand.
+
+The plain Neovim configuration doesn't turn hints on. If you turn them on, add the same autocommands after `vim.lsp.inlay_hint.enable(true)`:
+
+```lua
+local paused_hints = {} -- buffers whose hints InsertEnter turned off
+local hints_group = vim.api.nvim_create_augroup("virgil_lsp_insert_hints", { clear = true })
+vim.api.nvim_create_autocmd("InsertEnter", {
+  group = hints_group,
+  callback = function(args)
+    if vim.bo[args.buf].filetype == "virgil" and vim.lsp.inlay_hint.is_enabled({ bufnr = args.buf }) then
+      paused_hints[args.buf] = true
+      vim.lsp.inlay_hint.enable(false, { bufnr = args.buf })
+    end
+  end,
+})
+vim.api.nvim_create_autocmd("InsertLeave", {
+  group = hints_group,
+  callback = function()
+    for buf in pairs(paused_hints) do
+      paused_hints[buf] = nil
+      if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
+    end
+  end,
+})
+```
+
+With hints on for every buffer, a buffer whose hints the autocommands turned off and on again still follows a later `vim.lsp.inlay_hint.enable(false)`.
 
 ## Semantic tokens
 
