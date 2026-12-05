@@ -387,6 +387,14 @@ hover.mkdir(exist_ok=True)
     '{"version":1,"projects":[{"name":"h","sources":["*.v3"]}]}',
     encoding="utf-8",
 )
+# LspSemanticDiagnosticsTest's partial analysis tests write the sources
+# themselves.
+partial_analysis = root / "partial-analysis"
+partial_analysis.mkdir(exist_ok=True)
+(partial_analysis / ".virgil-lsp.json").write_text(
+    '{"version":1,"projects":[{"name":"p","sources":["A.v3","B.v3","C.v3"]}]}',
+    encoding="utf-8",
+)
 # LspSignatureHelpTest writes and changes the sources itself.
 signature_help = root / "signature-help"
 signature_help.mkdir(exist_ok=True)
