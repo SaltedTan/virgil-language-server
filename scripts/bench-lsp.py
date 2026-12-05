@@ -138,16 +138,19 @@ def worker_cpu_problems(cpu, moves, resources=None, summary=None, logged=(), set
     the final process listing with cpus_allowed, {summary} the resource
     sampler's summary, and {logged} the PIDs from the server's worker
     lifecycle logs and start probes. Every worker that any of
-    them shows must have been moved. {settling} is the set of PIDs still
-    awaiting a report during the session's final wait.
+    them shows must have been moved. {settling} is the set of workers, as
+    (PID, start time), still awaiting a report during the session's final
+    wait. The moves and {settling} name each worker by PID and start time,
+    so that a move of an earlier worker with the same PID doesn't count;
+    the other sources name only PIDs, which any move of that PID satisfies.
     """
     problems = [("worker move failed", move) for move in moves if move["status"] == "failed"]
-    moved = {move["worker"] for move in moves if move["status"] == "moved"}
+    moved = {worker_key(move) for move in moves if move["status"] == "moved"}
     gone = {move["worker"] for move in moves if move["status"] == "gone"}
-    seen = set(logged) | set(settling) | {move["worker"] for move in moves}
-    seen |= {r["pid"] for r in resources or () if r["role"] == "worker"}
+    unmoved = {pid for pid, _ in (set(settling) | {worker_key(move) for move in moves}) - moved}
+    seen = set(logged) | {r["pid"] for r in resources or () if r["role"] == "worker"}
     seen |= {r["pid"] for r in (summary or {}).get("processes", ()) if r["role"] == "worker"}
-    unmoved = (seen - moved) | gone
+    unmoved |= (seen - {pid for pid, _ in moved}) | gone
     if unmoved:
         problems.append(("workers that weren't moved", sorted(unmoved)))
     problems += [("worker CPU time before its move exceeds the limit", move["worker"], move["cpu_before_move_ns"])
@@ -158,6 +161,11 @@ def worker_cpu_problems(cpu, moves, resources=None, summary=None, logged=(), set
             problems.append(("worker on another CPU at the end of the session", r["pid"], r["cpus_allowed"]))
     problems += [("worker on another CPU while sampled", v) for v in (summary or {}).get("cpu_violations", ())]
     return problems
+
+
+def worker_key(move):
+    """A helper report's worker as (PID, start time in clock ticks); the time is None if unknown."""
+    return move["worker"], move.get("start_ticks")
 
 
 class WorkerCpu:
@@ -202,13 +210,14 @@ class WorkerCpu:
 
     def collect(self):
         for line in self.lines():
-            status, *fields = line.split(" ", 3)
+            status, *fields = line.split(" ", 4)
             if status in ("moved", "gone", "failed"):
-                move = {"status": status, "worker": int(fields[1])}
+                move = {"status": status, "worker": int(fields[1]),
+                        "start_ticks": None if fields[2] == "-" else int(fields[2])}
                 if status == "moved":
-                    move["threads"], move["cpu_before_move_ns"] = map(int, fields[2].split())
+                    move["threads"], move["cpu_before_move_ns"] = map(int, fields[3].split())
                 elif status == "failed":
-                    move["error"] = fields[2]
+                    move["error"] = fields[3]
                 self.moves[int(fields[0])].append(move)
 
     def settle(self, server, timeout=0.5):
@@ -219,13 +228,17 @@ class WorkerCpu:
         observations. session() counts workers whose move was still pending
         here and later succeeded as `moved_at_end`. It also checks workers
         that disappear while waiting or whose report doesn't come by {timeout}.
+        Workers are (PID, start time), as in the helper's reports; one that
+        exits before its start time is read is left to the other checks.
         """
         deadline = time.monotonic() + timeout
         late = self.late.setdefault(server, set())
         while True:
             self.collect()
-            reported = {move["worker"] for move in self.moves.get(server, ())}
-            workers = {pid for pid, (role, _, _) in (process_tree(server) or {}).items() if role == "worker"}
+            reported = {worker_key(move) for move in self.moves.get(server, ())}
+            workers = {(pid, worker_affinity.start_ticks(pid, server))
+                       for pid, (role, _, _) in (process_tree(server) or {}).items() if role == "worker"}
+            workers = {worker for worker in workers if worker[1] is not None}
             late.update(workers - reported)
             if workers <= reported or time.monotonic() >= deadline:
                 return
@@ -235,7 +248,7 @@ class WorkerCpu:
         """The moves of {server}'s workers, and why they weren't all on the CPU."""
         self.collect()
         moves = self.moves.pop(server, [])
-        moved = {move["worker"] for move in moves if move["status"] == "moved"}
+        moved = {worker_key(move) for move in moves if move["status"] == "moved"}
         late = self.late.pop(server, set())
         record = {"cpu": self.cpu, "moved": len(moved), "moved_at_end": len(moved & late), "moves": moves,
                   "problems": worker_cpu_problems(self.cpu, moves, resources, summary, logged, late)}

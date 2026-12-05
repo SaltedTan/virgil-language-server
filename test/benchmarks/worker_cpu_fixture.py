@@ -6,6 +6,9 @@ import contextlib
 import sys
 from unittest import mock
 
+# Every worker's start time in clock ticks, unless a test says otherwise.
+START = 4321
+
 
 def fake_mover(bench, *outputs):
     mover = bench.WorkerCpu.__new__(bench.WorkerCpu)
@@ -19,7 +22,7 @@ def fake_mover(bench, *outputs):
 
 @contextlib.contextmanager
 def worker_capture(bench, script, output, final_cpu, cpu_before_move_ns, *args):
-    mover = fake_mover(bench, [], [f"moved 5 7 1 {cpu_before_move_ns}"])
+    mover = fake_mover(bench, [], [f"moved 5 7 {START} 1 {cpu_before_move_ns}"])
     affinity = {"effective": [12]}
     with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch.object(sys, "argv", [script, "--smoke", "--cpu", "12",
@@ -28,6 +31,7 @@ def worker_capture(bench, script, output, final_cpu, cpu_before_move_ns, *args):
                 (bench, "worker_cpu_problem", None), (bench, "pin_cpu", affinity),
                 (bench, "WorkerCpu", mover), (bench, "binary_info", {}), (bench.corpus, "git_revision", "revision"),
                 (bench, "process_tree", {5: ("server", 1, 1), 7: ("worker", 1, 1)}),
+                (bench.worker_affinity, "start_ticks", START),
                 (bench, "logs", "BENCH server 1 worker_pid 7\n")):
             stack.enter_context(mock.patch.object(obj, name, return_value=value))
         stack.enter_context(mock.patch.object(bench, "allowed_cpus", side_effect={5: [12], 7: [final_cpu]}.get))

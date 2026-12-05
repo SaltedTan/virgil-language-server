@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
-from worker_cpu_fixture import fake_mover, worker_capture
+from worker_cpu_fixture import START, fake_mover, worker_capture
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("soak", ROOT / "scripts/bench-memory-soak.py")
@@ -315,7 +315,7 @@ class ObservationTest(unittest.TestCase):
         run = soak.Soak.__new__(soak.Soak)
         run.s, run.result, run.findings = Mock(proc=Mock(pid=5)), {}, []
         run.owned, run.cleanup = {7: 1}, Mock()
-        run.mover = fake_mover(soak.bench, ["moved 5 7 1 1000000"])
+        run.mover = fake_mover(soak.bench, ["moved 5 7 4321 1 1000000"])
         now_us = 0
         rows = {5: ("server", 1, 1), 7: ("worker", 1, 1)}
         trees = iter([rows, None, rows, rows, rows])
@@ -340,6 +340,7 @@ class ObservationTest(unittest.TestCase):
                 patch.object(soak.bench, "process_tree", side_effect=process_tree), \
                 patch.object(soak.bench, "allowed_cpus", side_effect=allowed_cpus), \
                 patch.object(soak.bench.worker_affinity, "cpu_time_ns", side_effect=cpu_time), \
+                patch.object(soak.bench.worker_affinity, "start_ticks", return_value=START), \
                 patch.object(soak.bench, "logs", return_value=""):
             run.sampler = soak.bench.ResourceSampler(5, read=run.read, worker_cpu=14, cpus=allowed_cpus)
             run.sampler.sample()
