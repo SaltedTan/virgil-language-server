@@ -199,7 +199,7 @@ def send_payload(session, payload):
 
 
 def expected_snapshot(generation, uris, version=None, current=True):
-    return {"generation": generation, "diagnostics": [], "documentVersions": [
+    return {"generation": generation, "complete": True, "diagnostics": [], "documentVersions": [
         {"uri": uri, "version": version, "current": current} for uri in uris
     ]}
 
