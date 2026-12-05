@@ -44,6 +44,14 @@ def X = [
 	T("LspCompletionScope:invalidated_while_running", test_invalidated_while_running),
 	T("LspCompletionScope:stale_reruns_once", test_stale_reruns_once),
 	T("LspCompletionScope:stale_document_or_superseded", test_stale_document_or_superseded),
+	T("LspCompletionTyped:while_running", test_typed_while_running),
+	T("LspCompletionTyped:while_waiting", test_typed_while_waiting),
+	T("LspCompletionTyped:members", test_typed_members),
+	T("LspCompletionTyped:other_edits", test_typed_other_edits),
+	T("LspCompletionTyped:foreign_events", test_typed_foreign_events),
+	T("LspCompletionTyped:refused_or_cancelled", test_typed_refused_or_cancelled),
+	T("LspCompletionTyped:replaced", test_typed_replaced),
+	T("LspCompletionTyped:cap", test_typed_cap),
 	T("LspCompletionScope:ref_layouts", test_ref_layouts),
 	T("LspCompletionScope:unreached", test_unreached),
 	T("LspCompletionScope:other_file_unparsed", test_other_file_unparsed),
@@ -998,6 +1006,216 @@ def test_stale_document_or_superseded(t: Tester) {
 	t.assert(keywordsOnly(t, s, stale, true), "an incomplete reply for the superseded one");
 	t.assert(itemOf(s.result(t, newer), "Fresh") != JsonValue.Null, "the newer one has the new class");
 	t.asserti(analyses + 3, s.server.completion.analyses);
+	s.server.close();
+}
+
+// Main.v3's next version is {marked}'s text, as the user types it while a
+// completion waits or runs.
+def edit(s: RenameTestSession, marked: string) {
+	s.change("Main.v3", s.file("Main.v3").version + 1, unmark(marked).0);
+}
+// A completion of "fa" in a statement, and the text after more of the
+// identifier is typed at its cursor.
+def TYPED_FROM = "\t\tvar x = fa$;";
+def TYPED_TO = "\t\tvar x = fact_1$;";
+
+// More of the identifier typed at the cursor, one key at a time, while a
+// completion's analysis runs leaves its answer: the names, complete, with
+// the edit ranges of the text it arrived at, from one analysis. The answer
+// is not cached, since the document no longer has that text: a request at
+// the new cursor analyzes again.
+def test_typed_while_running(t: Tester) {
+	var s = sessionWithInsertReplace(t);
+	var analyses = s.server.completion.analyses;
+	var id = request(t, s, inScale(TYPED_FROM));
+	t.assert(s.reply(id) == null, "the completion runs");
+	for (typed in ["\t\tvar x = fac$;", "\t\tvar x = fact$;", "\t\tvar x = fact_$;", TYPED_TO]) edit(s, inScale(typed));
+	s.settle();
+	t.asserti(1, s.count(id));
+	var result = s.result(t, id);
+	t.assert(member(result, "isIncomplete") == JsonValue.Bool(false), "a complete list");
+	assertScopeNames(t, result);
+	checkRanges(t, itemOf(result, "factor"), 4, 10, 12, 10, 12);
+	checkRanges(t, itemOf(result, "null"), 4, 10, 12, 10, 12);
+	t.asserti(analyses + 1, s.server.completion.analyses);
+	var again = request(t, s, inScale(TYPED_TO));
+	t.assert(s.reply(again) == null, "no cached reply for the typed text");
+	s.settle();
+	var fresh = s.result(t, again);
+	assertScopeNames(t, fresh);
+	checkRanges(t, itemOf(fresh, "factor"), 4, 10, 16, 10, 16);
+	t.asserti(analyses + 2, s.server.completion.analyses);
+	s.server.close();
+}
+
+// A completion that waits while more of its identifier is typed starts its
+// analysis of the text it arrived at, and answers with the names. The
+// completion that runs meanwhile, whose cursor is after the edit, is stale
+// and gets its keywords, incomplete, without running again.
+def test_typed_while_waiting(t: Tester) {
+	var s = session(t);
+	var analyses = s.server.completion.analyses;
+	var running = request(t, s, inScale("\t\tvar x = fa;\n\t\ttotal$ = factor;"));
+	var waiting = request(t, s, inScale("\t\tvar x = fa$;\n\t\ttotal = factor;"));
+	t.assert(s.reply(running) == null && s.reply(waiting) == null, "one runs and one waits");
+	t.asserti(analyses + 1, s.server.completion.analyses);
+	edit(s, inScale("\t\tvar x = fac$;\n\t\ttotal = factor;"));
+	s.settle();
+	t.assert(keywordsOnly(t, s, running, true), "an edit before the running one's cursor leaves it stale");
+	assertScopeNames(t, s.result(t, waiting));
+	t.asserti(1, s.count(running));
+	t.asserti(1, s.count(waiting));
+	t.asserti(analyses + 2, s.server.completion.analyses);
+	s.server.close();
+}
+
+// After ".", members typed while the analysis runs leave the members, with
+// the edit range of the text the request arrived at.
+def test_typed_members(t: Tester) {
+	var s = session(t);
+	var q = "\t\tvar q = Square.new();\n\t\tq.";
+	var id = request(t, s, inScale(Arrays.concat(q, "$")));
+	t.assert(s.reply(id) == null, "the completion runs");
+	edit(s, inScale(Arrays.concat(q, "g$")));
+	edit(s, inScale(Arrays.concat(q, "gr$")));
+	s.settle();
+	var result = s.result(t, id);
+	t.assert_string(Strings.format1("%s | 0", SQUARE), render(t, result));
+	var range = member(member(itemOf(result, "grow"), "textEdit"), "range");
+	t.asserti(5, intAt(member(range, "start"), "line"));
+	t.asserti(4, intAt(member(range, "start"), "character"));
+	t.asserti(5, intAt(member(range, "end"), "line"));
+	t.asserti(4, intAt(member(range, "end"), "character"));
+	s.server.close();
+}
+
+// Any other edit of the document while a completion runs leaves it stale,
+// as before: a deletion, a byte that doesn't continue an identifier, an
+// identifier byte away from the cursor, a change after the cursor or
+// elsewhere, and more of the identifier together with one of those. Each
+// gets its keywords, incomplete, without running again.
+def test_typed_other_edits(t: Tester) {
+	var s = session(t);
+	for (typed in ["\t\tvar x = f$;", "\t\tvar x = fa($;", "\t\tvar x = fa.$;", "\t\tvar x = xfa$;",
+			"\t\tvar x = fac$", "\t\tvar x = fa$;;", "\t\tvar y = fa$;", "\t\tvar y = fac$;", "\t\tvar x = fa $;"]) {
+		var analyses = s.server.completion.analyses;
+		var id = request(t, s, inScale(TYPED_FROM));
+		t.assert(s.reply(id) == null, "the completion runs");
+		edit(s, inScale(typed));
+		s.settle();
+		if (!keywordsOnly(t, s, id, true)) t.fail1("names after %s", typed);
+		t.asserti(analyses + 1, s.server.completion.analyses);
+	}
+	s.server.close();
+}
+
+// More of the identifier typed and an event that can change any request's
+// sources or project, in either order, leave the completion stale: a save,
+// a file event, another document's open or edit, a configuration change,
+// and the document's close. Each gets its keywords, incomplete, without
+// running again, since its document changed.
+def test_typed_foreign_events(t: Tester) {
+	var s = session(t);
+	// Each event, and whether it comes before the identifier is typed. The
+	// file events are for Other.v3 while it is closed: an open document's
+	// overlay replaces its file.
+	var events = [(saveMain, false), (fileEvent, false), (fileEvent, true), (openOther, false), (editOther, false),
+		(editOther, true)];
+	for (i < events.length) {
+		var analyses = s.server.completion.analyses, event = events[i];
+		var id = request(t, s, inScale(TYPED_FROM));
+		t.assert(s.reply(id) == null, "the completion runs");
+		if (event.1) event.0(s);
+		edit(s, inScale(TYPED_TO));
+		if (!event.1) event.0(s);
+		s.settle();
+		if (!keywordsOnly(t, s, id, true)) t.fail1("names after event %d", i);
+		t.asserti(analyses + 1, s.server.completion.analyses);
+	}
+	var id = request(t, s, inScale(TYPED_FROM)), previous = context(s);
+	edit(s, inScale(TYPED_TO));
+	s.write(t, ".virgil-lsp.json", CONFIG_OPTIONS);
+	s.reportChanged(".virgil-lsp.json");
+	s.settle();
+	t.assert(context(s) != previous, "the project was replaced");
+	t.assert(keywordsOnly(t, s, id, true), "stale after a configuration change");
+	id = request(t, s, inScale(TYPED_FROM));
+	edit(s, inScale(TYPED_TO));
+	s.closeDocument("Main.v3");
+	s.settle();
+	t.assert(keywordsOnly(t, s, id, true), "stale after the document's close");
+	s.write(t, ".virgil-lsp.json", CONFIG);
+	s.server.close();
+}
+def saveMain(s: RenameTestSession) {
+	s.server.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didSave\",\"params\":{\"textDocument\":{\"uri\":\"%s\"}}}",
+		s.uri("Main.v3")));
+}
+def fileEvent(s: RenameTestSession) {
+	s.reportChanged("Other.v3");
+}
+def openOther(s: RenameTestSession) {
+	s.open("Other.v3", 1, OTHER);
+}
+def editOther(s: RenameTestSession) {
+	s.change("Other.v3", s.file("Other.v3").version + 1, Arrays.concat(s.text("Other.v3"), "\n"));
+}
+
+// A document marked out of sync after more of the identifier was typed gets
+// the empty list, incomplete, and a cancellation still answers at once.
+def test_typed_refused_or_cancelled(t: Tester) {
+	var s = session(t);
+	var id = request(t, s, inScale(TYPED_FROM));
+	edit(s, inScale(TYPED_TO));
+	rejectChange(s, "Main.v3");
+	s.settle();
+	t.assert(outOfSyncList(s, id), "the empty list for a document out of sync");
+	t.asserti(1, s.count(id));
+	s.change("Main.v3", s.file("Main.v3").version + 1, s.text("Main.v3"));
+	id = request(t, s, inScale(TYPED_FROM));
+	edit(s, inScale(TYPED_TO));
+	s.cancel(id);
+	t.asserti(LspErrorCode.REQUEST_CANCELLED, intAt(s.reply(id)["error"], "code"));
+	s.settle();
+	t.asserti(1, s.count(id));
+	s.server.close();
+}
+
+// A waiting completion that a newer one replaces after more of its
+// identifier was typed gets its keywords, incomplete, at once; the newer
+// one gets the names.
+def test_typed_replaced(t: Tester) {
+	var s = session(t);
+	var running = request(t, s, inScale("\t\tvar x = fa;\n\t\ttotal$ = factor;"));
+	var waiting = request(t, s, inScale("\t\tvar x = fa$;\n\t\ttotal = factor;"));
+	edit(s, inScale("\t\tvar x = fac$;\n\t\ttotal = factor;"));
+	var newer = request(t, s, inScale("\t\tvar x = fac$;\n\t\ttotal = factor;"));
+	t.assert(keywordsOnly(t, s, waiting, true), "the replaced one is incomplete");
+	s.settle();
+	assertScopeNames(t, s.result(t, newer));
+	for (id in [running, waiting, newer]) t.asserti(1, s.count(id));
+	s.server.close();
+}
+
+// Past the cap, an answer kept while more of the identifier is typed is
+// still the candidates that start with the request's prefix, incomplete, so
+// that the client asks again.
+def test_typed_cap(t: Tester) {
+	var s = session(t);
+	var buf = StringBuilder.new().puts("component Many {\n");
+	for (i < 1200) buf.put1("\tdef m%d = 0;\n", i);
+	var many = buf.toString();
+	var id = request(t, s, Arrays.concat(MAIN, Arrays.concat(many, "\tdef run() {\n\t\tm11$\n\t}\n}\n")));
+	t.assert(s.reply(id) == null, "the completion runs");
+	edit(s, Arrays.concat(MAIN, Arrays.concat(many, "\tdef run() {\n\t\tm110$\n\t}\n}\n")));
+	s.settle();
+	var names = Vector<string>.new();
+	for (i < 1200) {
+		var name = Strings.format1("m%d", i);
+		if (Strings.startsWith(name, "m11")) names.put(name);
+	}
+	var sorted = AnalysisTables.sort(names.extract(), fun (a: string, b: string) => AnalysisTables.compareBytes(a, b) < 0);
+	t.assert_string(Strings.format1("%s | 13 +", spaced(sorted)), render(t, s.result(t, id)));
 	s.server.close();
 }
 

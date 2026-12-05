@@ -236,8 +236,11 @@ class LspServer {
 		if (!parserDiagnostics.versioned(doc, mapping.active) || semanticDiagnostics == null) return;
 		semanticDiagnostics.schedule(mapping.contexts, false);
 	}
+	// A running completion's answer can still serve an edit of its own
+	// document (LspCompletionRequest.serves); a signature help's can't.
 	private def documentUpdated(doc: DocumentOverlay, debounce: bool) {
-		invalidateQueries();
+		completion.textChanged(doc.uri);
+		signatureHelp.invalidate();
 		if (reloadProjectFile(doc)) return;
 		var mapping = projects.forDocument(doc.uri);
 		parserDiagnostics.update(doc, mapping.compilerArgs());

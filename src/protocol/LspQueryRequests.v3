@@ -27,10 +27,18 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 	// {text}. They hold no text but that of another document's substitution.
 	var versions: Array<AnalysisDocumentVersion>;
 	var index: int;
-	// The owner's invalidation generation when its analysis began, and
-	// whether it has run again because the sources changed while it ran.
+	// The owner's invalidation generation when its analysis began, its count
+	// of the invalidations other than an edit of the running request's own
+	// document then (LspQueryRequests.textChanged), and whether it has run
+	// again because the sources changed while it ran.
 	var generation: int;
+	var foreign: int;
 	var rerun: bool;
+	// Its document's text changed after it arrived, to one that its answer
+	// still serves ({serves}): the answer is for the text that it arrived at,
+	// so it is not cached, and its document's declarations are not
+	// documented, since their offsets are not those of the current text.
+	var typedAhead: bool;
 
 	def begin(supervisor: AnalysisSupervisor) -> AnalysisOutcome {
 		return owner.begin(this, supervisor);
@@ -66,6 +74,14 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 	def refusal() -> JsonValue {
 		return JsonValue.Null;
 	}
+	// Whether the answer for the document's text as the request found it is
+	// still the reply wanted at {current}, the document's text now, with the
+	// edit ranges of the text it arrived at. Not by default: an edit of the
+	// document makes the answer stale. Completion's answer serves a text
+	// where only more of the identifier at the cursor was typed.
+	def serves(current: Array<byte>) -> bool {
+		return false;
+	}
 }
 
 // The requests of one method whose replies need a query of a temporary
@@ -78,8 +94,11 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 // diagnostics (LspAnalysisJob), which takes turns with other jobs and the
 // projects' analyses. One request waits for the worker,
 // and one runs: a newer request replaces the one that waits, which gets its
-// fallback reply. The last reply with an answer is kept for its document
-// identity and cursor, including across version-only changes. See
+// fallback reply. An event that can change a request's sources makes its
+// analysis stale, except an edit of its own document to a text that its
+// answer still serves (LspQueryRequest.serves). The last reply with an answer
+// for its document's current text is kept for that identity and cursor,
+// including across version-only changes. See
 // docs/architecture.md#completion and docs/architecture.md#signature-help.
 class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: Array<byte> -> void, what: string) {
 	// Starts the analyses, or null without an analysis worker.
@@ -94,6 +113,9 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 	// Counts the events that can change a request's sources or project
 	// (invalidate): an analysis that began in an older generation is stale.
 	private var generation: int;
+	// Counts those events except an edit of the running request's own
+	// document, whose answer may still serve it (LspQueryRequest.serves).
+	private var foreign: int;
 	// The last reply with an answer, for its document identity and cursor.
 	private var cachedUri: string;
 	private var cachedIdentity: DocumentVersionIdentity;
@@ -137,11 +159,15 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		if (waiting == r) waiting = null;
 		if (r.answered) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the request was answered");
 		running = r;
-		if (!current(r)) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document changed");
+		if (!current(r)) {
+			if (!served(r)) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document changed");
+			r.typedAhead = true;
+		}
 		if (r.refusal() != JsonValue.Null) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, "the document is out of sync");
 		var ctx = r.context;
 		// The sources are captured now, in this generation.
 		r.generation = generation;
+		r.foreign = foreign;
 		var keys = Array<string>.new(ctx.sources.length), index = -1;
 		for (i < keys.length) {
 			keys[i] = ctx.sources[i].uri;
@@ -174,6 +200,12 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		// No occurrences: the result holds only the answer's declarations.
 		return supervisor.beginTemporary(inputs.sources, ctx.definition.compilerArgs, ctx.definition.target, 0, query);
 	}
+	// Whether {r}'s document is open in the same current project with a text
+	// that {r}'s answer still serves (LspQueryRequest.serves).
+	private def served(r: LspQueryRequest) -> bool {
+		var overlay = store.overlay(r.uri), ctx = projects.forDocument(r.uri).active;
+		return overlay != null && ctx == r.context && ctx.config.current && r.serves(overlay.text);
+	}
 	// Whether {r}'s document is open with the identity it was requested at,
 	// including across version-only changes, in the same current project.
 	private def current(r: LspQueryRequest) -> bool {
@@ -182,10 +214,13 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 	}
 	// Replies to {r} once its analysis ends: with its answer, or, if it
 	// failed, did not start, or has no answer, its fallback reply. An
-	// analysis whose sources an event invalidated while it ran is stale: it
-	// runs again, once, if its document is unchanged and no newer request
-	// waits; otherwise the reply is the fallback. A stale result is neither
-	// sent nor kept. An analysis that completed without an answer gets the
+	// analysis whose sources an event invalidated while it ran is stale,
+	// unless every such event edited its own document to a text that its
+	// answer still serves (LspQueryRequest.serves): a stale analysis runs
+	// again, once, if its document is unchanged and no newer request waits;
+	// otherwise the reply is the fallback. A stale result is neither sent nor
+	// kept. An answer for a text that its document no longer has is sent but
+	// not cached. An analysis that completed without an answer gets the
 	// permanent fallback: the project as it stands has none there. A request
 	// that {LspQueryRequest.refusal} refuses gets that reply, and nothing is
 	// kept.
@@ -195,19 +230,25 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 		var refused = r.refusal();
 		if (refused != JsonValue.Null) return finish(r, JsonRpcReply.Result(refused));
 		if (AnalysisOutcome.Completed.?(outcome) && r.generation != generation) {
-			if (!r.rerun && waiting == null && current(r)) {
-				r.rerun = true;
-				return submit(r);
+			if (r.foreign != foreign || !served(r)) {
+				if (!r.rerun && waiting == null && current(r)) {
+					r.rerun = true;
+					return submit(r);
+				}
+				return finish(r, r.fallback());
 			}
-			return finish(r, r.fallback());
+			// Only edits of its own document that its answer serves.
+			r.typedAhead = true;
 		}
 		if (AnalysisOutcome.Completed.?(outcome)) {
 			var result = r.answer(AnalysisOutcome.Completed.!(outcome).snapshot);
 			if (result != JsonValue.Null) {
-				cachedUri = r.uri;
-				cachedIdentity = r.identity;
-				cachedCursor = r.cursor;
-				cachedResult = result;
+				if (!r.typedAhead) {
+					cachedUri = r.uri;
+					cachedIdentity = r.identity;
+					cachedCursor = r.cursor;
+					cachedResult = result;
+				}
 				r.kept();
 				return finish(r, JsonRpcReply.Result(result));
 			}
@@ -247,9 +288,20 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 	}
 	// Forgets the last reply, and makes the running analysis stale: the
 	// sources or the configuration may have changed. Called for document
-	// changes, saves, and closes, configuration changes, which replace
-	// contexts, and file and folder events.
+	// saves and closes, configuration changes, which replace contexts, and
+	// file and folder events.
 	def invalidate() {
+		foreign++;
+		forget();
+	}
+	// As {invalidate}, for a change of the text of the open document {uri}.
+	// The running request's answer can still serve an edit of its own
+	// document (LspQueryRequest.serves), so that edit alone is not foreign.
+	def textChanged(uri: string) {
+		if (running == null || !Strings.equal(running.uri, uri)) foreign++;
+		forget();
+	}
+	private def forget() {
 		generation++;
 		cachedResult = JsonValue.Null;
 		cachedIdentity = null;
