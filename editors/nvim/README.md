@@ -91,30 +91,59 @@ The server notices changes made outside the editor, such as a checkout, only fro
 
 The server supplies inferred local types and direct-call parameter names ([rules](../../docs/architecture.md#inlay-hints)). Plain Neovim enables their display with `vim.lsp.inlay_hint.enable(true)`; LazyVim enables them by default. To disable a kind independently, add `inlayHints = { types = false, parameterNames = true }` to the server's `init_options`, alongside `virgilRoot`. Both default to true. Restart the language server after changing these initialization options. The editor's own hint switch still controls display. The headless and LazyVim tests read exact labels and UTF-16 positions through `vim.lsp.inlay_hint.get()`.
 
-The LazyVim configuration turns a Virgil buffer's hints off when Insert mode begins and on again when it ends, so they come back when you press `<Esc>`. While hints are on, Neovim asks for them after every change, and each request makes the server analyze the program again, work that the next key press makes stale. Hints that were already off when Insert mode began, for example after LazyVim's `<leader>uh` toggle, stay off. An edit in Normal mode, such as `u` or `dd`, still updates them at once. The LazyVim test checks that typing in Insert mode sends no inlay hint request. To keep hints visible in Insert mode, delete from your copy of `virgil.lua` the lines from the comment that begins "Neovim asks for inlay hints" through the `InsertLeave` autocommand.
+The LazyVim configuration hides Virgil hints during Insert mode and restores them on return to Normal mode, including after `<Esc>` or `<C-c>`. While hints are on, Neovim asks for them after every change, and each request makes the server analyze the program again, work that the next key press makes stale. Hints that were already off when Insert mode began, for example after LazyVim's `<leader>uh` toggle, stay off. An edit in Normal mode, such as `u` or `dd`, still updates them at once. The LazyVim test checks that typing in Insert mode sends no inlay hint request. To keep hints visible in Insert mode, delete from your copy of `virgil.lua` the lines from the comment that begins "Neovim asks for inlay hints" through the `ModeChanged` autocommand.
 
 The plain Neovim configuration doesn't turn hints on. If you turn them on, add the same autocommands after `vim.lsp.inlay_hint.enable(true)`:
 
 ```lua
-local paused_hints = {} -- buffers whose hints InsertEnter turned off
+local paused_hints = {}
 local hints_group = vim.api.nvim_create_augroup("virgil_lsp_insert_hints", { clear = true })
+
+local function pause_hints(buf)
+  if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype == "virgil"
+    and vim.lsp.inlay_hint.is_enabled({ bufnr = buf }) then
+    paused_hints[buf] = true
+    vim.lsp.inlay_hint.enable(false, { bufnr = buf })
+  end
+end
+
+local function pause_during_insert(buf)
+  local mode = vim.api.nvim_get_mode().mode
+  if mode:match("^[iR]") or mode:match("^ni") then pause_hints(buf) end
+end
+
+local function resume_hints()
+  if vim.api.nvim_get_mode().mode ~= "n" then return end
+  for buf in pairs(paused_hints) do
+    paused_hints[buf] = nil
+    if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
+  end
+end
+
 vim.api.nvim_create_autocmd("InsertEnter", {
   group = hints_group,
+  callback = function(args) pause_hints(args.buf) end,
+})
+vim.api.nvim_create_autocmd("BufEnter", {
+  group = hints_group,
+  callback = function(args) pause_during_insert(args.buf) end,
+})
+vim.api.nvim_create_autocmd("LspAttach", {
+  group = hints_group,
   callback = function(args)
-    if vim.bo[args.buf].filetype == "virgil" and vim.lsp.inlay_hint.is_enabled({ bufnr = args.buf }) then
-      paused_hints[args.buf] = true
-      vim.lsp.inlay_hint.enable(false, { bufnr = args.buf })
-    end
+    vim.schedule(function()
+      vim.schedule(function() pause_during_insert(args.buf) end)
+    end)
   end,
 })
 vim.api.nvim_create_autocmd("InsertLeave", {
   group = hints_group,
-  callback = function()
-    for buf in pairs(paused_hints) do
-      paused_hints[buf] = nil
-      if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
-    end
-  end,
+  callback = resume_hints,
+})
+vim.api.nvim_create_autocmd("ModeChanged", {
+  group = hints_group,
+  pattern = "*:n",
+  callback = resume_hints,
 })
 ```
 

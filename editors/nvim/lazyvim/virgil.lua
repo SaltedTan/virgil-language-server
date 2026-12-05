@@ -14,27 +14,56 @@ vim.api.nvim_create_autocmd("FileType", {
 -- Neovim asks for inlay hints after every change while they are on, and each
 -- request makes the server analyze the program again, which the next key
 -- makes stale. So Virgil buffers hide their hints in Insert mode and show
--- them again on leaving it. Hints that were off when Insert mode began stay
--- off. To keep hints in Insert mode, delete these two autocommands.
-local paused_hints = {} -- buffers whose hints InsertEnter turned off
+-- them again in Normal mode. Hints that were already off stay off. To keep
+-- hints in Insert mode, delete this block through the ModeChanged autocommand.
+local paused_hints = {}
 local hints_group = vim.api.nvim_create_augroup("virgil_lsp_insert_hints", { clear = true })
+
+local function pause_hints(buf)
+  if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype == "virgil"
+    and vim.lsp.inlay_hint.is_enabled({ bufnr = buf }) then
+    paused_hints[buf] = true
+    vim.lsp.inlay_hint.enable(false, { bufnr = buf })
+  end
+end
+
+local function pause_during_insert(buf)
+  local mode = vim.api.nvim_get_mode().mode
+  if mode:match("^[iR]") or mode:match("^ni") then pause_hints(buf) end
+end
+
+local function resume_hints()
+  if vim.api.nvim_get_mode().mode ~= "n" then return end
+  for buf in pairs(paused_hints) do
+    paused_hints[buf] = nil
+    if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
+  end
+end
+
 vim.api.nvim_create_autocmd("InsertEnter", {
   group = hints_group,
+  callback = function(args) pause_hints(args.buf) end,
+})
+vim.api.nvim_create_autocmd("BufEnter", {
+  group = hints_group,
+  callback = function(args) pause_during_insert(args.buf) end,
+})
+vim.api.nvim_create_autocmd("LspAttach", {
+  group = hints_group,
   callback = function(args)
-    if vim.bo[args.buf].filetype == "virgil" and vim.lsp.inlay_hint.is_enabled({ bufnr = args.buf }) then
-      paused_hints[args.buf] = true
-      vim.lsp.inlay_hint.enable(false, { bufnr = args.buf })
-    end
+    vim.schedule(function()
+      vim.schedule(function() pause_during_insert(args.buf) end)
+    end)
   end,
 })
 vim.api.nvim_create_autocmd("InsertLeave", {
   group = hints_group,
-  callback = function()
-    for buf in pairs(paused_hints) do
-      paused_hints[buf] = nil
-      if vim.api.nvim_buf_is_loaded(buf) then vim.lsp.inlay_hint.enable(true, { bufnr = buf }) end
-    end
-  end,
+  callback = resume_hints,
+})
+vim.api.nvim_create_autocmd("ModeChanged", {
+  group = hints_group,
+  pattern = "*:n",
+  callback = resume_hints,
 })
 
 local root_markers = { ".virgil-lsp.json", "DEPS", ".git" }
