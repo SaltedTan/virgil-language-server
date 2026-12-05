@@ -385,7 +385,7 @@ jobs:
     # Advisory: the Extension Host test on this run's linux-x64 VSIX in the
     # oldest VS Code that the extension accepts. Publishing doesn't wait for it.
     name: Editor tests, minimum VS Code
-    needs: [check, build, vsix]
+    needs: [check, vsix]
     uses: ./.github/workflows/editor-test-suites.yml
     with:
       version: ${{ needs.check.outputs.version }}

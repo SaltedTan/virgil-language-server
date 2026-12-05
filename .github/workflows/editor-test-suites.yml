@@ -440,7 +440,6 @@ jobs:
           sed -n 's/^PRETTY_NAME=//p' /etc/os-release
           node --version
           command -v xvfb-run
-          grep -m 1 '"vscode": ' clients/vscode/package.json
       - name: Install client dependencies from the lockfile
         working-directory: clients/vscode
         run: npm ci

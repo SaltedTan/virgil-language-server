@@ -72,8 +72,8 @@ const repo = path.resolve(extension, '../..');
 // the version of its engines.vscode range, which must be a caret range of a
 // full version, such as ^1.91.0.
 function minimumVSCodeVersion(manifest = JSON.parse(fs.readFileSync(path.join(extension, 'package.json'), 'utf8'))) {
-  const range = manifest.engines?.vscode;
-  const match = /^\^(\d+\.\d+\.\d+)$/.exec(range ?? '');
+  const range = manifest?.engines?.vscode;
+  const match = typeof range === 'string' ? /^\^((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(range) : null;
   if (match === null) throw new Error(`engines.vscode in package.json must be a caret range such as ^1.91.0, not ${JSON.stringify(range)}`);
   return match[1];
 }
@@ -96,19 +96,19 @@ async function main() {
   if (values.results === undefined && (values.release !== undefined || values.purpose !== undefined)) {
     throw new Error('--release and --purpose describe the result stream, so they need --results');
   }
-  const version = values['minimum-vscode'] ? minimumVSCodeVersion() : VSCODE_VERSION;
   const argument = path.resolve(cwd, positionals[0] ?? path.join(repo, 'build/virgil-lsp'));
   const vsix = values.vsix === undefined ? undefined : path.resolve(cwd, values.vsix);
   // Emptied before the test does anything else, so that an earlier run's
-  // stream can't outlive a run that stops early.
+  // stream can't outlive a run that stops early, including during version resolution below.
   const results = values.results === undefined ? undefined : new Results({
     file: path.resolve(cwd, values.results),
     vsix,
     release: values.release ?? null,
     purpose: values.purpose,
     command: commandOf(process.argv.slice(2), cwd, process.env),
-    editorVersion: version,
   });
+  const version = values['minimum-vscode'] ? minimumVSCodeVersion() : VSCODE_VERSION;
+  if (results !== undefined) results.editorVersion = version;
   // Whether the stream gets a run-end: not after a usage error, nor after an
   // interrupt.
   let finish = false;
