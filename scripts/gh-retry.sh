@@ -34,7 +34,7 @@ while [ "$attempt" -le 3 ]; do
     status=$?
     if [ "$status" -eq 0 ]; then
         cat "$temporary"
-        exit 0
+        exit "$?"
     fi
     if [ "$attempt" -ge 3 ]; then
         exit "$status"

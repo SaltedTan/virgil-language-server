@@ -36,16 +36,14 @@ FAKE_GH = textwrap.dedent("""\
     counter.write_text(str(attempt))
     (state / f"args-{attempt}.json").write_text(json.dumps(sys.argv[1:]))
 
-    def write(stream, name):
-        path = state / name
-        if path.exists():
-            stream.buffer.write(path.read_bytes())
-            stream.buffer.flush()
-
-    write(sys.stdout, f"stdout-{attempt}")
-    write(sys.stderr, f"stderr-{attempt}")
     status = state / f"status-{attempt}"
-    sys.exit(int(status.read_text()) if status.exists() else 0)
+    if not status.exists():
+        print(f"fake gh: no scripted response for attempt {attempt}", file=sys.stderr)
+        sys.exit(99)
+
+    sys.stdout.buffer.write((state / f"stdout-{attempt}").read_bytes())
+    sys.stderr.buffer.write((state / f"stderr-{attempt}").read_bytes())
+    sys.exit(int(status.read_text()))
 """)
 
 
@@ -79,16 +77,14 @@ class GhRetryTests(unittest.TestCase):
     def arguments(self, attempt):
         return json.loads((self.state / f"args-{attempt}.json").read_text())
 
-    def run_script(self, *args, env=None):
+    def run_script(self, *args, stdout=subprocess.PIPE):
         environment = os.environ.copy()
         environment["PATH"] = f"{self.bin}{os.pathsep}{environment.get('PATH', '')}"
         environment["FAKE_GH_STATE"] = str(self.state)
         environment["GH_RETRY_DELAYS"] = "0 0"
         environment["TMPDIR"] = str(self.tmpdir)
-        if env:
-            environment.update(env)
         return subprocess.run([str(SCRIPT), *args], env=environment,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                              stdout=stdout, stderr=subprocess.PIPE)
 
     def retry_lines(self, stderr):
         return [line for line in stderr.splitlines() if line.startswith(b"gh-retry:")]
@@ -110,6 +106,16 @@ class GhRetryTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(b"", result.stdout)
         self.assertEqual(1, self.calls())
+
+    def test_stdout_write_failure_returns_nonzero(self):
+        self.respond(1, stdout=b"whole page\n")
+        output = self.root / "output"
+        output.touch()
+        with output.open("rb") as stdout:
+            result = self.run_script("api", "x", stdout=stdout)
+        self.assertGreater(result.returncode, 0, result.stderr)
+        self.assertEqual(1, self.calls())
+        self.assertEqual([], list(self.tmpdir.iterdir()))
 
     def test_failure_then_success_keeps_only_the_successful_output(self):
         self.respond(1, 1, b"partial page\n", b"gh: Server Error (HTTP 502)\n")
