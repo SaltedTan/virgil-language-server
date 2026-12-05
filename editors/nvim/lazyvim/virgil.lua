@@ -11,11 +11,9 @@ vim.api.nvim_create_autocmd("FileType", {
   callback = function(args) vim.bo[args.buf].expandtab = false end,
 })
 
--- Neovim asks for inlay hints after every change while they are on, and each
--- request makes the server analyze the program again, which the next key
--- makes stale. So Virgil buffers hide their hints in Insert mode and show
--- them again in Normal mode. Hints that were already off stay off. To keep
--- hints in Insert mode, delete this block through the ModeChanged autocommand.
+-- Neovim asks for inlay hints when it sends changes with hints enabled.
+-- Pause them while typing to reduce requests that bypass the analysis debounce.
+-- To keep hints in Insert mode, delete this block through ModeChanged.
 local paused_hints = {}
 local hints_group = vim.api.nvim_create_augroup("virgil_lsp_insert_hints", { clear = true })
 
