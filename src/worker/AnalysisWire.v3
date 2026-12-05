@@ -157,8 +157,10 @@ component AnalysisWire {
 	// The selection to send for {selection}, indexes into the distinct paths
 	// of {sources}: null if it is null or holds every distinct path, since a
 	// request without a selection collects every file.
-	def requestSelection(sources: Array<AnalysisSource>, selection: Array<int>) -> Array<int> {
-		if (selection == null || selection.length != distinctPaths(sources).length) return selection;
+	def requestSelection(sources: Array<AnalysisSource>, flags: int, selection: Array<int>) -> Array<int> {
+		if (selection == null || (flags & (WANT_OCCURRENCES | WANT_SCOPE)) != WANT_OCCURRENCES
+			|| selection.length != distinctPaths(sources).length) return selection;
+		for (i < selection.length) if (selection[i] != i) return selection;
 		return null;
 	}
 	// The distinct paths of {sources}, each once, in order of first

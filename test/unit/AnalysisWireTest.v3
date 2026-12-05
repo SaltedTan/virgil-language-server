@@ -267,9 +267,9 @@ def test_select_files_round_trip(t: Tester) {
 	t.assert(r.selectionPaths() == null, "no selection");
 	t.asserti(3, r.occurrences(analysis).length);
 	// A selection of every distinct path is not sent.
-	t.assert(AnalysisWire.requestSelection(sources, [0, 1, 2]) == null, "every distinct path");
-	t.asserti(2, AnalysisWire.requestSelection(sources, [0, 2]).length);
-	t.assert(AnalysisWire.requestSelection(sources, null) == null, "no selection");
+	t.assert(AnalysisWire.requestSelection(sources, flags, [0, 1, 2]) == null, "every distinct path");
+	t.asserti(2, AnalysisWire.requestSelection(sources, flags, [0, 2]).length);
+	t.assert(AnalysisWire.requestSelection(sources, flags, null) == null, "no selection");
 }
 def assertStrings(t: Tester, want: Array<string>, got: Array<string>) {
 	if (got == null) return t.fail("no strings");
@@ -286,19 +286,21 @@ def test_invalid_select_files(t: Tester) {
 	var want = AnalysisWire.WANT_OCCURRENCES, select = AnalysisWire.SELECT_FILES;
 	var query = AnalysisScopeRequest.new(0, 0, AnalysisScopeKinds.VALUES, "");
 	var cases: Array<(int, AnalysisScopeRequest, Array<int>, string)> = [
-		(select, null, [0], "a selection without occurrences"),
-		(select | AnalysisWire.WANT_STATS, null, [0], "a selection with statistics but without occurrences"),
-		(want | select | AnalysisWire.WANT_SCOPE, query, [0], "a selection with a scope query"),
+		(select, null, [0, 1], "a selection without occurrences"),
+		(select | AnalysisWire.WANT_STATS, null, [0, 1], "a selection with statistics but without occurrences"),
+		(want | select | AnalysisWire.WANT_SCOPE, query, [0, 1], "a selection with a scope query"),
 		(want | select, null, [0, 1, 1], "a count above the distinct paths, though not above the sources"),
-		(want | select, null, [-1], "a negative index"),
-		(want | select, null, [2], "an index past the distinct paths, though not past the sources"),
+		(want | select, null, [-1, 1], "a negative index"),
+		(want | select, null, [0, 2], "an index past the distinct paths, though not past the sources"),
 		(want | select, null, [int.max], "a large index"),
 		(want | select, null, [0, 0], "a repeated index"),
 		(want | select, null, [1, 0], "a decreasing index")
 	];
 	for (c in cases) {
-		var frame = AnalysisWire.encodeAnalyze(1, c.0, 0, [], "", sources, c.1, c.2);
-		t.assertl(long.view(frame.length), AnalysisWire.analyzeFrameSize(1, c.0, 0, [], "", sources, c.1, c.2));
+		var selection = AnalysisWire.requestSelection(sources, c.0 & ~select, c.2);
+		t.assert(selection != null && Arrays.equal(c.2, selection), c.3);
+		var frame = AnalysisWire.encodeAnalyze(1, c.0, 0, [], "", sources, c.1, selection);
+		t.assertl(long.view(frame.length), AnalysisWire.analyzeFrameSize(1, c.0, 0, [], "", sources, c.1, selection));
 		t.assert(AnalysisWire.decodeAnalyze(payloadOf(frame)) == null, c.3);
 	}
 	// The valid request ends with its count, 1, and its index, 1.
@@ -372,7 +374,7 @@ def test_selected_result(t: Tester) {
 	t.asserti(7, got.length);
 	t.asserti(want.length, got.length);
 	for (i = 0; i < want.length && i < got.length; i++) t.assert_string(want[i].toString(), got[i].toString());
-	t.asserti(analysis.diagnostics.length, s.diagnostics.length);
+	AnalysisWireTest.assertSameDiagnostics(t, analysis.diagnostics, s.diagnostics);
 	// A use resolves to its declaration in the other file, with its range.
 	var d = s.definitionAt(MAIN, 4, 25);
 	if (d == null) return t.fail("no definition of Shapes");
@@ -418,33 +420,52 @@ def test_selected_result(t: Tester) {
 // files; a query's result without occurrences, which has no files either,
 // has no diagnostics.
 def test_selected_result_without_files(t: Tester) {
-	var sources = load(t, [SHAPES, UNRESOLVED]);
-	if (sources == null) return;
-	var paths = [SHAPES, UNRESOLVED];
+	var shapes = System.fileLoad(SHAPES);
+	if (shapes == null) return t.fail("cannot read the shapes fixture");
+	var operators = 8000, max = AeneasAdapter.MAX_FILE_DIAGNOSTICS;
+	var sources = [AnalysisSource.new(SHAPES, shapes), AnalysisSource.new("chain.v3", chainSource(operators))];
+	var paths = [SHAPES, "chain.v3"];
 	var selected = selectedResult(t, sources, []);
 	if (selected.0 == null) return;
 	var analysis = selected.1;
-	t.assert(analysis.diagnostics.length > 0, "the program has errors");
 	var s = snapshotOf(t, decodeSelected(selected.0, paths, true, []), "a result without files");
 	if (s == null) return;
 	t.assertz(false, s.complete);
 	t.assertz(true, s.hasOccurrences);
 	t.asserti(12, s.stats.collectUs);
 	t.asserti(0, s.stats.skippedUses);
-	t.asserti(analysis.diagnostics.length, s.diagnostics.length);
-	for (i = 0; i < s.diagnostics.length && i < analysis.diagnostics.length; i++) {
-		t.assert_string(analysis.diagnostics[i].toString(), s.diagnostics[i].toString());
-	}
-	t.assert(s.fileIndex(SHAPES) == null && s.fileIndex(UNRESOLVED) == null, "no file has occurrence data");
+	AnalysisWireTest.assertSameDiagnostics(t, analysis.diagnostics, s.diagnostics);
+	t.asserti(max, s.diagnostics.length);
+	if (s.diagnostics.length == max) t.asserti(1 + operators - max, s.diagnostics[max - 1].omitted);
+	for (path in paths) t.assert(s.fileIndex(path) == null, "no file has occurrence data");
 	t.asserti(0, s.declarations.length);
 	// The decoder rejects a file for an empty selection.
-	var one = selectedResult(t, sources, [1]);
+	var one = selectedResult(t, sources, [0]);
 	if (one.0 != null) t.assert(AnalysisResultDecode.Malformed.?(decodeSelected(one.0, paths, true, [])), "a file that is not selected");
 	// The same analysis encoded as a query's result without occurrences.
 	var empty: Array<(string, Array<AnalysisOccurrence>)> = [];
 	var query = AnalysisWire.finishResult(AnalysisWire.encodeResultWithQuery(7, 3, 4567, analysis, -1, 42, empty, null, null, null), 1L);
 	var q = snapshotOf(t, AnalysisWire.decodeResult(payloadOf(query), 1, paths), "a query's result");
 	if (q != null) t.asserti(0, q.diagnostics.length);
+}
+
+component AnalysisWireTest {
+	def assertSameDiagnostics(t: Tester, want: Array<AnalysisDiagnostic>, got: Array<AnalysisDiagnostic>) {
+		t.asserti(want.length, got.length);
+		for (i = 0; i < want.length && i < got.length; i++) {
+			var expected = want[i], actual = got[i];
+			t.assert_string(expected.path, actual.path);
+			t.asserti(expected.beginLine, actual.beginLine);
+			t.asserti(expected.beginColumn, actual.beginColumn);
+			t.asserti(expected.endLine, actual.endLine);
+			t.asserti(expected.endColumn, actual.endColumn);
+			t.asserti(expected.beginOffset, actual.beginOffset);
+			t.asserti(expected.endOffset, actual.endOffset);
+			t.assert_string(expected.kind, actual.kind);
+			t.assert_string(expected.message, actual.message);
+			t.asserti(expected.omitted, actual.omitted);
+		}
+	}
 }
 
 // The sizing pass counts the bytes that the writer writes for every

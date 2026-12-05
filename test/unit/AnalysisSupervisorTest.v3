@@ -29,6 +29,7 @@ def X = [
 	T("AnalysisSupervisor:query_over_budget", test_query_over_budget),
 	T("AnalysisSupervisor:target_scope_query", test_target_scope_query),
 	T("AnalysisSupervisor:select_files", test_select_files),
+	T("AnalysisSupervisor:synthetic_select_files", test_synthetic_select_files),
 	T("AnalysisSupervisor:selection_frame_size", test_selection_frame_size),
 	T("AnalysisSupervisor:skipped_uses_warn", test_skipped_uses_warn),
 	T("AnalysisSupervisor:malformed_result_replaces_worker", test_malformed_result_replaces_worker),
@@ -494,7 +495,7 @@ def test_select_files(t: Tester) {
 	t.assert(s.snapshot == partial, "a partial snapshot is the latest");
 	assertQueries(t, partial);
 	t.assert(partial.fileIndex(SHAPES) == null && partial.fileIndex("error.v3") == null, "only the selected file has data");
-	assertSameDiagnostics(t, plain, partial);
+	AnalysisWireTest.assertSameDiagnostics(t, plain.diagnostics, partial.diagnostics);
 	t.assert(partial.stats.collectUs >= 0, "collection is measured");
 	var none = completed(t, poll(s, s.begin(sources, [], null, ALL, [])));
 	if (none == null) return s.close();
@@ -502,20 +503,33 @@ def test_select_files(t: Tester) {
 	t.assertz(true, none.hasOccurrences);
 	for (source in sources) t.assert(none.fileIndex(source.path) == null, "no file has data");
 	t.asserti(0, none.declarations.length);
-	assertSameDiagnostics(t, plain, none);
+	AnalysisWireTest.assertSameDiagnostics(t, plain.diagnostics, none.diagnostics);
 	var every = completed(t, poll(s, s.begin(sources, [], null, ALL, [0, 1, 2])));
 	if (every == null) return s.close();
 	t.assertz(true, every.complete);
 	for (source in sources) t.assert(every.fileIndex(source.path) != null, "every file has data");
 	t.asserti(plain.declarations.length, every.declarations.length);
+	AnalysisWireTest.assertSameDiagnostics(t, plain.diagnostics, every.diagnostics);
 	t.asserti(1, s.workersStarted);
 	s.close();
 }
-def assertSameDiagnostics(t: Tester, want: AnalysisSnapshot, got: AnalysisSnapshot) {
-	t.asserti(want.diagnostics.length, got.diagnostics.length);
-	for (i = 0; i < want.diagnostics.length && i < got.diagnostics.length; i++) {
-		t.assert_string(want.diagnostics[i].toString(), got.diagnostics[i].toString());
-	}
+def test_synthetic_select_files(t: Tester) {
+	var sources = [AnalysisSource.new("a.v3", "def a() -> int { return missing; }"),
+		AnalysisSource.new("b.v3", "def b() -> int { return 1; }")];
+	var sl = newSupervisor(AnalysisWorkerLimits.new(), HostOs.executablePath()), s = sl.0;
+	var partial = completed(t, poll(s, s.begin(sources, [], null, AnalysisWire.WANT_OCCURRENCES, [1])));
+	s.close();
+	if (partial == null) return;
+	t.assertz(false, partial.complete);
+	t.assertz(true, partial.hasOccurrences);
+	t.assert(partial.fileIndex("a.v3") == null && partial.fileIndex("b.v3") != null, "only b.v3 has data");
+	t.asserti(1, partial.diagnostics.length);
+	if (partial.diagnostics.length != 1) return;
+	var d = partial.diagnostics[0], offset = indexOf(sources[0].input, "missing");
+	t.assert_string("a.v3", d.path);
+	t.assert_string("UnresolvedIdentifier", d.kind);
+	t.asserti(offset, d.beginOffset);
+	t.asserti(offset + "missing".length, d.endOffset);
 }
 // A selection is part of the request that admission measures: a request at
 // the frame limit is over it with a selection of no file, but not with a

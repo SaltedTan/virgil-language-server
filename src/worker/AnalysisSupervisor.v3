@@ -87,7 +87,7 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 			scope: AnalysisScopeRequest, selection: Array<int>) -> AnalysisOutcome {
 		if (pending) return AnalysisOutcome.Failed(AnalysisFailure.BUSY, "an analysis is already running");
 		if (scope != null) flags |= AnalysisWire.WANT_SCOPE;
-		selection = AnalysisWire.requestSelection(sources, selection);
+		selection = AnalysisWire.requestSelection(sources, flags, selection);
 		flags = (flags & ~AnalysisWire.SELECT_FILES) | if(selection != null, AnalysisWire.SELECT_FILES);
 		if (BenchProbe.enabled) {
 			BenchProbe.roundtripStart = BenchProbe.now();
