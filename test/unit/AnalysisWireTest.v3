@@ -7,6 +7,7 @@ def X = [
 	T("AnalysisWire:orphan_alarm", test_orphan_alarm),
 	T("AnalysisWire:analyze_round_trip", test_analyze_round_trip),
 	T("AnalysisWire:analyze_frame_size", test_analyze_frame_size),
+	T("AnalysisWire:analyze_frame_capacity", test_analyze_frame_capacity),
 	T("AnalysisWire:analyze_target_round_trip", test_analyze_target_round_trip),
 	T("AnalysisWire:invalid_analyze_target", test_invalid_analyze_target),
 	T("AnalysisWire:select_files_round_trip", test_select_files_round_trip),
@@ -183,6 +184,28 @@ def test_analyze_frame_size(t: Tester) {
 		for (i < sources.length) sources[i] = AnalysisSource.new(null, null);
 		frame = AnalysisWire.encodeAnalyze(1, 0, 10000, [], "", sources, null, null);
 		t.assertl(long.view(frame.length), AnalysisWire.analyzeFrameSize(1, 0, 10000, [], "", sources, null, null));
+	}
+}
+
+def test_analyze_frame_capacity(t: Tester) {
+	var options = ["-lang:simple-bodies"], target = "x86-64-linux", path = "a.v3";
+	var prefix = Array<byte>.new(255);
+	var query = AnalysisScopeRequest.new(0, 0, AnalysisScopeKinds.VALUES, prefix);
+	var cases: Array<(int, int, AnalysisScopeRequest, Array<int>, int)> = [
+		(2 * 1024 * 1024, AnalysisWire.WANT_SCOPE, query, null, 5 + prefix.length),
+		(WorkerFraming.MAX_PAYLOAD, AnalysisWire.WANT_OCCURRENCES | AnalysisWire.SELECT_FILES, null, [], 1)
+	];
+	var payloadOverhead = 6 + options[0].length + 1 + target.length + 2 + path.length + 4;
+	for (c in cases) {
+		var payload = c.0, flags = c.1, scope = c.2, selection = c.3;
+		var sources = [AnalysisSource.new(path, Array<byte>.new(payload - payloadOverhead - c.4))];
+		var before = HostRuntime.allocatedBytes();
+		var frame = AnalysisWire.encodeAnalyze(5, flags, 32, options, target, sources, scope, selection);
+		var allocated = HostRuntime.allocatedBytes() - before;
+		t.asserti(payload + WorkerFraming.HEADER_BYTES, frame.length);
+		t.asserti(payload, int.view(DataReaders.read_range_u32(frame[0 ... WorkerFraming.HEADER_BYTES])));
+		t.assertl(long.view(frame.length), AnalysisWire.analyzeFrameSize(5, flags, 32, options, target, sources, scope, selection));
+		t.assert(allocated < long.view(frame.length) + 4096, "encoding allocates only one frame buffer");
 	}
 }
 

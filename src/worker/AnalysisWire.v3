@@ -100,23 +100,26 @@ component AnalysisWire {
 		var size = long.view(WorkerFraming.HEADER_BYTES) + 1
 			+ sleb32Size(id) + sleb32Size(flags) + sleb32Size(timeoutMs)
 			+ sleb32Size(options.length) + sleb32Size(targetLength) + sleb32Size(sources.length);
-		for (o in options) size += sleb32Size(o.length) + long.view(o.length);
+		for (o in options) size += analyzeStringSize(o);
 		size += long.view(targetLength);
 		for (s in sources) {
-			var pathLength = if(s.path == null, -1, s.path.length);
 			var inputLength = if(s.input == null, 0, s.input.length);
-			size += sleb32Size(pathLength) + long.view(if(pathLength < 0, 0, pathLength));
+			size += analyzeStringSize(s.path);
 			size += sleb32Size(inputLength) + long.view(inputLength);
 		}
 		if (scope != null) {
 			size += sleb32Size(scope.file) + sleb32Size(scope.offset) + sleb32Size(scope.kinds);
-			size += sleb32Size(scope.prefix.length) + long.view(scope.prefix.length);
+			size += analyzeStringSize(scope.prefix);
 		}
 		if (selection != null) {
 			size += sleb32Size(selection.length);
 			for (i in selection) size += sleb32Size(i);
 		}
 		return size;
+	}
+	private def analyzeStringSize(value: string) -> long {
+		if (value == null) return 1L;
+		return sleb32Size(value.length) + long.view(value.length);
 	}
 	private def sleb32Size(value: int) -> int {
 		var size = 1;
@@ -134,15 +137,9 @@ component AnalysisWire {
 	// see requestSelection.
 	def encodeAnalyze(id: int, flags: int, timeoutMs: int, options: Array<string>, target: string,
 			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> Range<byte> {
-		// Sized for the sources at once, since they make a request of up to
-		// 4 MiB that doubling would copy again at each growth.
-		var room = 256L;
-		for (s in sources) {
-			room += 10;
-			if (s.path != null) room += s.path.length;
-			if (s.input != null) room += s.input.length;
-		}
-		var w = WorkerFraming.startSized(int.view(Longs.min(room, WorkerFraming.MAX_PAYLOAD))).putb(ANALYZE);
+		var size = analyzeFrameSize(id, flags, timeoutMs, options, target, sources, scope, selection);
+		var capacity = int.view(Longs.min(size, WorkerFraming.MAX_PAYLOAD + WorkerFraming.HEADER_BYTES));
+		var w = WorkerFraming.startSized(capacity).putb(ANALYZE);
 		w.put_sleb32(id).put_sleb32(flags).put_sleb32(timeoutMs).put_sleb32(options.length);
 		for (o in options) putString(w, o);
 		w.put_sleb32(target.length).puta(target);
