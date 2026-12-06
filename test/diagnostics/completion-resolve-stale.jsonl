@@ -26,9 +26,9 @@
 {"recv":{"jsonrpc":"2.0","id":5,"result":{"data":[1,0,769694898],"detail":"def count: int","documentation":{"kind":"plaintext","value":"The count, after `def`."},"kind":5,"label":"count","sortText":"0000","textEdit":{"newText":"count","range":{"end":{"character":32,"line":3},"start":{"character":32,"line":3}}}}}}
 # Data that names no item of the list, another list, an item with another label, or count with
 # another fingerprint, here plain's, leaves the item as it was sent. The fingerprint, data's
-# last integer, is the same in every server of the same version, so an item kept from an
-# older server of that version, whose list ids start again, can't take another declaration's
-# documentation.
+# last integer, is the same in every server that hashes files the same way, so an item
+# kept from an older such server, whose list ids start again, can't take another
+# declaration's documentation.
 {"send":{"jsonrpc":"2.0","id":6,"method":"completionItem/resolve","params":{"label":"count","data":[1,7,769694898]}}}
 {"recv":{"jsonrpc":"2.0","id":6,"result":{"data":[1,7,769694898],"label":"count"}}}
 {"send":{"jsonrpc":"2.0","id":7,"method":"completionItem/resolve","params":{"label":"count","data":[0,0,769694898]}}}
