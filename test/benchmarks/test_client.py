@@ -811,7 +811,6 @@ class SummaryTest(unittest.TestCase):
                 self.assertEqual([syntax["complete_analyses"], semantic["complete_analyses"]], [1, 1])
                 self.assertNotIn("_snapshot_generations", semantic)
 
-
     def test_references_after_edit_needs_one_complete_analysis_only_after_a_partial_snapshot(self):
         pinned = json.loads(bench.corpus.MANIFEST.read_text())
         argv = ["bench-lsp.py", "--require-probes", "--cpu", "none", "--project", "small",
