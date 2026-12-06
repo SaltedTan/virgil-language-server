@@ -15,6 +15,7 @@ def X = [
 	T("AnalysisCoordinates:cross_file_binding_offsets", test_cross_file_binding_offsets),
 	T("AnalysisCoordinates:retrospective_binding_offsets", test_retrospective_binding_offsets),
 	T("AnalysisCoordinates:manufactured_name_spans", test_manufactured_name_spans),
+	T("AnalysisCoordinates:manufactured_plain_lines", test_manufactured_plain_lines),
 	T("AnalysisCoordinates:malformed_literal_bound", test_malformed_literal_bound),
 	T("AnalysisCoordinates:no_file", test_no_file),
 	T("AnalysisCoordinates:replay_boundaries", test_replay_boundaries),
@@ -708,6 +709,38 @@ def test_retrospective_binding_offsets(t: Tester) {
 // the source spells there. An index method's "[]" spans its opening bracket,
 // so it is not a token span: as a declaration it keeps that range, but the
 // collector would skip it as a use. A constructor's "new" is spelled in full.
+// A manufactured name is located at the offset that the replay map gives
+// its coordinates, whether the parse's newlines locate it, because only plain
+// bytes and tabs precede it on its line, or a comment, a literal, a block
+// comment that ends on the line, or a column inside a tab's expansion does,
+// or the line is past the file's end, or no newlines were recorded, or they
+// are not where the source has them.
+def test_manufactured_plain_lines(t: Tester) {
+	var path = "plain.v3";
+	var text = Strings.format2("%s%s", "class C {\n  new() { }\n\tnew() { }\n\t \t[x] /* x */ new() { }\n  /* a\n b */ new() { }\n",
+		"  x = \"//\"; y = 'a'; z[0] = 1;\r\n  a.b[c] = d[e]; // f[g]\n  q = 1 * 2 / 3;\n  r = \"\xC3\xA9\"; s[0] = 1;");
+	var map = AnalysisCoordinates.new(text), ends = Vector<int>.new(), wrong = Vector<int>.new();
+	for (i < text.length) if (text[i] == '\n') ends.put(i);
+	for (i < ends.length) wrong.put(if(i == 3, ends[i] - 1, ends[i]));
+	var lines = ends.length + 1;
+	for (variant < 3) {
+		var maps = AnalysisSourceMaps.new();
+		maps.add(path, text);
+		if (variant == 0) maps.addLines(path, text, ends);
+		if (variant == 1) maps.addLines(path, text, wrong);
+		for (line = 0; line <= lines + 1; line++) {
+			for (column = 0; column < 40; column++) {
+				t.asserti(map.offset(line, column, false), maps.range(Token.new(path, "[", line, column)).beginOffset);
+			}
+		}
+		// Another source of the path has other lines.
+		var other = AnalysisSourceMaps.new();
+		other.add(path, text);
+		other.addLines(path, Arrays.dup(text), wrong);
+		t.asserti(map.offset(5, 6, false), other.range(Token.new(path, "[", 5, 6)).beginOffset);
+	}
+}
+
 def test_manufactured_name_spans(t: Tester) {
 	var path = "manufactured.v3", text = "class C {\n/*\t*/ def [x: int] -> int { return x; }\n\tnew() { }\n}\n";
 	var maps = AnalysisSourceMaps.new();
