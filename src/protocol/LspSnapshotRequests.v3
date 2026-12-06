@@ -391,7 +391,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		waiters.requests.put(r);
 		arrivals.put(r);
 		waitingCount++;
-		if (evicted != null) reply(evicted.deliver, evicted.id, reject(evicted.failure, "too many requests are waiting"));
+		if (evicted != null) overflow(evicted);
 		// The analysis ended before the request joined, if it could not start.
 		if (waiters.fired) answer(waiters);
 		compact();
@@ -402,16 +402,15 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	// with {search}. Returns false, without deferring it, if there are none or
 	// all have ended, so that the caller answers it at once. While it waits,
 	// it takes one of the MAX_WAITING slots, and if it loses that slot, it is
-	// answered with {failure}; cancelling it or closing answers it with
+	// answered with {search} at once; cancelling it or closing answers it with
 	// RequestCancelled.
-	def submitSearch(request: JsonRpcMessage.Request, search: void -> JsonRpcReply,
-			failure: string -> JsonRpcReply) -> bool {
+	def submitSearch(request: JsonRpcMessage.Request, search: void -> JsonRpcReply) -> bool {
 		if (whenComplete == null) return false;
 		var listeners = whenComplete(newWaiters), pending = 0;
 		for (waiters in listeners) { if (waiters != null && !waiters.fired) pending++; }
 		if (pending == 0) return false;
 		var evicted = if(waitingCount >= MAX_WAITING, takeOldest());
-		var r = LspSnapshotRequest.new(null, failure, null, request.id, null, 0, 0, null, null);
+		var r = LspSnapshotRequest.new(null, null, null, request.id, null, 0, 0, null, null);
 		r.search = search;
 		r.pending = pending;
 		for (waiters in listeners) {
@@ -423,9 +422,17 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		}
 		arrivals.put(r);
 		waitingCount++;
-		if (evicted != null) reply(evicted.deliver, evicted.id, reject(evicted.failure, "too many requests are waiting"));
+		if (evicted != null) overflow(evicted);
 		compact();
 		return true;
+	}
+	// Answers {r}, which lost its slot to the bound on waiting requests: a
+	// search with its search of the snapshots held now, and any other request
+	// through its method's failure policy.
+	private def overflow(r: LspSnapshotRequest) {
+		var search = r.search;
+		r.search = null;
+		reply(r.deliver, r.id, if(search != null, search(), reject(r.failure, "too many requests are waiting")));
 	}
 	private def newWaiters() -> LspSnapshotWaiters {
 		return LspSnapshotWaiters.new(this);
@@ -489,9 +496,10 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		return r;
 	}
 	// Marks {r} answered before replying, so a request sent from within the
-	// reply sees the slot free.
+	// reply sees the slot free, and drops its search, which holds its query.
 	private def finish(r: LspSnapshotRequest, result: JsonRpcReply) {
 		r.answered = true;
+		r.search = null;
 		waitingCount--;
 		reply(r.deliver, r.id, result);
 	}

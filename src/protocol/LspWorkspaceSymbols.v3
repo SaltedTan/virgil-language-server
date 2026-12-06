@@ -15,6 +15,9 @@
 class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 	// The most symbols a reply holds: the first matches in rank order.
 	def MAX_RESULTS = 1000;
+	// The longest query, in bytes, that a request can wait with
+	// (LspSnapshotRequests.submitSearch).
+	def MAX_DEFERRED_QUERY_BYTES = 1024;
 	// The most bytes of analyzed text that one reply parses for containers.
 	// Parsing an outline costs about 30 ms per MB of source, and without a
 	// bound, the empty query's 136 files (2.6 MB) in the Aeneas benchmark
@@ -43,7 +46,9 @@ class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 			return (true, JsonRpcReply.Error(JsonRpcError.new(JsonRpcErrorCode.INVALID_PARAMS, "workspace/symbol params require a query string")));
 		}
 		var q = LspWorkspaceSymbolQuery.new(this, JsonValue.String.!(query).v);
-		if (requests != null && requests.submitSearch(request, q.reply, q.refused)) return (false, q.NONE);
+		// A longer query is answered at once, so that waiting requests hold
+		// at most MAX_DEFERRED_QUERY_BYTES each.
+		if (q.query.length <= MAX_DEFERRED_QUERY_BYTES && requests.submitSearch(request, q.reply)) return (false, q.NONE);
 		return (true, search(q.query));
 	}
 	// The reply to a request for {query}, from the snapshots that the loaded
@@ -131,15 +136,12 @@ class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 
 // A deferred workspace/symbol request for {query}. Once the analyses it waits
 // for have ended, it is answered from the snapshots then held. So is one that
-// loses its slot to the bound on waiting requests (LspSnapshotRequests), since
-// a context that the request cannot wait for contributes nothing rather than
-// failing the request.
+// loses its slot to the bound on waiting requests (LspSnapshotRequests.overflow),
+// since a context that the request cannot wait for contributes nothing rather
+// than failing the request.
 class LspWorkspaceSymbolQuery(owner: LspWorkspaceSymbols, query: string) {
 	def NONE = JsonRpcReply.Result(JsonValue.Null);
 	def reply() -> JsonRpcReply {
-		return owner.search(query);
-	}
-	def refused(reason: string) -> JsonRpcReply {
 		return owner.search(query);
 	}
 }

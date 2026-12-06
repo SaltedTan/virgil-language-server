@@ -36,6 +36,7 @@ def X = [
 	T("LspWorkspaceSymbols:partial_waits_registered_first", test_partial_registered_first),
 	T("LspWorkspaceSymbols:partial_best_effort", test_partial_best_effort),
 	T("LspWorkspaceSymbols:partial_cancel_bound_close", test_partial_cancel_bound_close),
+	T("LspWorkspaceSymbols:partial_long_query_answered_at_once", test_partial_long_query),
 	()
 ];
 def CONFIG = "{\"version\":1,\"projects\":[{\"name\":\"one\",\"sources\":[\"one/*.v3\"],\"dependencies\":[\"shared/*.v3\",\"lib/*.v3\"]},{\"name\":\"two\",\"sources\":[\"two/*.v3\",\"shared/*.v3\"]}]}";
@@ -1159,6 +1160,25 @@ def test_partial_cancel_bound_close(t: Tester) {
 	s.close();
 	t.asserti(LspErrorCode.REQUEST_CANCELLED, s.errorCode(id));
 	t.asserti(1, s.replyCount(id));
+}
+// A query longer than MAX_DEFERRED_QUERY_BYTES is answered at once from the
+// snapshots held, where a query of that length waits for a complete analysis.
+def test_partial_long_query(t: Tester) {
+	var s = PartialSymbolSession.new(t, true, 1);
+	s.open(1);
+	s.settle();
+	var query = Array<byte>.new(s.server.workspaceSymbols.MAX_DEFERRED_QUERY_BYTES + 1);
+	for (i < query.length) query[i] = 'q';
+	var long = s.request(query);
+	t.assertz(true, s.immediate);
+	t.asserti(1, s.replyCount(long));
+	t.asserti(0, s.symbols(long).length);
+	var short = s.request(Arrays.range(query, 0, query.length - 1));
+	t.assertz(false, s.immediate);
+	t.asserti(0, s.replyCount(short));
+	s.settle();
+	t.asserti(1, s.replyCount(short));
+	s.close();
 }
 // A request that waits for a running complete analysis, and MAX_WAITING
 // hovers that wait for the partial one behind it.

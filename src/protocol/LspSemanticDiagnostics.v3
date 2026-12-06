@@ -206,10 +206,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// makes a listener for each context; whenAnalyzed describes how a
 	// listener is kept and notified.
 	def whenComplete(candidate: void -> LspSnapshotWaiters) -> Array<LspSnapshotWaiters> {
-		if (closed) return NO_LISTENERS;
-		// With partial analyses off, the request leaves configuration changes
-		// to the next poll, which applies them after its reply.
-		if (partialAnalyses) reconcile();
+		// With partial analyses off, nothing is selected, and the request
+		// leaves configuration changes to the next poll, which applies them
+		// after its reply.
+		if (closed || !partialAnalyses) return NO_LISTENERS;
+		reconcile();
 		var selected = Vector<ProjectContext>.new();
 		for (ctx in projects.loadedContexts()) {
 			if (ctx.completionFailure != null) continue;
@@ -222,13 +223,12 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		return listeners;
 	}
 	private def NO_LISTENERS: Array<LspSnapshotWaiters> = [];
-	// Whether an analysis of {ctx} waits or runs, with partial analyses on,
-	// or a partial one runs.
+	// Whether an analysis of {ctx} waits or runs.
 	private def pending(ctx: ProjectContext) -> bool {
 		for (i < waiting.length) {
-			if (waiting[i].context == ctx && partialAnalyses) return true;
+			if (waiting[i].context == ctx) return true;
 		}
-		return running != null && running.context == ctx && (partialAnalyses || !running.complete);
+		return running != null && running.context == ctx;
 	}
 	// The listener that whenAnalyzed returns, without starting the next
 	// analysis. If {stale}, a partial snapshot that is stale also gets a
