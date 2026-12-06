@@ -292,8 +292,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		}
 	}
 	// Starts an analysis of {ctx}, partial if partial analyses are on unless
-	// it must be {complete}. Returns the reason if a completion
-	// ({completes}) failed to start, or null.
+	// it must be {complete}. Failure to form a source URI or capture the
+	// inputs follows the ordinary failure path because a partial analysis
+	// would fail the same way. After capture, returns the reason if a
+	// completion ({completes}) failed to start, or null.
 	private def start(ctx: ProjectContext, complete: bool) -> string {
 		// A replaced configuration's context has a current successor.
 		if (!ctx.config.current || ctx.sources.length == 0) return null;
@@ -328,8 +330,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// {open} (openSources, or null when they are off or select every distinct
 	// path), is a completion: a complete analysis of a context whose open
 	// documents cover fewer than its distinct paths. Only a completion's
-	// failure is latched, schedules a partial recovery, and fails the
-	// requests that waited for it with its reason (ADR-0021, section 7).
+	// failure can be latched and schedule a partial recovery (ADR-0021,
+	// section 7). Requests that waited for it and needed completeness can
+	// receive the reason (section 4).
 	private def completes(open: Array<int>, selection: Array<int>) -> bool {
 		return open != null && selection == null;
 	}

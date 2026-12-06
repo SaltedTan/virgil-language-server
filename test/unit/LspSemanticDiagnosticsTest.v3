@@ -1936,7 +1936,7 @@ class CompletionFailureSession(t: Tester) {
 	def supervisor = AnalysisSupervisor.new(HostOs.executablePath(), AnalysisWorkerLimits.new());
 	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
 	def replies = Vector<HashMap<string, JsonValue>>.new();
-	def published = Vector<string>.new();	// the URI of each publication
+	def published = Strings.newMap<HashMap<string, JsonValue>>();
 	var base: string;
 	var failures: int;
 	var warnings: int;	// window/showMessage
@@ -1961,7 +1961,8 @@ class CompletionFailureSession(t: Tester) {
 		} else if (Strings.equal(name, "window/showMessage")) {
 			warnings++;
 		} else if (Strings.equal(name, "textDocument/publishDiagnostics")) {
-			published.put(JsonValue.String.!(params(msg)["uri"]).v);
+			var p = params(msg);
+			published[JsonValue.String.!(p["uri"]).v] = p;
 		}
 	}
 	def warn(msg: string) {
@@ -1972,12 +1973,6 @@ class CompletionFailureSession(t: Tester) {
 	// The automatic analyses completed or failed so far.
 	def analyses() -> int {
 		return failures + if(supervisor.snapshot != null, supervisor.snapshot.generation);
-	}
-	// The publications for {name} so far.
-	def publications(name: string) -> int {
-		var n = 0, u = uri(name);
-		for (i < published.length) { if (Strings.equal(u, published[i])) n++; }
-		return n;
 	}
 	def open(name: string, text: string) {
 		server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"virgil\",\"version\":1,\"text\":%s}}}",
@@ -2049,8 +2044,8 @@ def test_partial_failed_completion_recovers(t: Tester) {
 	for (freed in [false, true]) {
 		var s = CompletionFailureSession.new(t), ctx = s.context();
 		t.assert(ctx.snapshot != null && !ctx.snapshot.complete, "the open document's analysis is partial");
-		var before = s.analyses(), generation = ctx.snapshot.generation, publications = s.publications("A.v3");
-		s.edit(PARTIAL_A);
+		var before = s.analyses(), generation = ctx.snapshot.generation;
+		s.edit(Strings.format1("%scomponent Broken { def value() -> int { return missing; } }\n", PARTIAL_A));
 		// Admission frees the context's own snapshot when it needs room.
 		if (freed) ctx.snapshot = null;
 		var references = s.references();
@@ -2063,7 +2058,13 @@ def test_partial_failed_completion_recovers(t: Tester) {
 		t.assert(ctx.snapshot != null && ctx.snapshot.generation == generation + 1 && !ctx.snapshot.complete,
 			"the recovery's partial snapshot");
 		t.assertz(true, s.current());
-		t.asserti(publications + 1, s.publications("A.v3"));
+		var publication = s.published[s.uri("A.v3")];
+		t.assert(publication != null && publication["version"] == JsonValue.Int(2), "the recovery publishes the edited version");
+		var diagnostics = if(publication != null, JsonValue.JArray.!(publication["diagnostics"]).v);
+		t.assert(diagnostics != null && diagnostics.length == 1, "the recovery publishes the edit's semantic diagnostic");
+		if (diagnostics != null && diagnostics.length == 1) {
+			t.assert_string("UnresolvedIdentifier", JsonValue.String.!(field(diagnostics[0], "code")).v);
+		}
 		var hover = s.hover("A.v3"), closed = s.hover("B.v3"), again = s.references();
 		var r = s.reply(hover);
 		t.assert(r != null && r.has("result") && JsonValue.JObject.?(r["result"]), "the open document's hover is answered");

@@ -351,8 +351,9 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 				partialRefusal, everyFile, needsComplete));
 			return null;
 		}
-		// Until an event schedules the context again, its failed complete
-		// analysis is not tried again for a request.
+		// After any refusal about the request's own document, a request
+		// needing completeness gets the latched reason before the shared
+		// resolver's other refusals.
 		if (needsComplete && ctx.completionFailure != null) {
 			reply(deliver, request.id, requestFailed(ctx.completionFailure));
 			return null;
@@ -418,7 +419,8 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 				finish(r, reject(r.failure, if(r.failure != null, "the document changed while the rename request waited", "the document changed")));
 				continue;
 			}
-			// The complete analysis it waited for failed.
+			// The run's failure follows refusals about the request's own
+			// document and precedes the shared resolver's other refusals.
 			if (r.needsComplete && waiters.failure != null) {
 				finish(r, requestFailed(waiters.failure));
 				continue;
