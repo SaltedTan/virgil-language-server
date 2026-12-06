@@ -1,0 +1,210 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// AnalysisVerification, which type-checks only a query file's bodies
+// (AeneasAdapter.analyzeForScopeAt): against a complete verification
+// (AeneasAdapter.analyzeForScope), the query file's diagnostics and
+// occurrences and the query's member details are the same, and only the other
+// files' body errors are missing.
+def T = UnitShards.register;
+def X = [
+	T("AnalysisVerification:open_diagnostics_match", test_open_diagnostics_match),
+	T("AnalysisVerification:skipped_body_errors", test_skipped_body_errors),
+	T("AnalysisVerification:override_of_inferred_method", test_override_of_inferred_method),
+	T("AnalysisVerification:literal_constant_case", test_literal_constant_case),
+	T("AnalysisVerification:open_occurrences_match", test_open_occurrences_match),
+	T("AnalysisVerification:query_member_details", test_query_member_details),
+	()
+];
+
+def CLOSED = "closed.v3";
+def OPEN = "open.v3";
+def CLOSED_TEXT = lines([
+	"component K {",
+	"\tdef X: i8 = 0xFF;",
+	"\tvar untyped = 5;",
+	"\tdef inferred() => 3;",
+	"\tdef text() => \"s\";",
+	"\tdef computed: int = text();",
+	"}",
+	"class Base {",
+	"\tdef m() => 1;",
+	"\tdef n() -> int { return 2; }",
+	"\tdef o() => 5;",
+	"}",
+	"class Sub extends Base {",
+	"\tdef m() -> int { return 3; }",
+	"\tdef n() => 4;",
+	"\tdef o() => \"wrong\";",
+	"\tdef body() -> int { return \"text\"; }",
+	"}"
+]);
+def OPEN_TEXT = lines([
+	"def main() -> int {",
+	"\tvar b: i8 = -1;",
+	"\tmatch (b) {",
+	"\t\tK.X => return 1;",
+	"\t\t-1 => return 2;",
+	"\t\t_ => ;",
+	"\t}",
+	"\tvar s: string = K.untyped;",
+	"\tvar t: int = K.text();",
+	"\tvar u = K.inferred() + Sub.new().m();",
+	"\treturn u;",
+	"}",
+	"class OpenSub extends Base {",
+	"\tdef m() => 7;",
+	"\tdef o() => true;",
+	"}"
+]);
+
+// {parts}, each followed by a newline.
+def lines(parts: Array<string>) -> string {
+	var buf = StringBuilder.new();
+	for (p in parts) buf.puts(p).putc('\n');
+	return buf.toString();
+}
+def sources(files: Array<(string, string)>) -> Array<AnalysisSource> {
+	return Arrays.map(files, fun (f: (string, string)) => AnalysisSource.new(f.0, f.1));
+}
+// A query analysis's program verified completely, and one that checks only
+// the bodies of the query's file, {OPEN}.
+def complete(files: Array<(string, string)>) -> ProgramAnalysis {
+	return AeneasAdapter.analyzeForScope(sources(files), [], null, false);
+}
+def checking(files: Array<(string, string)>) -> ProgramAnalysis {
+	return AeneasAdapter.analyzeForScopeAt(sources(files), [], null, false, OPEN);
+}
+// The diagnostics in {path}, or in every file if it is null, one per line.
+def diagnostics(a: ProgramAnalysis, path: string) -> string {
+	var buf = StringBuilder.new();
+	for (d in a.diagnostics) {
+		if (path != null && !Strings.equal(d.path, path)) continue;
+		buf.puts(d.path).put3(" %d:%d %s\n", d.beginLine, d.beginColumn, d.message);
+	}
+	return buf.toString();
+}
+def has(text: string, part: string) -> bool {
+	for (i = 0; i + part.length <= text.length; i++) {
+		if (Strings.equal(Arrays.range(text, i, i + part.length), part)) return true;
+	}
+	return false;
+}
+def assertSame(t: Tester, what: string, expected: string, got: string) {
+	if (!Strings.equal(expected, got)) t.fail3("%s\n  complete:\n%s  checking one file:\n%s", what, expected, got);
+}
+
+def test_open_diagnostics_match(t: Tester) {
+	var files = [(CLOSED, CLOSED_TEXT), (OPEN, OPEN_TEXT)];
+	var all = complete(files), some = checking(files);
+	var expected = diagnostics(all, OPEN);
+	t.assert(has(expected, "duplicate value"), "the fixture's match repeats a value");
+	t.assert(has(expected, "cannot override"), "the fixture overrides with another type");
+	assertSame(t, "open file diagnostics", expected, diagnostics(some, OPEN));
+}
+def test_skipped_body_errors(t: Tester) {
+	var files = [(CLOSED, CLOSED_TEXT), (OPEN, OPEN_TEXT)];
+	var all = diagnostics(complete(files), CLOSED), some = diagnostics(checking(files), CLOSED);
+	t.assert(has(all, "in return statement"), "a complete verification checks the closed method body");
+	t.assert(has(all, "in field initialization"), "a complete verification checks the closed field initializer");
+	t.assert(!has(some, "in return statement"), "the closed method body is skipped");
+	t.assert(!has(some, "in field initialization"), "the closed field initializer is skipped");
+	// An override check is a declaration's, and compares the inferred types.
+	t.assert(has(some, "void -> Array<byte> cannot override void -> int"), "the closed override error remains");
+	t.assert(!has(some, "<null>"), "no override compares a missing type");
+}
+// A method declared with "=>" in a skipped file has a type only once its
+// body is checked, and the override checks compare it.
+def test_override_of_inferred_method(t: Tester) {
+	// A literal has its type as it is parsed, so the bodies call methods.
+	var files = [
+		("base.v3", "class Base {\n\tdef m() => n() + 1;\n\tdef n() -> int { return 2; }\n}\n"),
+		("sub.v3", "class Sub extends Base {\n\tdef m() -> int { return 3; }\n\tdef n() => m() + 4;\n}\n"),
+		(OPEN, "def main() { }\n")
+	];
+	var some = checking(files);
+	assertSame(t, "diagnostics", "", diagnostics(some, null));
+	t.assertz(true, some.verified);
+}
+// A match case naming a constant uses its initializer's value, converted to
+// the declared type when the initializer is checked: 0xFF as an i8 is -1.
+def test_literal_constant_case(t: Tester) {
+	var files = [
+		(CLOSED, "component K {\n\tdef X: i8 = 0xFF;\n}\n"),
+		(OPEN, "def f(b: i8) -> int {\n\tmatch (b) {\n\t\tK.X => return 1;\n\t\t-1 => return 2;\n\t\t_ => return 3;\n\t}\n}\n")
+	];
+	var expected = diagnostics(complete(files), OPEN);
+	t.assert(has(expected, "duplicate value"), "-1 repeats K.X");
+	assertSame(t, "open file diagnostics", expected, diagnostics(checking(files), OPEN));
+}
+// Each occurrence with its declaration's signature and its use type.
+def occurrences(a: ProgramAnalysis, path: string) -> string {
+	var buf = StringBuilder.new();
+	for (o in a.occurrences(path)) {
+		var signature = if(o.declaration != null, o.declaration.signature);
+		buf.puts(o.toString()).put3(" %s %s %z\n", orDash(signature), orDash(o.useType), o.isWrite());
+	}
+	return buf.toString();
+}
+def orDash(s: string) -> string {
+	return if(s == null, "-", s);
+}
+def test_open_occurrences_match(t: Tester) {
+	var files = [
+		(CLOSED, lines([
+			"component K {",
+			"\tvar count = 5;",
+			"\tdef twice() => count * 2;",
+			"\tdef pair() => (count, \"x\");",
+			"}",
+			"class Box<T>(var item: T) {",
+			"\tdef get() => item;",
+			"}"
+		])),
+		(OPEN, lines([
+			"def main() -> int {",
+			"\tvar p = K.pair();",
+			"\tvar b = Box.new(p.1);",
+			"\tvar s = b.get();",
+			"\tK.count = K.twice();",
+			"\treturn p.0 + s.length;",
+			"}"
+		]))
+	];
+	var all = complete(files), some = checking(files);
+	t.asserti(0, all.diagnostics.length);
+	t.asserti(0, some.diagnostics.length);
+	var expected = occurrences(all, OPEN);
+	t.assert(expected.length > 0, "the open file has occurrences");
+	assertSame(t, "open file occurrences", expected, occurrences(some, OPEN));
+}
+// A query's member details show the types of a skipped file's untyped
+// fields and "=>" methods.
+def test_query_member_details(t: Tester) {
+	var lib = ("lib.v3", lines([
+		"class P {",
+		"\tvar count = 0;",
+		"\tdef twice() => count * 2;",
+		"\tdef label() => \"p\";",
+		"\tdef typed() -> bool { return true; }",
+		"}"
+	]));
+	// Only "typed" is used, so nothing else infers the other members.
+	var text = "def main(p: P) {\n\tvar x = p.typed();\n}\n", offset = 28; // just past "p."
+	var files = [(OPEN, text), lib];
+	var all = complete(files), some = checking(files);
+	var expected = details(all.membersAt(OPEN, offset, "")), got = details(some.membersAt(OPEN, offset, ""));
+	if (!has(expected, "count: int")) t.fail1("the untyped field's type is not shown:\n%s", expected);
+	assertSame(t, "member details", expected, got);
+}
+def details(m: AnalysisMemberAnswer) -> string {
+	if (m == null) return "(none)\n";
+	var buf = StringBuilder.new();
+	for (i < m.names.length) {
+		// A member's own detail is its declaration's signature.
+		var detail = m.details[i];
+		if (detail == null && m.declarations[i] != null) detail = m.declarations[i].signature;
+		buf.put2("%s %s\n", m.names[i], orDash(detail));
+	}
+	return buf.toString();
+}

@@ -96,12 +96,18 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 		if (WorkerStall.enabled) WorkerStall.beforeAnalysis(request.sources);
 		var stats = (request.flags & AnalysisWire.WANT_STATS) != 0;
 		// Only a completion's or a signature help's analysis keeps its program,
-		// for its query.
+		// for its query. Without occurrences, its result is only the answer,
+		// which reads only the query file's bodies (analyzeForScopeAt).
 		var query = request.scope();
-		var analysis = if(query != null,
-			AeneasAdapter.analyzeForScopeAt(request.sources, request.options, request.target, stats,
-				request.sources[query.file].path),
-			AeneasAdapter.analyzeProgram(request.sources, request.options, request.target, stats));
+		var analysis: ProgramAnalysis;
+		if (query == null) {
+			analysis = AeneasAdapter.analyzeProgram(request.sources, request.options, request.target, stats);
+		} else if ((request.flags & AnalysisWire.WANT_OCCURRENCES) == 0) {
+			analysis = AeneasAdapter.analyzeForScopeAt(request.sources, request.options, request.target, stats,
+				request.sources[query.file].path);
+		} else {
+			analysis = AeneasAdapter.analyzeForScope(request.sources, request.options, request.target, stats);
+		}
 		var t2 = if(BenchProbe.enabled, BenchProbe.now(), 0);
 		var files: Array<(string, Array<AnalysisOccurrence>)>, collectUs = -1;
 		if ((request.flags & AnalysisWire.WANT_OCCURRENCES) != 0) {

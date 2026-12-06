@@ -81,6 +81,13 @@ def lines(list: Array<string>) -> string {
 def resultOf(a: ProgramAnalysis, sources: Array<AnalysisSource>, scope: AnalysisScopeAnswer) -> Array<byte> {
 	return normalize(encode(a, sources, scope), false);
 }
+// The normalized RESULT that the worker sends for a query analysis {a} with
+// the answer {scope}: no occurrences and no diagnostics. Such an analysis
+// checks only its query file's bodies (AnalysisVerification), so it misses the
+// other files' body errors and uses fewer IDs.
+def queryResultOf(a: ProgramAnalysis, scope: AnalysisScopeAnswer) -> Array<byte> {
+	return normalize(AnalysisWire.encodeResultWithQuery(1, 1, 0, a, 0, -1, [], scope, null, null).extract(), true);
+}
 def encode(a: ProgramAnalysis, sources: Array<AnalysisSource>, scope: AnalysisScopeAnswer) -> Array<byte> {
 	var seen = OrderedStringMap<bool>.new(), files = Vector<(string, Array<AnalysisOccurrence>)>.new();
 	for (s in sources) if (seen.add(s.path, true)) files.put((s.path, a.occurrences(s.path)));
@@ -333,7 +340,7 @@ def test_scope_queries(t: Tester) {
 	var fullScope = full.scopeAt(query, offset, AnalysisScopeKinds.VALUES, "");
 	restore();
 	t.assert(fullScope != null, "the query has an answer");
-	sameBytes(t, resultOf(full, program, fullScope), resultOf(reused, program, reusedScope));
+	sameBytes(t, queryResultOf(full, fullScope), queryResultOf(reused, reusedScope));
 	sameBytes(t, resultOf(full, program, null), resultOf(all, program, null));
 }
 // The memo's comparison, eight bytes at a time and then one by one.

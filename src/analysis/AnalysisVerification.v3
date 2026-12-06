@@ -1,0 +1,150 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Verification of a query analysis (AeneasAdapter.analyzeForScopeAt), which
+// type-checks method bodies and field initializers only in the query's file.
+// A completion's or a signature help's answer reads only that file's bodies
+// and the declarations of the others, and its result carries no diagnostics,
+// so the other files' bodies are skipped. See
+// docs/architecture.md#query-verification.
+//
+// It runs the steps of Verifier.verify() at the pinned Aeneas, in order,
+// through public members. Of the components and classes, it type-checks
+// (Verifier.typeCheckVstCompound) only those declared in the query's file. It
+// checks every enum and layout, as Verifier.verify() does: a match case can
+// name an enum case's parameter, whose value checking the case's arguments
+// converts to the parameter's type, and neither costs much. Checking a use of
+// a field declared without a type, or of a method declared with "=>", infers
+// that member's type on demand (MethodEnv.inferMemberType), so the checked
+// bodies see the types they would in a complete verification. Two things read
+// a skipped compound's results without that inference, and
+// AnalysisVerifyScope supplies them:
+// - a match case that names a read-only field with a literal initializer
+//   uses the literal's value, which checking the initializer converts to the
+//   field's declared type (checkLiteralFields);
+// - the answer's details show every candidate's type, and the display creates
+//   no types after verification (see AnalysisTypeCache), so every field
+//   declared without a type and every "=>" method of a skipped compound gets
+//   its type here (inferSignatures). The deferred override checks, which
+//   compare method types, read those of "=>" methods too.
+// Field redefinitions (-redef-field) are not replayed: the adapter verifies a
+// program with them completely. A pin bump that changes Verifier.verify()
+// must change {verify} to match.
+component AnalysisVerification {
+	// Verifies {prog} as Compilation.verify() does for a program without field
+	// redefinitions, type-checking the bodies and field initializers of
+	// components and classes declared in the file at {queryPath} only, and
+	// inferring the types of the others' untyped fields and "=>" methods.
+	// Returns whether there were no errors.
+	def verify(compiler: Compiler, prog: Program, queryPath: string) -> bool {
+		var ERROR = prog.ERROR;
+		if (!ERROR.notTooMany) return ERROR.noErrors;
+		var v = Verifier.new(compiler, prog), vst = prog.vst;
+		for (f in vst.files) v.buildFile(f);
+		v.forAll(vst.classes, v.resolveSuperClassAndDescriptorInfo);
+		v.forAll(vst.components, v.verifyComponent);
+		v.forAll(vst.classes, v.verifyClass);
+		v.forAll(vst.classes, v.assignVariantTagsIfRoot);
+		v.forAll(vst.enums, v.verifyEnum);
+		v.forAll(vst.layouts, v.verifyLayout);
+		v.forAll(vst.exports, v.verifyExport);
+		v.forAll(vst.packings, v.verifyPacking);
+		var scope = AnalysisVerifyScope.new(v, queryPath);
+		scope.bodies(vst.components);
+		scope.bodies(vst.classes);
+		v.forAll<VstEnum>(vst.enums, v.typeCheckVstCompound);
+		v.forAll<VstLayout>(vst.layouts, v.typeCheckVstCompound);
+		for (l = v.methodOverrideChecks; l != null; l = l.tail) l.head.0.checkMethodOverride(l.head.1);
+		v.typeCache = null;
+		if (ERROR.noErrors) {
+			vst.components.apply(v.addInitFor);
+			vst.classes.apply(v.addInitFor);
+			vst.enums.apply(v.addEnumVals);
+		}
+		if (v.mainMethod != null) {
+			var spec = v.ir.fromVstMemberAndType(v.mainMethod.receiver.getDeclaredType(), v.mainMethod);
+			prog.mainRootIndex = v.ir.addRoot(null, spec);
+		}
+		if (ERROR.noErrors) v.forAll(vst.exports, v.addExport);
+		prog.wasmFuncId_internal = v.numImports;
+		prog.numImports = v.numImports;
+		return ERROR.noErrors;
+	}
+}
+
+// The components and classes whose bodies a query analysis checks, those
+// declared in the file at {queryPath}, and what it supplies for the others;
+// see AnalysisVerification.
+class AnalysisVerifyScope(v: Verifier, queryPath: string) {
+	// Type-checks the bodies of the compounds in {vec} declared in the query's
+	// file, as Verifier.forAll(vec, typeCheckVstCompound) does, and supplies
+	// what the others' bodies would have.
+	def bodies<T>(vec: Vector<T>) {
+		for (i < vec.length) {
+			if (!v.ERROR.notTooMany) break;
+			var d = VstCompound.!(vec[i]);
+			if (!skips(d)) {
+				v.typeCheckVstCompound(d);
+				continue;
+			}
+			checkLiteralFields(d);
+			inferSignatures(d);
+		}
+	}
+	// Whether {d}'s bodies are skipped. typeCheckVstCompound reads the
+	// verifier that every compound has until addInitFor clears it.
+	private def skips(d: VstCompound) -> bool {
+		return d.verifier != null && !Strings.equal(d.verifier.file.fileName, queryPath);
+	}
+	// Gives "=>" method {m} of a skipped compound its return type, unless it
+	// has one, by checking its body as typeCheckVstCompound would.
+	private def inferMethod(m: VstMethod) {
+		match (m.func.rettype) {
+			Implicit(expr) => if (expr.exactType != null) return;
+			_ => return;
+		}
+		var d = m.receiver;
+		if (d == null || !skips(d)) return;
+		var tc = TypeChecker.new(v.ERROR, d.verifier.file);
+		tc.enterMethod(m, VarEnvironment.new());
+		tc.typeCheckBody(m.func.body);
+	}
+	// Checks the literal initializers of {d}'s read-only fields with declared
+	// types, as typeCheckNew would have: a match case naming such a field
+	// uses the converted value (TypeChecker.TryRepresentationChangeOfLiteral).
+	private def checkLiteralFields(d: VstCompound) {
+		var tc: TypeChecker;
+		for (l = d.members; l != null; l = l.tail) {
+			match (l.head) {
+				x: VstField => if (x.writability == Writability.READ_ONLY && x.tref != null && x.vtype != null && Literal.?(x.init)) {
+					if (tc == null) {
+						tc = TypeChecker.new(v.ERROR, d.verifier.file);
+						tc.enterCompound(d, false, VarEnvironment.new());
+					}
+					tc.typeCheckExpr(x.init, x.vtype, "field initialization");
+				}
+				_ => ;
+			}
+		}
+	}
+	// Gives each of {d}'s fields declared without a type, and each of its
+	// "=>" methods, its type, as MethodEnv.inferMemberType and
+	// typeCheckVstCompound would.
+	private def inferSignatures(d: VstCompound) {
+		var file = d.verifier.file;
+		for (l = d.members; l != null; l = l.tail) {
+			match (l.head) {
+				x: VstField => if (x.vtype == null && x.init != null) {
+					var tc = TypeChecker.new(v.ERROR, file);
+					var env = tc.enterCompound(d, true, VarEnvironment.new());
+					x.initEnv = env;
+					env.initField = x;
+					env.initOrder = x.initOrder;
+					x.vtype = tc.inferClosedType(x.init);
+					x.initEnv = null;
+				}
+				x: VstMethod => inferMethod(x);
+			}
+		}
+	}
+}
