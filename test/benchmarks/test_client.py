@@ -109,32 +109,40 @@ class ValidationTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.block.definition(result)
 
-    def test_references_after_edit_rejects_late_requests(self):
+    def test_references_after_edit_repeats_late_restores_and_rejects_late_requests(self):
         args, (exe,) = bench.parse_args(["--smoke", "--cpu", "none"])
-        for restore_seconds, snapshot_seconds, send_seconds, rejected_ms in (
-                (0.625, 0, 0, None),
-                (1.125, 0, 0, 1125.0),
-                (0.625, 0.0625, 0, 750.0),
-                (0.74, 0, 0.03, 770.0)):
+        # Each case: the references phase's restore durations, one for each
+        # attempt; the second snapshot's and the send's durations; and the
+        # rejected delay in milliseconds, or the sample's late_restores.
+        for restores, snapshot_seconds, send_seconds, rejected_ms, late in (
+                ([0.625], 0, 0, None, 0),
+                ([0.85], 0, 0.049, None, 0),
+                ([0.95, 0.625], 0, 0, None, 1),
+                ([0.95, 1.5, 0.5], 0, 0, None, 2),
+                ([0.95] * 3 + [0.5], 0, 0, 950.0, None),
+                ([0.775] * 3 + [0.5], 0.0625, 0, 900.0, None),
+                ([0.89], 0, 0.03, 920.0, None)):
             row = {"build": 0, "project": "small", "samples": [], "processes": []}
             block = bench.Block(exe, self.project, args, row)
             now = 0.0
+            phase = False
+            pending = list(restores)
             references_sent = []
             references_awaited = []
 
             def send(method, params=None, request=True):
                 nonlocal now
-                if request and method == "textDocument/references" and block.version > 1:
+                if request and method == "textDocument/references" and phase:
                     now += send_seconds
                     references_sent.append(params)
                 return method
 
             def result(method, timeout):
                 nonlocal now
-                if method == "textDocument/definition" and block.version > 1:
-                    now += restore_seconds
+                if method == "textDocument/definition" and phase and pending:
+                    now += pending.pop(0)
                 if method == "textDocument/references":
-                    if block.version > 1:
+                    if phase:
                         references_awaited.append(method)
                         now += 2.25
                     return list(map(bench.location, self.project["references"]))
@@ -146,12 +154,16 @@ class ValidationTest(unittest.TestCase):
 
             def snapshot(**kwargs):
                 nonlocal now
-                if block.version > 1:
+                if phase:
                     now += snapshot_seconds
                 return {"complete": True}
 
-            with self.subTest(restore_seconds=restore_seconds, snapshot_seconds=snapshot_seconds,
-                              send_seconds=send_seconds), \
+            def diagnostic(kind, extra=""):
+                # The references phase follows the one semantic diagnostic.
+                nonlocal phase
+                phase = phase or kind == "semantic"
+
+            with self.subTest(restores=restores, snapshot_seconds=snapshot_seconds, send_seconds=send_seconds), \
                     tempfile.TemporaryFile(dir=ROOT) as log, \
                     mock.patch.object(bench, "Session", return_value=mock.Mock(
                         err=log, proc=mock.Mock(pid=25), send=send, result=result)), \
@@ -159,20 +171,24 @@ class ValidationTest(unittest.TestCase):
                     mock.patch.object(bench.time, "monotonic", side_effect=lambda: now), \
                     mock.patch.multiple(block, initialize=mock.DEFAULT, analysis=mock.DEFAULT, definition=mock.DEFAULT,
                                         validate_rename=mock.DEFAULT, validate_completion=mock.DEFAULT,
-                                        validate_diagnostic=mock.DEFAULT, diagnostic=mock.DEFAULT, snapshot=snapshot):
+                                        validate_diagnostic=mock.DEFAULT, diagnostic=diagnostic, snapshot=snapshot):
                 if rejected_ms is None:
                     block.run()
                     self.assertEqual(references_awaited, ["textDocument/references"])
-                    self.assertEqual([sample["complete_before"] for sample in row["samples"]
-                                      if sample["scenario"] == "references_after_edit"], [True])
+                    self.assertEqual([(sample["complete_before"], sample["late_restores"]) for sample in row["samples"]
+                                      if sample["scenario"] == "references_after_edit"], [(True, late)])
+                    self.assertEqual(pending, [])
                 else:
                     with self.assertRaisesRegex(AssertionError, "restore-to-flush delay") as raised:
                         block.run()
-                    scenario, iteration, _, delay, limit = raised.exception.args[0]
-                    self.assertEqual((scenario, iteration, delay, limit), ("references_after_edit", 0, rejected_ms, 750))
+                    scenario, iteration, _, delay, rejected_limit = raised.exception.args[0]
+                    self.assertEqual((scenario, iteration, delay, rejected_limit),
+                                     ("references_after_edit", 0, rejected_ms, 900))
+                    self.assertEqual(pending, [] if send_seconds else [0.5])
                     self.assertEqual(references_awaited, [])
                     self.assertFalse(any(sample["scenario"] == "references_after_edit" for sample in row["samples"]))
-                self.assertEqual(len(references_sent), 1)
+                # A request is sent only after a restore within the limit.
+                self.assertEqual(len(references_sent), 1 if send_seconds or rejected_ms is None else 0)
 
     def test_completion_rejects_fast_keyword_fallback_and_wrong_detail(self):
         item = {"label": self.project["completion_label"], "kind": 6,
