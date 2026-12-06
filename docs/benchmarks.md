@@ -563,6 +563,13 @@ formatter writes only to stderr, performs no heap allocation, and does not turn
 on verbose GC. It changes neither LSP messages nor the worker wire format.
 Keep benchmark builds in their own directory.
 
+`PARSE_REUSE=1`, also for a separate build directory, turns on the lean-parse
+prototype (`AnalysisParseReuse`), which is off in every other build: a file
+whose exact bytes parsed without errors with the same language options in the
+worker's previous whole-program parse is parsed again without the adapter's
+per-token bookkeeping. [Lean parsing of unchanged files](#lean-parsing-of-unchanged-files-2026-12-06)
+has its design and measurements.
+
 Each sample retains individual `BENCH` records with process role and analysis
 number; each process also retains its whole stderr trace. Time metrics end in
 `_us`; protocol `latency_ms` uses Python's monotonic `perf_counter_ns`. Internal
@@ -589,6 +596,7 @@ phase clocks use the existing `System.ticksUs` wall clock. Interpret phases as:
 | worker `result_bytes`, server `worker_heap_bytes` | Encoded RESULT frame bytes and the worker's actual reserved heap from HELLO. |
 | worker `parse_unchanged_files`, `_bytes`, `_us`; `parse_changed_files`, `_bytes`, `_us` | A whole-program parse's files, their bytes, and the sum of their parse times, split by whether the previous analysis in the same worker parsed the same path and bytes with the same language options. Every file parsed by a fresh worker's first analysis is changed, and so is a file the previous analysis skipped at the error limit. Each file's time is the difference of two `System.ticksUs` calls around its parse, within `parse_us`. |
 | worker `parse_unvisited_files`, `parse_classify_us` | Files the parse didn't reach because of the error limit, and the time to hash the paths and bytes and classify them, which runs before `parse_us` starts, within `adapter_us`. |
+| worker `parse_lean_files`, `parse_lean_lookup_us` | Only in a build with the lean-parse prototype on (`PARSE_REUSE=1`, below): the files the parse parsed lean, and the time spent finding each file in the previous parse's record and comparing its bytes, within `parse_us`. |
 | server `substitution_us`, `substituted_files` | Method-body fallback and current-text repair for a project submission, after `capture_us`, and how many files they substituted. |
 | server `prepare_us` | Capture through any substitution and snapshot admission, to the worker request, for automatic and explicit analyses, including explicit URI lists. |
 | server `complete_us` | An automatic analysis's completion after `roundtrip_us`: recording document versions, updating the last-parseable text cache, and publishing diagnostics. |
@@ -799,6 +807,102 @@ with no compiler change. A parse-reuse experiment isn't justified now: it would
 need a compiler change to copy or reset trees, whose cost could consume much of
 that ceiling, for at most 8% of an Aeneas edit. Those other phases are the
 better targets.
+
+### Lean parsing of unchanged files (2026-12-06)
+
+Measured on 2026-12-06 on the i7-14700KF host of the [reference baseline](#reference-baseline)
+for a prototype that parses unchanged files more cheaply without reusing any
+tree, so it needs no compiler change. About half of a whole-program parse is
+the adapter's per-token bookkeeping rather than the Aeneas parser:
+`AnalysisSingleFileParser` records positions for diagnostic offsets, counts
+expression chains against the verifier's recursion limit, records the parser's
+coordinates at every skip for retrospective tokens, and walks each file for its
+declarations' leading comments. A file whose exact bytes parsed without errors
+with the same language options in the worker's previous whole-program parse
+reports no errors and has the same comments, so `AnalysisParseReuse` parses it
+lean, skipping that bookkeeping, and attaches the comments its last full parse
+recorded. A lean parse that reports an error is undone and the file parsed in
+full. The prototype is off unless a build passes `PARSE_REUSE=1`.
+
+Pinned to hardware thread 12 under the benchmark lock, a scratch probe parsed
+each program 21 times in each mode, after a warm-up; medians in milliseconds,
+with the Aeneas corpus's 208 files (3,070,435 bytes) and the 225-file x86-64
+unit-test project of a Wizard engine checkout (3,326,566 bytes, `x86-64-linux`
+target):
+
+| Parse | Aeneas | 225 files |
+| --- | ---: | ---: |
+| Aeneas `Parser.parseFile` alone, no adapter bookkeeping | 27.9 | 29.0 |
+| Adapter, every file in full, as `main` | 55.3 | 49.7 |
+| Adapter, every file lean | 33.4 | 35.6 |
+| Adapter, one file changed, the rest lean | 33.3 | 35.9 |
+
+Verification time didn't change (41.2 and 40.1 ms for Aeneas).
+
+The benchmark compared `main` `bb9623c1` with the prototype off and on, built
+in this physical checkout in equal-length `build/mainline`, `build/lean-off`,
+and `build/lean-onn` directories with `BENCH=1 all bench-metadata`, the last
+with `PARSE_REUSE=1`, and byte-identical generated BuildInfo text (revision
+`v1.0.0-31-gbb9623c1c8a8-dirty`). Worker SHA-256 hashes: `main`
+`e726c5f2203260dd56464f5fd995ea71f1d901ed3400dc26f23978a324035b09`, off
+`9b2fc968818edd6b9761c49da8a5178af1049c9a0f1745919821d6fa7102176c`, on
+`93841b3ae98f3749031775f87884dac43504baf72ba36e636ff28c2684c93369`; the off and
+on servers are identical. Every semantic check passed:
+
+```sh
+flock ~/.t3/scratch-virgil/bench.lock python3 scripts/bench-lsp.py \
+  --exe "$PWD/build/mainline/virgil-lsp" --exe "$PWD/build/lean-off/virgil-lsp" --exe "$PWD/build/lean-onn/virgil-lsp" \
+  --require-probes --project aeneas --cpu 12 --worker-cpu 14 --editor-session --output lean-parse.json
+```
+
+Medians over 15 operations in milliseconds, of `main` / off / on:
+
+| Aeneas | Latency | Worker `parse_us` | Server `roundtrip_us` |
+| --- | ---: | ---: | ---: |
+| `semantic_diagnostic` | 320.0 / 321.9 / 301.4 | 53.5 / 54.1 / 35.6 | 105.8 / 105.9 / 85.9 |
+| `completion_miss` | 120.8 / 120.1 / 98.9 | 54.2 / 52.7 / 32.8 | 109.1 / 109.1 / 86.8 |
+| `references_after_edit` | 303.0 / 301.5 / 279.9 | 51.5 / 52.1 / 31.8 | 293.9 / 292.1 / 270.8 |
+| `reused_analysis` | 322.0 / 313.1 / 278.5 | 55.5 / 52.9 / 32.6 | 304.5 / 293.2 / 265.8 |
+| `fresh_analysis` | 378.7 / 362.8 / 357.1 | 80.8 / 80.0 / 78.3 | 365.6 / 350.7 / 344.7 |
+
+In the editor session, diagnostics arrived at 165.3 / 167.5 / 148.6 ms, inlay
+hints at 166.3 / 168.5 / 149.6 ms, and completion names at 221.2 / 223.2 / 186.0
+ms (60 samples); semantic tokens didn't change (248.6 / 248.6 / 248.8 ms), and
+the median session discarded 14 / 15 / 3 analyses. A fresh worker's first
+analysis has nothing to parse lean, and spent 18 µs looking.
+
+The prototype costs memory and a little collection time. The worker keeps the
+previous parse's source bytes and comment records, so `live_after_gc_bytes`
+rose from 196,112 to 3,356,336 bytes, and the collection before sending, which
+is on the reply's path, took 0.48 ms instead of 0.19 ms for
+`semantic_diagnostic` and 0.71 instead of 0.41 for `completion_miss`. Finding
+and comparing the files took 0.45 to 0.49 ms of each lean parse. The
+collection after sending took slightly less time, and each analysis allocated
+13 to 30 MB less.
+
+`ParseReuse` unit tests compare the encoded RESULT of analyses with the
+prototype on and off, apart from parse and verification times. The only
+difference known is the count of IDs an analysis used, for a file with a
+carriage return, whose comments a full parse records from a parse of its own.
+`make test` also passed with `PARSE_REUSE=1`. A scratch probe compared 102,272
+pairs of encoded RESULTs, the full analysis first: 1,600 steps of random
+edits, option and membership changes, and scope queries on the Aeneas corpus,
+and four steps each for every `.v3` file under the pinned Virgil's `test`,
+`lib`, and `apps`, as single files and in groups of eight. None differed apart
+from that count of IDs, in 438 pairs with a carriage return, and in 253 pairs
+whose full analysis was the process's first of its files, which used more IDs
+for global types than the lean analysis and a second full analysis did.
+Fifteen programs crashed Aeneas's verifier in the full analysis, before the
+lean one, and were skipped.
+
+A deep copy of an unverified tree, the alternative that the [parsed-tree
+ownership](architecture.md#parsed-tree-ownership) section describes, was also
+measured, with a scratch copier of every node type in the adapter: copying the
+Aeneas corpus's trees took 7.6 ms against 49.9 ms for the adapter's parse in the
+same probe, but kept 54,446,488 bytes of pristine trees live, more than the
+worker's 48 MiB retirement threshold, and a forced collection with them live
+took 64.6 ms instead of 4 µs, since the semispace collector copies every live
+object. With a collection before every reply, that costs more than it saves.
 
 ### Source capture's read and hash (2026-11-01)
 
