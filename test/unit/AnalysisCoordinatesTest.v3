@@ -16,6 +16,7 @@ def X = [
 	T("AnalysisCoordinates:retrospective_binding_offsets", test_retrospective_binding_offsets),
 	T("AnalysisCoordinates:manufactured_name_spans", test_manufactured_name_spans),
 	T("AnalysisCoordinates:manufactured_plain_lines", test_manufactured_plain_lines),
+	T("AnalysisCoordinates:manufactured_after_block_comment", test_manufactured_after_block_comment),
 	T("AnalysisCoordinates:malformed_literal_bound", test_malformed_literal_bound),
 	T("AnalysisCoordinates:no_file", test_no_file),
 	T("AnalysisCoordinates:replay_boundaries", test_replay_boundaries),
@@ -766,6 +767,32 @@ def test_manufactured_plain_lines(t: Tester) {
 	var ctor = other.range(Token.new(path, "new", 2, 3)), expected = indexOf(stored, "new");
 	t.asserti(expected, ctor.beginOffset);
 	t.asserti(expected + 3, ctor.endOffset);
+}
+
+// A tab on a block comment's closing line occupies one compiler column.
+def test_manufactured_after_block_comment(t: Tester) {
+	var path = "app.v3", gridPath = "grid.v3";
+	var text = "component App { def f(g: Grid) {\n/* begin\n\t end */ g[0] = 0;\n} }\n";
+	var grid = "class Grid { def [i: int] -> int { return i; } def [i: int] = value: int {} }\n";
+	var bracket = indexOf(text, "[0]"), setter = indexOf(grid, "[i: int] =");
+	var ends = Vector<int>.new(), maps = AnalysisSourceMaps.new();
+	for (i < text.length) if (text[i] == '\n') ends.put(i);
+	maps.add(path, text);
+	maps.addLines(path, text, ends);
+	var range = maps.range(Token.new(path, "[", 3, 11));
+	t.asserti(bracket, range.beginOffset);
+	t.asserti(bracket + 1, range.endOffset);
+	t.asserti(AnalysisCoordinates.new(text).offset(3, 11, false), range.beginOffset);
+
+	var r = bindingSnapshot(t, [AnalysisSource.new(gridPath, grid), AnalysisSource.new(path, text)]);
+	if (r.1 == null) return;
+	t.assertz(true, r.0.verified);
+	var decl = r.1.definitionAtOffset(path, bracket);
+	t.assert(decl != null, "index write binds to the setter");
+	if (decl == null) return;
+	t.assert_string(gridPath, decl.range.path);
+	t.asserti(setter, decl.range.beginOffset);
+	t.asserti(setter + 1, decl.range.endOffset);
 }
 
 def test_manufactured_name_spans(t: Tester) {
