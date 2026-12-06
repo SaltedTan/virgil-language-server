@@ -250,10 +250,12 @@ beside each `snapshot_bytes` in the session trace.
 `references_after_edit` measures the first every-file request after an edit.
 Each operation runs the restore, an edit followed by a definition that waits
 for the edit's automatic analysis, and then times `references` at once,
-before the idle completion of ADR-0021's section 5 could run. Each sample records `complete_before`, whether
-the restore's `virgil-lsp/snapshot` reply was complete, read as the navigation
-inspection reads it, so that a missing member counts as complete only on a
-build known to predate version 19. With `--require-probes`, a sample whose
+before the idle completion of ADR-0021's section 5 could run. The run fails if
+1,500 ms or more pass between the restore's edit and the timed request, leaving
+a margin before the 2,000 ms idle period that the edit starts. Each sample records
+`complete_before`, whether the restore's `virgil-lsp/snapshot` reply was complete,
+read as the navigation inspection reads it, so that a missing member counts as
+complete only on a build known to predate version 19. With `--require-probes`, a sample whose
 snapshot was partial must show exactly one worker transaction, an automatic
 analysis whose `snapshot_complete` is 1, with no worker start. A sample whose
 snapshot was complete must show no transaction. This covers a build that

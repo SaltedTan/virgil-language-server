@@ -109,6 +109,57 @@ class ValidationTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.block.definition(result)
 
+    def test_references_after_edit_rejects_late_requests(self):
+        args, (exe,) = bench.parse_args(["--smoke", "--cpu", "none"])
+        for restore_seconds, snapshot_seconds, rejected_ms in (
+                (1.25, 0, None), (2.25, 0, 2250.0), (1.25, 0.125, 1500.0)):
+            row = {"build": 0, "project": "small", "samples": [], "processes": []}
+            block = bench.Block(exe, self.project, args, row)
+            now = 0.0
+            references_after_edit = []
+
+            def request(method, params=None):
+                nonlocal now
+                if method == "textDocument/definition" and block.version > 1:
+                    now += restore_seconds
+                if method == "textDocument/references":
+                    if block.version > 1:
+                        references_after_edit.append(params)
+                    return list(map(bench.location, self.project["references"]))
+                if method == "textDocument/hover":
+                    return {"contents": {"kind": "plaintext", "value": self.project["hover_prefix"]},
+                            "range": self.project["query"]["range"]}
+                if method == "textDocument/prepareRename":
+                    return {"placeholder": self.project["query"]["token"], "range": self.project["query"]["range"]}
+
+            def snapshot(**kwargs):
+                nonlocal now
+                if block.version > 1:
+                    now += snapshot_seconds
+                return {"complete": True}
+
+            with self.subTest(restore_seconds=restore_seconds, snapshot_seconds=snapshot_seconds), \
+                    tempfile.TemporaryFile(dir=ROOT) as log, \
+                    mock.patch.object(bench, "Session", return_value=mock.Mock(err=log, proc=mock.Mock(pid=25))), \
+                    mock.patch.object(bench, "resources", return_value={}), \
+                    mock.patch.object(bench.time, "monotonic", side_effect=lambda: now), \
+                    mock.patch.multiple(block, initialize=mock.DEFAULT, analysis=mock.DEFAULT, definition=mock.DEFAULT,
+                                        validate_rename=mock.DEFAULT, validate_completion=mock.DEFAULT,
+                                        validate_diagnostic=mock.DEFAULT, diagnostic=mock.DEFAULT,
+                                        request=request, snapshot=snapshot):
+                if rejected_ms is None:
+                    block.run()
+                    self.assertEqual(len(references_after_edit), 1)
+                    self.assertEqual([sample["complete_before"] for sample in row["samples"]
+                                      if sample["scenario"] == "references_after_edit"], [True])
+                else:
+                    with self.assertRaisesRegex(AssertionError, "edit-to-request delay") as raised:
+                        block.run()
+                    scenario, iteration, _, delay, limit = raised.exception.args[0]
+                    self.assertEqual((scenario, iteration, delay, limit), ("references_after_edit", 0, rejected_ms, 1500))
+                    self.assertEqual(references_after_edit, [])
+                    self.assertFalse(any(sample["scenario"] == "references_after_edit" for sample in row["samples"]))
+
     def test_completion_rejects_fast_keyword_fallback_and_wrong_detail(self):
         item = {"label": self.project["completion_label"], "kind": 6,
                 "detail": self.project["hover_prefix"]}

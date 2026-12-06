@@ -568,6 +568,7 @@ def location(site):
     return {"uri": (ROOT / site["path"]).as_uri(), "range": site["range"]}
 
 
+REFERENCES_AFTER_EDIT_LIMIT_MS = 1500
 FIRST_SEMANTIC_ORDERS = ("config_first", "source_first")
 
 # --parse-work (#359): one unique anchor in each project's query file and two
@@ -1428,8 +1429,13 @@ class Block:
                 # The restore's definition waits for the edit's automatic analysis,
                 # which a build with partial analyses makes partial; references then
                 # needs a complete one (ADR-0021, section 8).
+                restore_started = time.monotonic()
                 self.restore()
                 complete = self.snapshot_complete(self.snapshot())
+                delay_ms = (time.monotonic() - restore_started) * 1000
+                check(delay_ms < REFERENCES_AFTER_EDIT_LIMIT_MS,
+                      ("references_after_edit", i, "edit-to-request delay reached its limit (ms)",
+                       round(delay_ms, 1), REFERENCES_AFTER_EDIT_LIMIT_MS))
                 self.measure("references_after_edit", i,
                              lambda: self.request("textDocument/references", {**self.query, **references}),
                              self.validate_references)
