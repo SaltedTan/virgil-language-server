@@ -94,8 +94,8 @@ class DeadlineSession(bench.Session):
     that stops reading can't block the run. The server leads its own process
     group, which its workers join, so that stop_group can end them all."""
 
-    def __init__(self, exe, remaining, *options):
-        super().__init__(exe, *options, start_new_session=True)
+    def __init__(self, exe, remaining):
+        super().__init__(exe, start_new_session=True)
         self.remaining = remaining
         os.set_blocking(self.proc.stdin.fileno(), False)
 
@@ -499,7 +499,7 @@ def input_bounds(project):
 
 
 class Soak:
-    def __init__(self, exe, project, queries, result, deadline, mover, max_analyses, server_options):
+    def __init__(self, exe, project, queries, result, deadline, mover, max_analyses):
         self.exe, self.p, self.queries, self.result, self.deadline = exe, project, queries, result, deadline
         self.mover = mover
         self.base = project["base"]
@@ -513,7 +513,7 @@ class Soak:
         self.cycle_findings = 0
         self.observer_s = 0.0
         self.owned = {}
-        self.s = DeadlineSession(exe, self.remaining, *server_options)
+        self.s = DeadlineSession(exe, self.remaining)
         self.trace_offset = 0
         self.where = {"cycle": None, "action": "start"}
         self.sampler = bench.ResourceSampler(self.s.proc.pid, "initial", read=self.read,
@@ -944,7 +944,6 @@ def main():
     parser.add_argument("--exe", type=Path, default=ROOT / "build/bench/virgil-lsp")
     parser.add_argument("--cpu", default="auto", help="auto pins the first allowed CPU with taskset; none disables")
     parser.add_argument("--worker-cpu", type=int, help=bench.WORKER_CPU_HELP)
-    parser.add_argument("--worker-max-analyses", type=int, help="override the server's worker count limit")
     parser.add_argument("--work-dir", type=Path, default=ROOT / "build/bench-results/soak-work")
     parser.add_argument("--output", default="-", help="JSON file, or - for stdout")
     parser.add_argument("--smoke", action="store_true",
@@ -954,17 +953,10 @@ def main():
     problem = bench.worker_cpu_problem(args.cpu, args.worker_cpu, [args.exe])
     if problem:
         parser.error(problem)
-    max_analyses = args.worker_max_analyses
-    server_options = []
-    if max_analyses is None:
-        try:
-            max_analyses = default_max_analyses(args.exe)
-        except ValueError as error:
-            parser.error(str(error))
-    elif 1 <= max_analyses <= 999_999_999:
-        server_options = [f"--worker-max-analyses={max_analyses}"]
-    else:
-        parser.error("--worker-max-analyses must be between 1 and 999999999")
+    try:
+        max_analyses = default_max_analyses(args.exe)
+    except ValueError as error:
+        parser.error(str(error))
     os.chdir(ROOT)
     args.work_dir.mkdir(parents=True, exist_ok=True)
     affinity = bench.pin_cpu(args.cpu)
@@ -983,7 +975,7 @@ def main():
               "builds": [bench.binary_info(args.exe, args.smoke)],
               "configuration": {"smoke": args.smoke, "contexts": CONTEXTS, "cycles": [n for n, _ in cycles],
                                 "warmups": sum(w for _, w in cycles), "periods": dict(PERIODS),
-                                "server_options": server_options, "request_deadline_s": REQUEST_S, "run_deadline_s": RUN_S,
+                                "server_options": [], "request_deadline_s": REQUEST_S, "run_deadline_s": RUN_S,
                                 "limits": {"max_analyses": max_analyses, "max_uid": MAX_UID,
                                            "max_live": "heap/8", "text_cache_bytes": TEXT_CACHE_BYTES,
                                            "snapshot_budget_bytes": SNAPSHOT_BUDGET}},
@@ -1000,7 +992,7 @@ def main():
                                  "inputs": inputs, "queries": queries}
             if not all(v["fits"] for v in inputs.values()):
                 raise Finding(("a context exceeds the project input bound", inputs))
-            soak = Soak(args.exe, project, queries, result, began + RUN_S, mover, max_analyses, server_options)
+            soak = Soak(args.exe, project, queries, result, began + RUN_S, mover, max_analyses)
             soak.start()
             if not server_probes(bench.logs(soak.s)):
                 raise Finding("no BENCH probes: build with make bench-build")

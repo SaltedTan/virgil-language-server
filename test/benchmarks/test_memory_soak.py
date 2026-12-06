@@ -397,8 +397,8 @@ class ObservationTest(unittest.TestCase):
     def test_capture_records_final_masks_and_rejects_bad_placement(self):
         summary = {"processes": [], "passes": 1, "failed_passes": 0, "unobserved_workers": 0}
 
-        def init(run, exe, project, queries, result, deadline, mover, max_analyses, server_options):
-            self.assertEqual((max_analyses, server_options), (100, []))
+        def init(run, exe, project, queries, result, deadline, mover, max_analyses):
+            self.assertEqual(max_analyses, 100)
             run.s = Mock(proc=Mock(pid=5), transcript=[], err=Mock(closed=True))
             run.s.shutdown.side_effect = shutdown_error
             run.result, run.findings = result, result["findings"]
@@ -452,6 +452,7 @@ print("    Replace the analysis worker after n analyses (default 100).")
                 else:
                     path = output.with_suffix(".json.failure.json") if shutdown_fails else output
                     capture = json.loads(path.read_text())
+                self.assertEqual(capture["configuration"]["server_options"], [])
                 self.assertEqual(capture["configuration"]["limits"]["max_analyses"], 100)
                 self.assertEqual(capture["final_resources"][1]["cpus_allowed"], [mask])
                 self.assertEqual(capture["worker_cpu"]["moved_at_end"], 1)

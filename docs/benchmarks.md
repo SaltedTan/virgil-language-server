@@ -4561,8 +4561,7 @@ python3 test/benchmarks/test_memory_soak.py
 
 `--worker-cpu 14` runs the workers on their own CPU, as in the reference
 environment; see [Run](#run). A worker found on another CPU is a finding.
-The soak reads the count limit from the selected server's `--help` by default.
-`--worker-max-analyses` sets the limit for both the server and the soak's classifier.
+The soak reads the count limit from the selected server's `--help`.
 
 The fixture is three complete copies of the pinned Aeneas sources and the
 tolerance observer, `first`, `second`, and `third`, as three projects of one
