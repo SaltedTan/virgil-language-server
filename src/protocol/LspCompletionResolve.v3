@@ -15,8 +15,9 @@
 class LspCompletionDeclarations(id: int, uri: string, config: ProjectRevision, definition: ProjectDefinition,
 		maxBytes: int) {
 	def files = Vector<AnalysisDocumentVersion>.new();
-	// The 64-bit FNV-1a hash of each file's analyzed text: the one its stamp
-	// recorded for a file closed then, or that of the open text analyzed.
+	// The XXH64 hash (LspAnalysisCapture.hash) of each file's analyzed text:
+	// the one its stamp recorded for a file closed then, or that of the open
+	// text analyzed.
 	def hashes = Vector<u64>.new();
 	def labels = Vector<string>.new();
 	def sources = Vector<int>.new();
@@ -38,11 +39,11 @@ class LspCompletionDeclarations(id: int, uri: string, config: ProjectRevision, d
 // the hash of its declaring file's analyzed text, the 4 bytes of its name's
 // offset in that text, and its label's bytes, folded to a non-negative
 // 31-bit integer, since a JsonValue integer has 32 bits. It depends on no
-// URI, process, or time, so a list's data is the same in every server. Two
-// items whose fingerprints are equal read their comments from the same bytes
-// at the same offset, unless their files' 64-bit hashes or the 31-bit
-// fingerprints collide, about one chance in two billion for two different
-// declarations.
+// URI, process, or time, so a list's fingerprints are the same in every server
+// that hashes files the same way. Two items whose fingerprints are equal read
+// their comments from the same bytes at the same offset, unless their files'
+// 64-bit hashes or the 31-bit fingerprints collide, about one chance in two
+// billion for two different declarations.
 component LspItemFingerprint {
 	def of(hash: u64, offset: int, label: string) -> int {
 		var h = 0xcbf29ce484222325ul, o = u32.view(offset);
