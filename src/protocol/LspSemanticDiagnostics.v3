@@ -619,7 +619,12 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// Reports the failure of an automatic analysis of {ctx}, and, if it was a
 	// {completion} that no event has scheduled {ctx} since it started, latches
 	// it (completionFailed). Returns {reason} for a completion, or null.
+	// It first notices a configuration replaced on disk, as a completed
+	// analysis does, so that a replaced context's failure is not latched and
+	// a workspace/symbol request that waited is answered from the contexts
+	// of the project files on disk.
 	private def failed(ctx: ProjectContext, reason: string, completion: bool) -> string {
+		projects.refresh();
 		warnFailed(ctx, reason);
 		if (completion) completionFailed(ctx, reason);
 		return if(completion, reason);
