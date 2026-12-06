@@ -58,6 +58,7 @@ def X = [
 	T("LspSemanticDiagnostics:partial_failed_recovery_not_retried", test_partial_failed_recovery_not_retried),
 	T("LspSemanticDiagnostics:partial_failed_every_file_open", test_partial_failed_every_file_open),
 	T("LspSemanticDiagnostics:partial_failed_completion_rescheduled", test_partial_failed_completion_rescheduled),
+	T("LspSemanticDiagnostics:failed_waiter_refreshes_configuration", test_failed_waiter_refreshes_configuration),
 	()
 ];
 class SemanticTestSession {
@@ -1969,6 +1970,13 @@ class CompletionFailureSession(t: Tester) {
 		if (Strings.startsWith(msg, "automatic analysis of project")) failures++;
 	}
 	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
+	def writeConfig(text: string) {
+		var fd = System.fileOpen(ProjectFiles.join(base, server.projects.FILE), false);
+		t.assert(fd >= 0, "fixture configuration written");
+		if (fd < 0) return;
+		System.fileWriteK(fd, text, 0, text.length);
+		System.fileClose(fd);
+	}
 	def context() -> ProjectContext { return server.projects.forDocument(uri("A.v3")).active; }
 	// The automatic analyses completed or failed so far.
 	def analyses() -> int {
@@ -2181,4 +2189,26 @@ def test_partial_failed_completion_rescheduled(t: Tester) {
 	// The edit's analysis succeeded between the two failures.
 	t.asserti(2, s.warnings);
 	s.server.close();
+}
+def test_failed_waiter_refreshes_configuration(t: Tester) {
+	for (partial in [false, true]) {
+		var s = CompletionFailureSession.new(t), before = s.analyses();
+		var config = System.fileLoad(ProjectFiles.join(s.base, s.server.projects.FILE));
+		s.server.partialAnalyses(partial);
+		s.edit(PARTIAL_A);
+		var waiting = if(partial, s.referencesIn("B.v3"), s.hover("A.v3"));
+		t.assert(s.supervisor.busy() && s.reply(waiting) == null, "the request waits for the failing analysis");
+		s.edit(PARTIAL_A);
+		s.writeConfig("{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"A.v3\",\"B.v3\"]}]}");
+		s.settle();
+		var reply = s.reply(waiting);
+		if (partial) failedTooLarge(t, reply, "the waiting references");
+		else t.assert(reply != null && reply.has("result") && reply["result"] == JsonValue.Null, "the changed document's hover is null");
+		t.asserti(1, s.failures);
+		t.asserti(before + 2, s.analyses());
+		var snapshot = s.supervisor.snapshot;
+		t.assert(snapshot != null && snapshot.paths.length == 2, "the next analysis uses the configuration written on disk");
+		s.server.close();
+		s.writeConfig(config);
+	}
 }

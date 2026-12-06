@@ -415,6 +415,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			}
 			// The position refers to the text the request was made against.
 			var same = if(doc != null, doc.identity == r.identity, r.identity == null && store.diskStamp(r.uri) == r.disk);
+			if (!active.has(r.uri)) active[r.uri] = projects.forDocument(r.uri).active;
 			if (!same) {
 				finish(r, reject(r.failure, if(r.failure != null, "the document changed while the rename request waited", "the document changed")));
 				continue;
@@ -425,7 +426,6 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 				finish(r, requestFailed(waiters.failure));
 				continue;
 			}
-			if (!active.has(r.uri)) active[r.uri] = projects.forDocument(r.uri).active;
 			finish(r, locate(r.lookup, r.failure, active[r.uri], r.uri, r.line, r.character, r.anchor,
 				r.partialRefusal, r.everyFile, r.needsComplete));
 		}
