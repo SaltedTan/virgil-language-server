@@ -5,6 +5,7 @@ def T = UnitShards.register;
 def X = [
 	T("AnalysisWire:hello_round_trip", test_hello_round_trip),
 	T("AnalysisWire:orphan_alarm", test_orphan_alarm),
+	T("AnalysisWire:reader_ints", test_reader_ints),
 	T("AnalysisWire:analyze_round_trip", test_analyze_round_trip),
 	T("AnalysisWire:analyze_frame_size", test_analyze_frame_size),
 	T("AnalysisWire:analyze_frame_capacity", test_analyze_frame_capacity),
@@ -119,6 +120,43 @@ def decodedResult(payload: Array<byte>, generation: int, paths: Array<string>) -
 }
 def render(d: AnalysisDeclaration) -> string {
 	return if(d == null, "null", d.render(StringBuilder.new()).toString());
+}
+
+// A result reader reads each signed LEB128 number as DataReader does, with
+// the same value, position, and failure: numbers of every length, overlong
+// and out-of-range ones, and ones cut short at the end, at every position.
+def test_reader_ints(t: Tester) {
+	var w = DataWriter.new().putb(AnalysisWire.RESULT);
+	var values = [0, 1, -1, 63, 64, -64, -65, 8191, 8192, -8192, -8193, 1048575, 1048576, -1048576,
+		-1048577, 134217727, 134217728, -134217728, -134217729, int.max, int.min];
+	for (v in values) w.put_sleb32(v);
+	w.putb(0x80).putb(0x80).putb(0x80).putb(0x80).putb(0x00);
+	w.putb(0xFF).putb(0xFF).putb(0xFF).putb(0xFF).putb(0x7F);
+	w.putb(0x80).putb(0x80).putb(0x80).putb(0x80).putb(0x80).putb(0x01);
+	var outOfRange = w.pos;
+	w.putb(0x80).putb(0x80).putb(0x80).putb(0x80).putb(0x08);
+	w.putb(0x81).putb(0x82).putb(0x83);
+	var bytes = w.extract();
+	for (start = 1; start < bytes.length; start++) {
+		for (end = start; end <= bytes.length; end++) {
+			var payload = Arrays.range(bytes, start - 1, end);
+			payload[0] = AnalysisWire.RESULT;
+			for (k < 30) {
+				var reader = AnalysisWireReader.new(payload, AnalysisWire.RESULT), expected = DataReader.new(payload);
+				expected.read1();
+				for (i < k) {
+					reader.readInt();
+					expected.read_sleb32();
+				}
+				var v = reader.readInt(), e = expected.read_sleb32();
+				t.asserti(e, v);
+				if (start == outOfRange && k == 0 && end >= outOfRange + 5) t.assertz(false, expected.ok);
+				t.assertz(expected.ok, reader.ok());
+				t.asserti(expected.read1(), reader.readByte());
+				t.assertz(expected.ok, reader.ok());
+			}
+		}
+	}
 }
 
 def test_orphan_alarm(t: Tester) {
