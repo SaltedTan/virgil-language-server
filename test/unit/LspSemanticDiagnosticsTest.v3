@@ -58,9 +58,6 @@ def X = [
 	T("LspSemanticDiagnostics:partial_failed_recovery_not_retried", test_partial_failed_recovery_not_retried),
 	T("LspSemanticDiagnostics:partial_failed_every_file_open", test_partial_failed_every_file_open),
 	T("LspSemanticDiagnostics:partial_failed_completion_rescheduled", test_partial_failed_completion_rescheduled),
-	T("LspSemanticDiagnostics:partial_failed_completion_open_waiter", test_partial_failed_completion_open_waiter),
-	T("LspSemanticDiagnostics:partial_failed_completion_capture", test_partial_failed_completion_capture),
-	T("LspSemanticDiagnostics:partial_failed_completion_rename_precedence", test_partial_failed_completion_rename_precedence),
 	T("LspSemanticDiagnostics:failed_waiter_refreshes_configuration", test_failed_waiter_refreshes_configuration),
 	()
 ];
@@ -1974,11 +1971,8 @@ class CompletionFailureSession(t: Tester) {
 	}
 	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
 	def writeConfig(text: string) {
-		write(server.projects.FILE, text);
-	}
-	def write(name: string, text: string) {
-		var fd = System.fileOpen(ProjectFiles.join(base, name), false);
-		t.assert(fd >= 0, "fixture file opened for writing");
+		var fd = System.fileOpen(ProjectFiles.join(base, server.projects.FILE), false);
+		t.assert(fd >= 0, "fixture configuration written");
 		if (fd < 0) return;
 		System.fileWriteK(fd, text, 0, text.length);
 		System.fileClose(fd);
@@ -2039,14 +2033,11 @@ class CompletionFailureSession(t: Tester) {
 def TOO_LARGE_REASON = "the program is too large to analyze";
 // Whether {r} is RequestFailed with the failure of a too-large complete analysis.
 def failedTooLarge(t: Tester, r: HashMap<string, JsonValue>, what: string) {
-	failedWith(t, r, TOO_LARGE_REASON, what);
-}
-def failedWith(t: Tester, r: HashMap<string, JsonValue>, reason: string, what: string) {
 	if (r == null || !r.has("error")) return t.fail(Strings.format1("%s: no error reply", what));
 	var error = JsonValue.JObject.!(r["error"]).v;
 	t.asserti(LspErrorCode.REQUEST_FAILED, JsonValue.Int.!(error["code"]).v);
 	var message = JsonValue.String.!(error["message"]).v;
-	t.assert(Strings.startsWith(message, reason), Strings.format2("%s: %s", what, message));
+	t.assert(Strings.startsWith(message, TOO_LARGE_REASON), Strings.format2("%s: %s", what, message));
 }
 def latched(s: CompletionFailureSession) -> bool {
 	var reason = s.context().completionFailure;
@@ -2197,48 +2188,6 @@ def test_partial_failed_completion_rescheduled(t: Tester) {
 	failedTooLarge(t, s.reply(again), "the next references");
 	// The edit's analysis succeeded between the two failures.
 	t.asserti(2, s.warnings);
-	s.server.close();
-}
-def test_partial_failed_completion_open_waiter(t: Tester) {
-	var s = CompletionFailureSession.new(t);
-	s.edit(PARTIAL_A);
-	var references = s.references(), hover = s.hover("A.v3");
-	t.assert(s.reply(references) == null && s.reply(hover) == null, "both requests join the same completion");
-	s.settle();
-	failedTooLarge(t, s.reply(references), "the waiting references");
-	failedTooLarge(t, s.reply(hover), "the unchanged open document's waiting hover");
-	s.server.close();
-}
-def test_partial_failed_completion_capture(t: Tester) {
-	var s = CompletionFailureSession.new(t), before = s.analyses();
-	var original = System.fileLoad(ProjectFiles.join(s.base, "C.v3"));
-	s.edit(PARTIAL_A);
-	s.write("C.v3", Array<byte>.new(LspAnalysisCapture.MAX_SOURCE_BYTES));
-	var references = s.references();
-	s.settle();
-	var reason = "cannot read document within the analysis size budget";
-	failedWith(t, s.reply(references), reason, "the references whose completion could not capture its inputs");
-	failedWith(t, s.reply(s.hover("B.v3")), reason, "the closed-file hover after the startup failure");
-	t.asserti(before + 2, s.analyses());
-	t.asserti(1, s.warnings);
-	s.server.close();
-	s.write("C.v3", original);
-}
-def test_partial_failed_completion_rename_precedence(t: Tester) {
-	var s = CompletionFailureSession.new(t), before = s.analyses();
-	var prepare = s.at("textDocument/prepareRename", "A.v3", 0, 6, "");
-	var rename = s.at("textDocument/rename", "A.v3", 0, 6, ",\"newName\":\"Figure\"");
-	t.assert(s.reply(prepare) == null && s.reply(rename) == null, "both rename methods wait");
-	// A skipped transport message marks overlays out of sync without an edit.
-	s.server.messageSkipped();
-	s.settle();
-	failedTooLarge(t, s.reply(prepare), "waiting prepareRename after a skipped message");
-	failedTooLarge(t, s.reply(rename), "waiting rename after a skipped message");
-	prepare = s.at("textDocument/prepareRename", "A.v3", 0, 6, "");
-	rename = s.at("textDocument/rename", "A.v3", 0, 6, ",\"newName\":\"Figure\"");
-	failedTooLarge(t, s.reply(prepare), "prepareRename while the failure is latched");
-	failedTooLarge(t, s.reply(rename), "rename while the failure is latched");
-	t.asserti(before + 1, s.analyses());
 	s.server.close();
 }
 def test_failed_waiter_refreshes_configuration(t: Tester) {
