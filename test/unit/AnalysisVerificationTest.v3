@@ -4,8 +4,10 @@
 // AnalysisVerification, which type-checks only a query file's bodies
 // (AeneasAdapter.analyzeForScopeAt): against a complete verification
 // (AeneasAdapter.analyzeForScope), the query file's diagnostics and
-// occurrences and the query's member details are the same, and only the other
-// files' body errors are missing.
+// occurrences and every query answer are the same, and only the other files'
+// body errors are missing. The step tests analyze programs that use each step
+// of Verifier.verify() both ways, so that a pin bump that adds or changes a
+// step the replay lacks shows up as a difference.
 def T = UnitShards.register;
 def X = [
 	T("AnalysisVerification:open_diagnostics_match", test_open_diagnostics_match),
@@ -14,6 +16,10 @@ def X = [
 	T("AnalysisVerification:literal_constant_case", test_literal_constant_case),
 	T("AnalysisVerification:open_occurrences_match", test_open_occurrences_match),
 	T("AnalysisVerification:query_member_details", test_query_member_details),
+	T("AnalysisVerification:steps", test_steps),
+	T("AnalysisVerification:steps_with_errors", test_steps_with_errors),
+	T("AnalysisVerification:steps_for_target", test_steps_for_target),
+	T("AnalysisVerification:field_redefinitions", test_field_redefinitions),
 	()
 ];
 
@@ -207,4 +213,296 @@ def details(m: AnalysisMemberAnswer) -> string {
 		buf.put2("%s %s\n", m.names[i], orDash(detail));
 	}
 	return buf.toString();
+}
+
+// A program that uses every step of Verifier.verify(), in closed files, and
+// a query file that uses their declarations, including constants that match
+// cases compare: a typed literal constant, whose value verification converts,
+// an enum case's parameter, and variant case tags, which verification
+// assigns. Each "@" in the query file
+// marks a query position and is removed.
+def STEP_FILES = [
+	("/verify/core.v3", lines([
+		"// Components: typed literal constants, untyped fields, \"=>\" methods, main.",
+		"component K {",
+		"\tdef X: i8 = 0xFF;",
+		"\tdef MASK: u16 = 0xFFFF;",
+		"\tvar count = 5;",
+		"\tvar label = \"k\";",
+		"\tdef twice() => count * 2;",
+		"\tdef pair() => (count, label);",
+		"\tdef boxed() => Box.new(label);",
+		"\tdef scale(x: int) => x * count;",
+		"\tdef f(a: int, b: string) -> int { return a + b.length; }",
+		"\tdef main() -> int { return f(twice(), label) + helper(1); }",
+		"}",
+		"// A file's own top-level declarations, which other files cannot see.",
+		"def total = K.twice() + K.f(1, \"x\");",
+		"def helper(x: int) => x + total;"
+	])),
+	("/verify/classes.v3", lines([
+		"// Classes with a super class, a constructor, and overrides of \"=>\" methods.",
+		"class Base(var id: int) {",
+		"\tvar tag = \"b\";",
+		"\tdef name() => tag;",
+		"\tdef size() => id + 1;",
+		"\tdef weight() -> int { return id; }",
+		"\tdef kind() -> string;",
+		"}",
+		"class Sub extends Base {",
+		"\tvar extra = K.count;",
+		"\tnew(id: int) super(id + 1) { }",
+		"\tdef name() => K.label;",
+		"\tdef size() -> int { return extra; }",
+		"\tdef weight() => extra * 3;",
+		"\tdef kind() => tag;",
+		"}",
+		"class Box<T>(var item: T) {",
+		"\tdef get() => item;",
+		"\tdef map<R>(f: T -> R) => Box<R>.new(f(item));",
+		"}"
+	])),
+	("/verify/open.v3", lines([
+		"// The query file: uses of every kind of declaration.",
+		"def use(s: Shape, c: Color, b: Sub, h: Ref<Header>) -> int {",
+		"\tvar p = K.@pair@();",
+		"\tvar n = b.@size() + s.@scaled@(2) + K.f@(@p.0, K.@label);",
+		"\tvar box = Box.new@(c.@title);",
+		"\tvar t = box.@get();",
+		"\tmatch (s) {",
+		"\t\tCircle(r) => n += r;",
+		"\t\t@Square(q) => n += q;",
+		"\t\t_ => ;",
+		"\t}",
+		"\tvar x: i8 = -1;",
+		"\tmatch (x) {",
+		"\t\tK.X => n++;",
+		"\t\t_ => ;",
+		"\t}",
+		"\tmatch (x) {",
+		"\t\tSigned.@NEG.v => n--;",
+		"\t\t_ => ;",
+		"\t}",
+		"\tmatch (s.@tag) {",
+		"\t\tShape.Circle.tag => n++;",
+		"\t\tShape.Square.tag => n--;",
+		"\t\t_ => ;",
+		"\t}",
+		"\tvar l = Level.@HIGH;",
+		"\tn += int.view(h.@size) + K.scale@(n) + int.view(K.MASK);",
+		"\treturn n + t.length + @0;",
+		"}",
+		"class OpenSub extends Base {",
+		"\tnew() super@(3) { }",
+		"\tdef name() => \"open\";",
+		"\tdef weight() => @id;",
+		"}"
+	])),
+	("/verify/shapes.v3", lines([
+		"// Variants whose cases override \"=>\" methods, and a packed variant.",
+		"type Shape {",
+		"\tcase Circle(r: int) { def area() => r * r * 3; }",
+		"\tcase Square(s: int) { def area() => s * s; }",
+		"\tcase Empty;",
+		"\tdef area() => K.twice() - 2 * K.count;",
+		"\tdef scaled(k: int) => area() * k;",
+		"}",
+		"type Pair(a: int, b: string);",
+		"packing Nibbles(x: 4, y: 4): 8 = 0b_xxxx_yyyy;",
+		"type Small #unboxed #packed {",
+		"\tcase A(a: u4, b: u4) #unboxed #packing Nibbles(a, b);",
+		"\tcase B(c: u4, d: u4) #unboxed #packing Nibbles(c, d);",
+		"}"
+	])),
+	("/verify/data.v3", lines([
+		"// Enums, layouts, and exports.",
+		"enum Color(rgb: u32, title: string) { RED(0xFF0000, \"red\"), GREEN(0x00FF00, \"green\") }",
+		"enum Level { LOW, HIGH }",
+		"enum Signed(v: i8) { NEG(0xFF) }",
+		"layout Header {",
+		"\t+0 kind: u8;",
+		"\t+4 size: u32;",
+		"\t=8;",
+		"}",
+		"layout Packet {",
+		"\t+0 head: Header;",
+		"\t+8 body: u8[4];",
+		"\t=12;",
+		"}",
+		"export \"k_f\" = K.f;",
+		"export twice = K.twice;",
+		"export def exported(a: int) => a * 2;"
+	]))
+];
+def STEP_QUERY = "/verify/open.v3";
+// Declarations that each step of Verifier.verify() before the bodies, and the
+// override checks, reject, in a closed file, and body errors in the query file.
+def ERROR_FILE = ("/verify/errors.v3", lines([
+	"class Orphan extends Missing { }",
+	"component Dup {",
+	"\tvar a: int;",
+	"\tvar a: int;",
+	"}",
+	"class Bad {",
+	"\tvar x: Nope;",
+	"}",
+	"enum Twice { A, A }",
+	"layout Small2 {",
+	"\t+0 x: u32;",
+	"\t=2;",
+	"}",
+	"export \"k_f\" = K.f;",
+	"export notMethod = K.count;",
+	"packing Wide(x: 4): 99 = 0b_xxxx;",
+	"class BadSub extends Base {",
+	"\tnew() super(0) { }",
+	"\tdef size() => \"big\";",
+	"}"
+]));
+def ERROR_QUERY_LINES = lines([
+	"def broken(b: i8) -> int {",
+	"\tvar bad: int = \"x\";",
+	"\tmatch (b) {",
+	"\t\tK.X => return 1;",
+	"\t\t-1 => return @2;",
+	"\t\t_ => return 3;",
+	"\t}",
+	"}"
+]);
+
+// The step program's files, with {extra} appended to the query file, {more}
+// after them, and without "@" marks: the offsets of the query file's marks.
+def stepProgram(extra: string, more: Array<AnalysisSource>) -> (Array<AnalysisSource>, Array<int>) {
+	var list = Vector<AnalysisSource>.new(), marks = Vector<int>.new();
+	for (f in STEP_FILES) {
+		if (!Strings.equal(f.0, STEP_QUERY)) {
+			list.put(AnalysisSource.new(f.0, f.1));
+			continue;
+		}
+		var buf = StringBuilder.new();
+		for (c in Arrays.concat(f.1, extra)) {
+			if (c == '@') marks.put(buf.length);
+			else buf.putc(c);
+		}
+		list.put(AnalysisSource.new(f.0, buf.toString()));
+	}
+	list.puta(more);
+	return (list.extract(), marks.extract());
+}
+// The number of answers of each kind that the query positions gave.
+class StepCounts {
+	var scopes: int;
+	var members: int;
+	var calls: int;
+}
+// Analyzes {program} both ways for {target} and requires the same
+// diagnostics, in every file, the same encoded result with the query file's
+// occurrences, and the same encoded query answers at each mark.
+def compareSteps(t: Tester, program: (Array<AnalysisSource>, Array<int>), target: AnalysisTarget) -> (ProgramAnalysis, StepCounts) {
+	var all = AeneasAdapter.analyzeForScope(program.0, [], target, false);
+	var some = AeneasAdapter.analyzeForScopeAt(program.0, [], target, false, STEP_QUERY);
+	var counts = StepCounts.new();
+	assertSame(t, "diagnostics", diagnostics(all, null), diagnostics(some, null));
+	sameFrame(t, "the query file's occurrences", encode(all, [(STEP_QUERY, all.occurrences(STEP_QUERY))], null, null, null),
+		encode(some, [(STEP_QUERY, some.occurrences(STEP_QUERY))], null, null, null));
+	var kindsList = [AnalysisScopeKinds.VALUES, AnalysisScopeKinds.TYPES, AnalysisScopeKinds.PATTERN,
+		AnalysisScopeKinds.LAYOUTS, AnalysisScopeKinds.ALL];
+	for (offset in program.1) {
+		for (kinds in kindsList) {
+			var a = all.scopeAt(STEP_QUERY, offset, kinds, ""), b = some.scopeAt(STEP_QUERY, offset, kinds, "");
+			if (a != null) counts.scopes++;
+			sameFrame(t, Strings.format2("the scope answer at %d for kinds %d", offset, kinds),
+				encode(all, [], a, null, null), encode(some, [], b, null, null));
+		}
+		var m = all.membersAt(STEP_QUERY, offset, "");
+		if (m != null) counts.members++;
+		sameFrame(t, Strings.format1("the member answer at %d", offset),
+			encode(all, [], null, m, null), encode(some, [], null, some.membersAt(STEP_QUERY, offset, ""), null));
+		var c = all.callAt(STEP_QUERY, offset);
+		if (c != null) counts.calls++;
+		sameFrame(t, Strings.format1("the call answer at %d", offset),
+			encode(all, [], null, null, c), encode(some, [], null, null, some.callAt(STEP_QUERY, offset)));
+	}
+	return (all, counts);
+}
+// The RESULT that the worker would send for {a} with {files} and the answers.
+def encode(a: ProgramAnalysis, files: Array<(string, Array<AnalysisOccurrence>)>,
+		scope: AnalysisScopeAnswer, members: AnalysisMemberAnswer, call: AnalysisCallAnswer) -> Array<byte> {
+	return normalize(AnalysisWire.encodeResultWithQuery(1, 1, 0, a, 0, -1, files, scope, members, call).extract());
+}
+// The frame without its length, its parse and verification times, and the
+// count of IDs that the analysis used, which skipping bodies lowers.
+def normalize(frame: Array<byte>) -> Array<byte> {
+	// Length, RESULT, ID, analysis count, UID counter, live heap, flags.
+	var at = 4 + 1 + 4 + 4 + 4 + 8 + 1;
+	var out = Vector<byte>.new();
+	out.puta(Arrays.range(frame, 4, at));
+	// The parse and verification times, the collection time, then the IDs.
+	var p = skipLeb(frame, skipLeb(frame, at)), q = skipLeb(frame, p);
+	out.putr(frame[p ..+ (q - p)]);
+	out.putr(frame[skipLeb(frame, q) ...]);
+	return out.extract();
+}
+def skipLeb(frame: Array<byte>, at: int) -> int {
+	while ((frame[at] & 0x80) != 0) at++;
+	return at + 1;
+}
+def sameFrame(t: Tester, what: string, expected: Array<byte>, got: Array<byte>) {
+	if (expected.length != got.length) return t.fail3("%s differs in length: %d against %d", what, got.length, expected.length);
+	for (i < expected.length) {
+		if (expected[i] != got[i]) return t.fail2("%s differs at byte %d", what, i);
+	}
+}
+
+def test_steps(t: Tester) {
+	var r = compareSteps(t, stepProgram("", []), null);
+	assertSame(t, "diagnostics", "", diagnostics(r.0, null));
+	t.assertz(true, r.0.verified);
+	assertAnswers(t, r.1);
+}
+// Every answer kind comes up, so that the comparisons are not of nothing.
+def assertAnswers(t: Tester, counts: StepCounts) {
+	if (counts.scopes < 40) t.fail1("only %d scope answers", counts.scopes);
+	if (counts.members < 7) t.fail1("only %d member answers", counts.members);
+	if (counts.calls < 4) t.fail1("only %d call answers", counts.calls);
+}
+def test_steps_with_errors(t: Tester) {
+	var r = compareSteps(t, stepProgram(ERROR_QUERY_LINES, [AnalysisSource.new(ERROR_FILE.0, ERROR_FILE.1)]), null);
+	var expected = diagnostics(r.0, null);
+	t.assertz(false, r.0.verified);
+	for (part in ["\"Missing\" cannot be found", "member \"a\" redefined", "\"Nope\" cannot be found",
+			"member \"A\" redefined", "out-of-bounds for layout size 2", "export redefined",
+			"export must be a component or top-level method", "expected packing size",
+			"void -> Array<byte> cannot override void -> int", "in var initialization", "duplicate value"]) {
+		if (!has(expected, part)) t.fail2("no error mentions %s:\n%s", part, expected);
+	}
+	assertAnswers(t, r.1);
+}
+// For a target, the runtime's files are closed files too, and main is
+// checked against the target's convention.
+def test_steps_for_target(t: Tester) {
+	var target = AnalysisTargets.X86_64_LINUX;
+	var runtime = AnalysisTargetFiles.runtimeSources(t, target);
+	if (runtime == null) return;
+	var r = compareSteps(t, stepProgram("", runtime), target);
+	assertSame(t, "diagnostics", "", diagnostics(r.0, null));
+	assertAnswers(t, r.1);
+}
+// Field redefinitions read a field's type, which a skipped initializer would
+// infer, so a program with them is verified completely.
+def test_field_redefinitions(t: Tester) {
+	for (redefs in ["K.count=7", "K.count=true,K.missing=1"]) {
+		CLOptions.REDEF_FIELD.val = redefs;
+		var r = compareSteps(t, stepProgram("", []), null);
+		CLOptions.REDEF_FIELD.val = null;
+		var expected = diagnostics(r.0, null);
+		if (redefs.length > 10) {
+			// Aeneas reports a missing field with its name alone.
+			if (!has(expected, " missing\n")) t.fail1("no error for a missing field:\n%s", expected);
+			if (!has(expected, "field redefinition")) t.fail1("no error for a value of another type:\n%s", expected);
+		} else {
+			assertSame(t, "diagnostics", "", expected);
+		}
+		assertAnswers(t, r.1);
+	}
 }

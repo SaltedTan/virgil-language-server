@@ -28,8 +28,9 @@
 //   its type here (inferSignatures). The deferred override checks, which
 //   compare method types, read those of "=>" methods too.
 // Field redefinitions (-redef-field) are not replayed: the adapter verifies a
-// program with them completely. A pin bump that changes Verifier.verify()
-// must change {verify} to match.
+// program with them completely. AnalysisVerification tests compare both
+// verifications of programs that use every step; a pin bump that changes
+// Verifier.verify() must change {verify} to match.
 component AnalysisVerification {
 	// Verifies {prog} as Compilation.verify() does for a program without field
 	// redefinitions, type-checking the bodies and field initializers of
