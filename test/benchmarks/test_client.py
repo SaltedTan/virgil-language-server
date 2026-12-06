@@ -866,6 +866,69 @@ class ResourceTest(unittest.TestCase):
         clock = iter(range(100))
         return bench.ResourceSampler(1, read=lambda: reads.pop(0), clock=lambda: next(clock))
 
+    def test_references_after_edit_rss_excludes_untimed_work(self):
+        project = json.loads(bench.corpus.MANIFEST.read_text())["projects"]["small"]
+        args, (exe,) = bench.parse_args(["--error-result", "--project", "aeneas", "--cpu", "none",
+                                       "--warmups", "1", "--operations", "2"])
+        row = {"build": 0, "project": "aeneas", "samples": [], "processes": []}
+        block = bench.Block(exe, project, args, row)
+        diagnostic_restores = 2 * (args.warmups + args.operations)
+        restores = 0
+        rss = hwm = 10
+
+        def observe(value):
+            nonlocal rss, hwm
+            rss, hwm = value, max(hwm, value)
+            block.sampler.sample()
+            rss = 10
+
+        def restore():
+            nonlocal restores
+            restores += 1
+            if restores > diagnostic_restores:
+                observe(200)
+
+        def snapshot(**kwargs):
+            if restores > diagnostic_restores:
+                observe(250)
+            return {"complete": restores <= diagnostic_restores, "generation": 1}
+
+        def request(method, params=None):
+            if method == "textDocument/references":
+                if restores > diagnostic_restores:
+                    observe(50 if restores == diagnostic_restores + 1 else 100)
+                return list(map(bench.location, project["references"]))
+            if method == "textDocument/hover":
+                return {"contents": {"kind": "plaintext", "value": project["hover_prefix"]},
+                        "range": project["query"]["range"]}
+            if method == "textDocument/prepareRename":
+                return {"placeholder": project["query"]["token"], "range": project["query"]["range"]}
+
+        def diagnostic(kind, extra=""):
+            if extra:
+                observe(400)
+
+        with tempfile.TemporaryFile(dir=ROOT) as log, \
+                mock.patch.object(bench, "Session", return_value=mock.Mock(err=log, proc=mock.Mock(pid=25))), \
+                mock.patch.object(bench, "process_tree", side_effect=lambda pid: {26: ("worker", rss, hwm)}), \
+                mock.patch.object(bench.ResourceSampler, "start", autospec=True, side_effect=lambda sampler: sampler), \
+                mock.patch.multiple(block, initialize=mock.DEFAULT, analysis=mock.DEFAULT, definition=mock.DEFAULT,
+                                    validate_rename=mock.DEFAULT, validate_completion=mock.DEFAULT,
+                                    validate_diagnostic=mock.DEFAULT, restore=restore, request=request,
+                                    diagnostic=diagnostic, snapshot=snapshot):
+            block.run()
+
+        summary = {(entry["scenario"], entry["metric"]): entry["max"] for entry in bench.summaries([row])}
+        self.assertEqual(summary["references_after_edit", "worker.max_rss_bytes"], 100)
+        self.assertEqual(summary["references_after_edit", "worker.hwm_bytes"], 250)
+        worker, = row["processes"][-1]["resource_summary"]["processes"]
+        peaks = {phase: values["max_rss_bytes"] for phase, values in worker["phases"].items()}
+        self.assertEqual(peaks["session"], 400)
+        self.assertEqual(peaks["semantic_diagnostic"], 10)
+        self.assertEqual(peaks["warmup"], 50)
+        self.assertEqual(peaks["references_after_edit"], 100)
+        self.assertEqual(peaks["error_analysis"], 10)
+
     def test_replacement_keeps_each_pid_and_never_sums_separate_maxima(self):
         sampler = self.sampler({1: ("server", 30, 31), 2: ("worker", 200, 210)},
                                {1: ("server", 40, 41), 2: ("worker", 100, 210)},

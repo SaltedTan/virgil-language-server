@@ -440,6 +440,7 @@ class ResourceSampler:
     def sample(self):
         """Take one pass; return whether the set of live PIDs changed."""
         with self.lock:
+            phase_name = self.phase
             start = time.perf_counter() if self.worker_cpu is not None else None
             rows = self.read()
             now = round(self.clock() - self.started, 6)
@@ -461,7 +462,7 @@ class ResourceSampler:
                 record["max_rss_bytes"] = max(record["max_rss_bytes"], rss)
                 if hwm is not None:
                     record["hwm_bytes"] = max(record["hwm_bytes"] or 0, hwm)
-                phase = record["phases"].setdefault(self.phase, {"samples": 0, "max_rss_bytes": rss, "hwm_bytes": None})
+                phase = record["phases"].setdefault(phase_name, {"samples": 0, "max_rss_bytes": rss, "hwm_bytes": None})
                 phase["samples"] += 1
                 phase["max_rss_bytes"] = max(phase["max_rss_bytes"], rss)
                 if hwm is not None:
@@ -764,11 +765,15 @@ class Block:
             self.sampler.mark("warmup" if iteration < self.args.warmups else scenario)
 
     def measure(self, scenario, iteration, action, validate):
-        self.mark(scenario, iteration)
-        offset = os.fstat(self.s.err.fileno()).st_size
-        start = time.perf_counter_ns()
-        result = action()
-        elapsed = (time.perf_counter_ns() - start) / 1e6
+        try:
+            self.mark(scenario, iteration)
+            offset = os.fstat(self.s.err.fileno()).st_size
+            start = time.perf_counter_ns()
+            result = action()
+            elapsed = (time.perf_counter_ns() - start) / 1e6
+        finally:
+            if scenario == "references_after_edit" and self.sampler:
+                self.sampler.mark("session")
         end = (os.fstat(self.s.err.fileno()).st_size
                if scenario in ("syntax_diagnostic", "semantic_diagnostic") else None)
         validate(result)  # Do not publish a fast sample for a failed/fallback answer.
@@ -1415,6 +1420,8 @@ class Block:
                     self.restore()  # A definition reply drains the restore's analysis without sleeps.
                     self.measure(kind + "_diagnostic", i, lambda: self.diagnostic(kind),
                                  lambda r: self.validate_diagnostic(kind, r))
+            if self.sampler:
+                self.sampler.mark("session")
             for i in range(count):
                 # The restore's definition waits for the edit's automatic analysis,
                 # which a build with partial analyses makes partial; references then

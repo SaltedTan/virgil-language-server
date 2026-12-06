@@ -615,9 +615,11 @@ starting a process, about 33 µs per pass on the reference host, and that time
 falls inside any timed interval that a pass overlaps. Each observed PID keeps its
 own largest sampled RSS (`max_rss_bytes`) and OS high-water mark (`hwm_bytes`,
 Linux `VmHWM`), overall and for each phase, also after a worker is replaced.
-Phases are scenario names, and warmups share the `warmup` phase. The high-water
-mark covers the process's life up to the phase's last sample. The summary rows
-`server.max_rss_bytes`, `worker.max_rss_bytes`, `server.hwm_bytes`, and
+Phases are scenario names, and warmups share the `warmup` phase.
+For `references_after_edit`, sampling returns to the `session` phase after each
+reply, and restores and error-result setup use that phase.
+The high-water mark covers the process's life up to the phase's last sample.
+The summary rows `server.max_rss_bytes`, `worker.max_rss_bytes`, `server.hwm_bytes`, and
 `worker.hwm_bytes` hold one value per PID and measured phase, so the
 error-result workload has its own `error_analysis` rows.
 
