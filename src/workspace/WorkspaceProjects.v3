@@ -21,6 +21,10 @@ class ProjectContext(config: ProjectRevision, definition: ProjectDefinition) {
 	// event that schedules the context, a request that needs a complete
 	// analysis fails at once with it (LspSemanticDiagnostics.completionFailed).
 	var completionFailure: string;
+	// When (System.ticksMs) the last event scheduled this context, which
+	// clears {completionFailure} too. Idle completion counts from it
+	// (LspSemanticTiming.IDLE_COMPLETION_MS).
+	var scheduledMs: int;
 	var lastUsed: long;
 	def contains(path: string, memberOnly: bool) -> bool {
 		for (s in sources) { if (Strings.equal(path, s.path) && (!memberOnly || s.member)) return true; }

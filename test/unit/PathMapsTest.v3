@@ -247,7 +247,7 @@ def developmentRequest(t: Tester, n: int) {
 // {n} files.
 class CollidingProgramSession(n: int) {
 	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
 	def base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), Strings.format1("project-fixtures/colliding-diagnostics/%d", n));
 	def messages = Vector<HashMap<string, JsonValue>>.new();
 	new() {

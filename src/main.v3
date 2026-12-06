@@ -42,7 +42,10 @@ component VirgilLsp {
 		buf.puts("  --version          Print the server version and pinned Virgil revision.\n");
 		buf.puts("  --help             Print this summary.\n\n");
 		buf.puts("Development commands (unstable):\n");
-		buf.puts("  --stdio also accepts the worker policy options below.\n");
+		buf.puts("  --stdio also accepts the worker policy options below, and:\n");
+		buf.puts("    --idle-completion-ms=<n>\n");
+		buf.puts("                     Complete a project's partial analysis after n ms without\n");
+		buf.put1("                     changes; 0 never does (default %d).\n", LspSemanticTiming.IDLE_COMPLETION_MS);
 		buf.puts("  parse <file.v3>... Parse files with Aeneas and print syntax diagnostics.\n");
 		buf.puts("  analyze [options] <file.v3>...\n");
 		buf.puts("                     Parse and verify the files as one program and print diagnostics.\n");
@@ -79,7 +82,7 @@ component VirgilLsp {
 	}
 	def stdio(args: Array<string>) -> int {
 		var maxPayload = LspFraming.DEFAULT_MAX_PAYLOAD;
-		var limits = AnalysisWorkerLimits.new();
+		var limits = AnalysisWorkerLimits.new(), idleMs = -1;
 		for (arg in args) {
 			if (Strings.startsWith(arg, "--max-message-bytes=")) {
 				var start = "--max-message-bytes=".length, p = Ints.parseDecimal(arg, start);
@@ -98,6 +101,8 @@ component VirgilLsp {
 				if ((limits.timeoutMs = positiveOption(arg, "--worker-timeout-ms=")) < 0) return 2;
 			} else if (Strings.startsWith(arg, "--worker-max-analyses=")) {
 				if ((limits.maxAnalyses = positiveOption(arg, "--worker-max-analyses=")) < 0) return 2;
+			} else if (Strings.startsWith(arg, "--idle-completion-ms=")) {
+				if ((idleMs = decimalOption(arg, "--idle-completion-ms=", 0)) < 0) return 2;
 			} else {
 				Log.error2("unknown option '%s'; run '%s --help'", arg, BuildInfo.NAME);
 				return 2;
@@ -108,6 +113,7 @@ component VirgilLsp {
 		supervisor.warn = Log.warn;
 		supervisor.info = Log.info;
 		var server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+		if (idleMs >= 0) server.idleCompletion(idleMs);
 		server.documents.withReader(System.fileLoad).withBoundedReader(AnalysisSourceFiles.load);
 		server.warnDocumentSync = Log.warn;
 		server.warnProject = Log.warn;
@@ -493,9 +499,14 @@ component VirgilLsp {
 	// Parses the positive decimal value of {arg} after {prefix}. Logs and
 	// returns -1 if it is not one.
 	def positiveOption(arg: string, prefix: string) -> int {
+		return decimalOption(arg, prefix, 1);
+	}
+	// Parses the decimal value of {arg} after {prefix}, at least {min}. Logs
+	// and returns -1 if it is not one.
+	def decimalOption(arg: string, prefix: string, min: int) -> int {
 		var start = prefix.length, p = Ints.parseDecimal(arg, start);
 		// Nine digits keep the value within an int.
-		if (p.0 != arg.length - start || p.0 > 9 || p.1 < 1) {
+		if (p.0 != arg.length - start || p.0 == 0 || p.0 > 9 || p.1 < min) {
 			Log.error1("invalid option '%s'", arg);
 			return -1;
 		}

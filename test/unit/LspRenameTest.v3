@@ -184,7 +184,7 @@ class RenameTestSession {
 		return this;
 	}
 	private def initialize(t: Tester, completionItem: string) {
-		server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+		server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
 		HostOs.ignoreSigpipe();
 		server.sendNotification = receive;
 		var edit = Strings.newMap<JsonValue>(), workspace = Strings.newMap<JsonValue>();

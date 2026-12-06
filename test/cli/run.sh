@@ -139,6 +139,8 @@ expect "help lists format as a command" 0 '^  format \[options\] <file\.v3>\.\.\
 if [ "$JVM" -eq 1 ]; then timeout_ms=30000; else timeout_ms=10000; fi
 expect "help gives the target's default analysis time limit" 0 \
     "^ +Kill an analysis worker after n ms \\(default $timeout_ms\\)\\.$" "" -- --help
+expect "help gives the default idle period" 0 \
+    '^ +changes; 0 never does \(default 2000\)\.$' "" -- --help
 expect "no arguments keeps stdout clean" 2 "" 'Usage: virgil-lsp' --
 expect "unknown argument keeps stdout clean" 2 "" "unknown argument" -- --bogus
 expect "parse clean file" 0 'ok, 2 top-level declarations' "" -- parse "$FIXTURES/syntax/clean.v3"
@@ -1656,6 +1658,19 @@ expect_stdio "stdio rejects a limit too large for the heap" 2 "$TMP/empty" \
     "invalid option '--max-message-bytes=999999999': the supported maximum is 4194304 bytes" -- \
     --max-message-bytes=999999999 < "$TMP/in"
 expect "stdio rejects unknown options" 2 "" "unknown option" -- --stdio --bogus
+# The idle period accepts 0, which turns idle completion off, but nothing
+# negative, empty, or over nine digits.
+{
+    frame "$INITIALIZE"
+    frame "$(request 2 shutdown)"
+    frame "$EXIT"
+} > "$TMP/in"
+{ frame "$INIT_RESULT"; frame '{"jsonrpc":"2.0","id":2,"result":null}'; } > "$TMP/want"
+expect_stdio "stdio accepts an idle period of 0" 0 "$TMP/want" \
+    '^virgil-lsp: Virgil root: ' -- --idle-completion-ms=0 < "$TMP/in"
+expect "stdio rejects a negative idle period" 2 "" "invalid option" -- --stdio --idle-completion-ms=-1
+expect "stdio rejects an empty idle period" 2 "" "invalid option" -- --stdio --idle-completion-ms=
+expect "stdio rejects an idle period over nine digits" 2 "" "invalid option" -- --stdio --idle-completion-ms=1234567890
 fi
 
 if section basics; then
