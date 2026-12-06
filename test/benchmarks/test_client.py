@@ -112,10 +112,10 @@ class ValidationTest(unittest.TestCase):
     def test_references_after_edit_rejects_late_requests(self):
         args, (exe,) = bench.parse_args(["--smoke", "--cpu", "none"])
         for restore_seconds, snapshot_seconds, send_seconds, rejected_ms in (
-                (1.25, 0, 0, None),
-                (2.25, 0, 0, 2250.0),
-                (1.25, 0.125, 0, 1500.0),
-                (1.49, 0, 0.03, 1520.0)):
+                (0.625, 0, 0, None),
+                (1.125, 0, 0, 1125.0),
+                (0.625, 0.0625, 0, 750.0),
+                (0.74, 0, 0.03, 770.0)):
             row = {"build": 0, "project": "small", "samples": [], "processes": []}
             block = bench.Block(exe, self.project, args, row)
             now = 0.0
@@ -169,7 +169,7 @@ class ValidationTest(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "edit-to-request delay") as raised:
                         block.run()
                     scenario, iteration, _, delay, limit = raised.exception.args[0]
-                    self.assertEqual((scenario, iteration, delay, limit), ("references_after_edit", 0, rejected_ms, 1500))
+                    self.assertEqual((scenario, iteration, delay, limit), ("references_after_edit", 0, rejected_ms, 750))
                     self.assertEqual(references_awaited, [])
                     self.assertFalse(any(sample["scenario"] == "references_after_edit" for sample in row["samples"]))
                 self.assertEqual(len(references_sent), 1)

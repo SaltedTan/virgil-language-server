@@ -100,19 +100,20 @@ Once a waiting analysis is made complete, it stays complete until it runs. When 
 
 ### 5. Idle completion
 
-`IDLE_COMPLETION_MS` is 2,000 ms. A context gets a complete analysis when all of these hold:
+`IDLE_COMPLETION_MS` is 1,000 ms. A context gets a complete analysis when all of these hold:
 
 - its retained snapshot is current and partial;
 - no analysis of it waits or runs;
 - no job waits and no other context is due;
-- at least 2,000 ms have passed since the last event that scheduled it;
+- at least 1,000 ms have passed since the last event that scheduled it;
 - it has no completion failure latched for that scheduling event (section 7).
 
 Each partial snapshot that becomes current can trigger at most one idle completion. An evicted context is ineligible while it has no snapshot. A demand analysis that rebuilds a current partial snapshot can make the context eligible again under the same scheduling event (section 7).
 
 Idle completion is an ordinary automatic analysis without a selection, and it isn't urgent. Contexts take turns in `loadedContexts` order, one analysis at a time, so after a configuration change, contexts with no open document complete one by one.
 
-- **Debounce.** An edit's analysis is due 200 ms after the last change (`DEBOUNCE_MS`). A request can make it urgent under section 4, and running work can delay its start. Idle completion waits 2,000 ms from the same event, so the worker is idle for about 1.66 s when a 142 ms partial analysis starts at its debounce deadline and no other work is scheduled. Typing pauses shorter than 2 s never start one. Every change schedules a waiting analysis, partial unless the waiting one is already complete. The wait blocks idle completion until it has run.
+- **Debounce.** An edit's analysis is due 200 ms after the last change (`DEBOUNCE_MS`). A request can make it urgent under section 4, and running work can delay its start. Idle completion waits 1,000 ms from the same event, so the worker is idle for about 0.66 s when a 142 ms partial analysis starts at its debounce deadline and no other work is scheduled. Typing pauses shorter than 1 s never start one. Every change schedules a waiting analysis, partial unless the waiting one is already complete. The wait blocks idle completion until it has run.
+- **Period.** The period was 2,000 ms when this decision was accepted and became 1,000 ms in December 2026. A scratch replay built on `scripts/bench-lsp.py`'s editor session, on the Aeneas sources, edited, waited for the edit's partial analysis, paused, and then timed `references`: after a pause of 1.1 s it took 104 ms instead of 319 ms, and after 1.8 s 1 ms instead of 315 ms. In two recorded LazyVim sessions for each period on a 225-file project with the shipped configuration, complete analyses rose from 73 and 76 to 108 per session and worker time from 37.1 and 37.2 s to 42.1 and 42.5 s, 13 to 14% more. Inlay hint, semantic token, and completion latencies stayed within run-to-run noise, and hints came back after a typing burst in 259 and 260 ms instead of 273 and 277 ms. In the same recorder, a period of 500 ms cost 16% more worker time, and starting as soon as the partial analysis ended cost 25% and made inlay hints slower (median 114 to 141 ms).
 - **Turn-taking.** Idle completion has the lowest priority. Jobs and due or urgent contexts start first, and `jobLast` alternation is unchanged.
 - **Staleness.** An edit during an idle completion waits behind it, at most one complete analysis. The waiting analysis keeps its waiters and runs with the latest inputs, complete if it was made complete under section 4. If the running analysis succeeds, it still becomes the context's snapshot, as any completed automatic analysis does. Its diagnostics are discarded as stale, and the waiting analysis replaces its snapshot on success. If the running analysis fails after the edit has scheduled the context, the newer event's latch stays clear and its waiting analysis is the only follow-up. A failure with no newer event follows section 7.
 - **Worker replacement.** Idle completions count toward the worker's 100-analysis limit and its other limits like any other analysis.

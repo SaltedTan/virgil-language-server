@@ -252,10 +252,10 @@ Each operation starts with a restore, which edits the query document, waits for
 the edit's automatic analysis with a definition request, and inspects the
 snapshot. After the restore, the benchmark sends a second, untimed
 `virgil-lsp/snapshot` request, then times `references` at once, before the idle
-completion of ADR-0021's section 5 could run. The run fails if 1,500 ms or more
+completion of ADR-0021's section 5 could run. The run fails if 750 ms or more
 pass from the start of the restore until the client flushes the timed request,
 including the second snapshot inspection. This leaves a margin before the
-2,000 ms idle period that the edit starts. The sample's `complete_before` field
+1,000 ms idle period that the edit starts. The sample's `complete_before` field
 records whether the second reply reported a complete snapshot. As in the
 navigation inspection, a missing member counts as complete only on a build
 known to predate version 19.

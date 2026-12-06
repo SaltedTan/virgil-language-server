@@ -568,7 +568,7 @@ def location(site):
     return {"uri": (ROOT / site["path"]).as_uri(), "range": site["range"]}
 
 
-REFERENCES_AFTER_EDIT_LIMIT_MS = 1500
+REFERENCES_AFTER_EDIT_LIMIT_MS = 750
 FIRST_SEMANTIC_ORDERS = ("config_first", "source_first")
 
 # --parse-work (#359): one unique anchor in each project's query file and two
