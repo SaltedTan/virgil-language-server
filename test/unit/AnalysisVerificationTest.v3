@@ -16,6 +16,7 @@ def X = [
 	T("AnalysisVerification:literal_constant_case", test_literal_constant_case),
 	T("AnalysisVerification:open_occurrences_match", test_open_occurrences_match),
 	T("AnalysisVerification:query_member_details", test_query_member_details),
+	T("AnalysisVerification:error_limit_elsewhere", test_error_limit_elsewhere),
 	T("AnalysisVerification:steps", test_steps),
 	T("AnalysisVerification:steps_with_errors", test_steps_with_errors),
 	T("AnalysisVerification:steps_for_target", test_steps_for_target),
@@ -202,6 +203,24 @@ def test_query_member_details(t: Tester) {
 	var expected = details(all.membersAt(OPEN, offset, "")), got = details(some.membersAt(OPEN, offset, ""));
 	if (!has(expected, "count: int")) t.fail1("the untyped field's type is not shown:\n%s", expected);
 	assertSame(t, "member details", expected, got);
+}
+// Errors in other files' bodies don't count toward the error limit, so the
+// query file, which a complete verification stops before, is checked and
+// its scope has an answer.
+def test_error_limit_elsewhere(t: Tester) {
+	var bad = StringBuilder.new().puts("component Bad {\n");
+	for (i < 16) bad.put1("\tdef m%d() -> int { return \"x\"; }\n", i);
+	bad.puts("}\n");
+	var text = "def main() {\n\tvar local = 1;\n\tvar y = local;\n}\n", offset = 38; // the second "local"
+	var files = [("bad.v3", bad.toString()), (OPEN, text)];
+	var all = complete(files), some = checking(files);
+	t.assert(all.diagnostics.length >= 15, "the other file reaches the error limit");
+	t.assert(all.scopeAt(OPEN, offset, AnalysisScopeKinds.VALUES, "") == null, "a complete verification stops before the query file");
+	var answer = some.scopeAt(OPEN, offset, AnalysisScopeKinds.VALUES, "");
+	if (answer == null) return t.fail("the query file is not checked");
+	var names = Arrays.map(answer.declarations, fun (d: AnalysisDeclaration) => d.name);
+	t.assert(Arrays.filter(names, Strings.equal("local", _)).length == 1, "the query's local is in scope");
+	assertSame(t, "diagnostics", "", diagnostics(some, null));
 }
 def details(m: AnalysisMemberAnswer) -> string {
 	if (m == null) return "(none)\n";
