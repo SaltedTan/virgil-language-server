@@ -7,6 +7,7 @@
 def T = UnitShards.register;
 def X = [
 	T("AnalysisSupervisor:completes", test_completes),
+	T("AnalysisSupervisor:repeated_path_constructor", test_repeated_path_constructor),
 	T("AnalysisSupervisor:options_per_analysis", test_options_per_analysis),
 	T("AnalysisSupervisor:async_busy_and_cancel", test_async_busy_and_cancel),
 	T("AnalysisSupervisor:crash_keeps_snapshot", test_crash_keeps_snapshot),
@@ -171,6 +172,27 @@ def test_completes(t: Tester) {
 	assertQueries(t, a);
 	assertQueries(t, b);
 	t.asserti(0, b.stats.globalTypesAdded); // a second analysis adds no global types
+}
+
+def test_repeated_path_constructor(t: Tester) {
+	var path = "same.v3", first = "/*\n\tnew \n*/\n";
+	var caller = "caller.v3", text = "component C { def f() => B.new(); }\n";
+	var sources = [AnalysisSource.new(path, first), AnalysisSource.new(path, "class B {\n\tnew() {}\n}\n"),
+		AnalysisSource.new(caller, text)];
+	var s = newSupervisor(AnalysisWorkerLimits.new(), WorkerProcesses.defaultPath()).0;
+	var snapshot = completed(t, s.analyze(sources, [], null, ALL));
+	s.close();
+	if (snapshot == null) return;
+	t.assertz(true, snapshot.verified);
+	var ctor = snapshot.definitionAtOffset(caller, indexOf(text, "new()"));
+	if (ctor == null) return t.fail("missing definition of B.new");
+	t.assertz(true, ctor.kind == AnalysisDeclKind.CONSTRUCTOR);
+	var range = ctor.range, expected = AnalysisCoordinates.new(first).offset(2, 9, false);
+	t.assert_string(path, range.path);
+	t.asserti(2, range.beginLine);
+	t.asserti(9, range.beginColumn);
+	t.asserti(expected, range.beginOffset);
+	t.asserti(expected, range.endOffset);
 }
 
 // The issue #13 reproduction: verification traps on `def x: i32 = 0i;`.

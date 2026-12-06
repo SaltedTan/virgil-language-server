@@ -15,6 +15,8 @@ def X = [
 	T("AnalysisCoordinates:cross_file_binding_offsets", test_cross_file_binding_offsets),
 	T("AnalysisCoordinates:retrospective_binding_offsets", test_retrospective_binding_offsets),
 	T("AnalysisCoordinates:manufactured_name_spans", test_manufactured_name_spans),
+	T("AnalysisCoordinates:manufactured_plain_lines", test_manufactured_plain_lines),
+	T("AnalysisCoordinates:manufactured_after_block_comment", test_manufactured_after_block_comment),
 	T("AnalysisCoordinates:malformed_literal_bound", test_malformed_literal_bound),
 	T("AnalysisCoordinates:no_file", test_no_file),
 	T("AnalysisCoordinates:replay_boundaries", test_replay_boundaries),
@@ -708,6 +710,95 @@ def test_retrospective_binding_offsets(t: Tester) {
 // the source spells there. An index method's "[]" spans its opening bracket,
 // so it is not a token span: as a declaration it keeps that range, but the
 // collector would skip it as a use. A constructor's "new" is spelled in full.
+// A manufactured name is located at the offset that the replay map gives
+// its coordinates, whether the parse's newlines locate it, because only plain
+// bytes and tabs precede it on its line, or a comment, a literal, a block
+// comment that ends on the line, or a column inside a tab's expansion does,
+// or the line is past the file's end, or no newlines were recorded, or they
+// are not where the source has them.
+def test_manufactured_plain_lines(t: Tester) {
+	var path = "plain.v3";
+	var buf = StringBuilder.new().puts("class C {\n  new() { }\n\tnew() { } /* trailing */\n\t \t[x] /* x */ new() { }\n  /* a\n b */ new() { }\n")
+		.puts("  x = \"//\"; y = 'a'; z[0] = 1;\r\n  a.b[c] = d[e]; // f[g]\n  q = 1 * 2 / 3;\n  r = \"\xC3\xA9\"; s[0] = 1;\n");
+	var indent = 520;
+	for (i < indent) buf.putc(' ');
+	var bracket = buf.length, text = buf.puts("[0];").toString();
+	var map = AnalysisCoordinates.new(text), ends = Vector<int>.new(), wrong = Vector<int>.new();
+	for (i < text.length) if (text[i] == '\n') ends.put(i);
+	for (i < ends.length) wrong.put(if(i == 3, ends[i] - 1, ends[i]));
+	var lines = ends.length + 1;
+	var maps = AnalysisSourceMaps.new();
+	maps.add(path, text);
+	maps.addLines(path, text, ends);
+	var before = OrderedStringMaps.added, firstNew = indexOf(text, "new");
+	var nearby = Token.new(path, "new", 2, 3), cold = maps.range(nearby);
+	t.asserti(firstNew, cold.beginOffset);
+	t.asserti(firstNew + 3, cold.endOffset);
+	t.assertl(0L, OrderedStringMaps.added - before);
+	var tabbedNew = indexOf(text, "\tnew") + 1, tabbed = maps.range(Token.new(path, "new", 3, 9));
+	t.asserti(tabbedNew, tabbed.beginOffset);
+	t.asserti(tabbedNew + 3, tabbed.endOffset);
+	t.assertl(0L, OrderedStringMaps.added - before);
+	var token = Token.new(path, "[", lines, indent + 1), distant = maps.range(token);
+	t.assertl(1L, OrderedStringMaps.added - before);
+	t.asserti(bracket, distant.beginOffset);
+	t.asserti(map.offset(lines, indent + 1, false), distant.beginOffset);
+	t.asserti(bracket + 1, distant.endOffset);
+	var replay = maps.map(path);
+	t.asserti(bracket, maps.range(token).beginOffset);
+	var warm = maps.range(nearby);
+	t.asserti(firstNew, warm.beginOffset);
+	t.asserti(firstNew + 3, warm.endOffset);
+	t.assertl(1L, OrderedStringMaps.added - before);
+	t.assert(replay == maps.map(path), "repeated lookup reuses the replay map");
+	for (variant < 3) {
+		for (line = 0; line <= lines + 1; line++) {
+			for (column = 0; column < 40; column++) {
+				var fresh = AnalysisSourceMaps.new();
+				fresh.add(path, text);
+				if (variant == 0) fresh.addLines(path, text, ends);
+				if (variant == 1) fresh.addLines(path, text, wrong);
+				t.asserti(map.offset(line, column, false), fresh.range(Token.new(path, "[", line, column)).beginOffset);
+			}
+		}
+	}
+	var stored = "class C {\n  new() {}\n  def f() {}\n}\n";
+	var replacement = "class C {   new() {}\n  def f() {}\n}\n", replacementEnds = Vector<int>.new();
+	for (i < replacement.length) if (replacement[i] == '\n') replacementEnds.put(i);
+	var other = AnalysisSourceMaps.new();
+	other.add(path, stored);
+	other.addLines(path, replacement, replacementEnds);
+	var ctor = other.range(Token.new(path, "new", 2, 3)), expected = indexOf(stored, "new");
+	t.asserti(expected, ctor.beginOffset);
+	t.asserti(expected + 3, ctor.endOffset);
+}
+
+// A tab on a block comment's closing line occupies one compiler column.
+def test_manufactured_after_block_comment(t: Tester) {
+	var path = "app.v3", gridPath = "grid.v3";
+	var text = "component App { def f(g: Grid) {\n/* begin\n\t end */ g[0] = 0;\n} }\n";
+	var grid = "class Grid { def [i: int] -> int { return i; } def [i: int] = value: int {} }\n";
+	var bracket = indexOf(text, "[0]"), setter = indexOf(grid, "[i: int] =");
+	var ends = Vector<int>.new(), maps = AnalysisSourceMaps.new();
+	for (i < text.length) if (text[i] == '\n') ends.put(i);
+	maps.add(path, text);
+	maps.addLines(path, text, ends);
+	var range = maps.range(Token.new(path, "[", 3, 11));
+	t.asserti(bracket, range.beginOffset);
+	t.asserti(bracket + 1, range.endOffset);
+	t.asserti(AnalysisCoordinates.new(text).offset(3, 11, false), range.beginOffset);
+
+	var r = bindingSnapshot(t, [AnalysisSource.new(gridPath, grid), AnalysisSource.new(path, text)]);
+	if (r.1 == null) return;
+	t.assertz(true, r.0.verified);
+	var decl = r.1.definitionAtOffset(path, bracket);
+	t.assert(decl != null, "index write binds to the setter");
+	if (decl == null) return;
+	t.assert_string(gridPath, decl.range.path);
+	t.asserti(setter, decl.range.beginOffset);
+	t.asserti(setter + 1, decl.range.endOffset);
+}
+
 def test_manufactured_name_spans(t: Tester) {
 	var path = "manufactured.v3", text = "class C {\n/*\t*/ def [x: int] -> int { return x; }\n\tnew() { }\n}\n";
 	var maps = AnalysisSourceMaps.new();

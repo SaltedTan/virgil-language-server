@@ -8,6 +8,8 @@ def T = UnitShards.register;
 def X = [
 	T("AnalysisDisplay:declaration_kinds", test_declaration_kinds),
 	T("AnalysisDisplay:numbered_file_declarations", test_numbered_file_declarations),
+	T("AnalysisDisplay:declaration_key_hash", test_declaration_key_hash),
+	T("AnalysisDisplay:grid_declarations", test_grid_declarations),
 	T("AnalysisDisplay:generic_use_sites", test_generic_use_sites),
 	T("AnalysisDisplay:generic_call_signatures", test_generic_call_signatures),
 	T("AnalysisDisplay:closure_parameter_depth", test_closure_parameter_depth),
@@ -56,6 +58,48 @@ class DeclarationKeyComparisons {
 		count++;
 		return AnalysisDeclarationKeys.equal(a, b);
 	}
+}
+
+// A program's declaration keys hash as AnalysisDeclarationKeys.hash does,
+// which the encoder's declaration table relies on, whether the path's hash
+// is kept or not: paths alternate among more files than it keeps, a path
+// can be a different array with the same bytes, and a token can have none.
+def test_declaration_key_hash(t: Tester) {
+	var keys = AnalysisDeclarationKeyHash.new(), paths = Array<string>.new(20);
+	for (i < paths.length) paths[i] = Strings.format1("dir/file%d.v3", i % 13);
+	var kinds = [AnalysisDeclKind.CLASS, AnalysisDeclKind.FIELD, AnalysisDeclKind.LOCAL];
+	for (key in [(Token.new(paths[0], "x", 1, 1), AnalysisDeclKind.FIELD),
+			(Token.new(paths[1], "x", 1, 1), AnalysisDeclKind.FIELD),
+			(Token.new(paths[0], "y", 4, 7), AnalysisDeclKind.FIELD)]) {
+		t.asserti(AnalysisDeclarationKeys.hash(key), keys.hash(key));
+	}
+	for (round < 3) {
+		for (i < 400) {
+			var path = paths[(i * 7 + round) % paths.length];
+			var key = (Token.new(if(i % 37 == 0, null, path), "x", 1 + i % 50, 1 + i % 9), kinds[i % 3]);
+			t.asserti(AnalysisDeclarationKeys.hash(key), keys.hash(key));
+		}
+	}
+	var r = AnalysisRange.new("dir/file3.v3", 12, 5, 12, 6, 100, 101);
+	var key = (Token.new(Arrays.dup(r.path), "x", 12, 5), AnalysisDeclKind.METHOD);
+	t.asserti(int.view(AnalysisTables.hashPosition(r.path, r.beginLine, r.beginColumn, AnalysisDeclKind.METHOD.tag)), keys.hash(key));
+}
+
+// Declarations at every line and column of a grid in one file, of two
+// kinds, which share the path's hash, spread as well as numbered files do.
+def test_grid_declarations(t: Tester) {
+	var comparisons = DeclarationKeyComparisons.new();
+	var map = AnalysisIndexMap<(Token, AnalysisDeclKind)>.new(AnalysisDeclarationKeyHash.new().hash, comparisons.equal);
+	var tokens = Vector<Token>.new();
+	for (line = 1; line <= 100; line++) {
+		for (column = 1; column <= 50; column++) tokens.put(Token.new("grid.v3", "x", line, column));
+	}
+	for (i < tokens.length) {
+		t.asserti(2 * i, map.add((tokens[i], AnalysisDeclKind.FIELD)));
+		t.asserti(2 * i + 1, map.add((tokens[i], AnalysisDeclKind.PARAMETER)));
+	}
+	for (i < tokens.length) t.asserti(2 * i + 1, map.find((tokens[i], AnalysisDeclKind.PARAMETER)));
+	t.assert(comparisons.count < tokens.length * 20, "a file's positions require linear key comparisons");
 }
 
 def test_numbered_file_declarations(t: Tester) {

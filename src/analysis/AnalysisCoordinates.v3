@@ -356,12 +356,25 @@ class AnalysisSourceCoordinates {
 // holds source bytes this way. Paths key ordered maps, as in
 // {AnalysisSourceCoordinates}.
 class AnalysisSourceMaps {
+	private def MAX_PLAIN_COLUMN = 512;
 	private def inputs = OrderedStringMap<Array<byte>>.new();
 	private def maps = OrderedStringMap<AnalysisCoordinates>.new();
+	// The parse's lines (see addLines). A null entry reserves a repeated path.
+	private def lineEnds = OrderedStringMap<Vector<int>>.new();
 
 	// A missing capture is empty source, as in AeneasAdapter.analyzeProgram.
 	def add(path: string, input: Array<byte>) {
-		if (path != null) inputs.add(path, if(input == null, Array<byte>.new(0), input));
+		if (path == null) return;
+		if (!inputs.add(path, if(input == null, Array<byte>.new(0), input))) lineEnds[path] = null;
+	}
+	// Records the offsets of the newlines of {path}, whose source is {input},
+	// that a parse without errors recorded ({ends}), if {input} is the source
+	// kept for {path}. Without errors, the parse skipped every newline as
+	// whitespace or in a comment, since no token can hold one, and recorded
+	// it, so that line {n} starts after the newline at {ends[n - 2]}, as in
+	// the replay map.
+	def addLines(path: string, input: Array<byte>, ends: Vector<int>) {
+		if (path != null && ends != null && inputs[path] == input) lineEnds.add(path, ends);
 	}
 	// The replay map of {path}, or null if it has no source.
 	def map(path: string) -> AnalysisCoordinates {
@@ -390,15 +403,60 @@ class AnalysisSourceMaps {
 			begin = AnalysisCapturedToken.!(token).offset;
 			end = begin + image.length;
 		} else {
-			var map = map(token.fileName);
-			if (map != null) {
-				var input = inputs[token.fileName];
+			var path = token.fileName, input = if(path != null, inputs[path]);
+			if (input != null) {
 				var length = if(image.length > 0 && image[0] == '[', 1, image.length);
-				begin = end = map.offset(line, column, false);
+				var replay = maps[path];
+				if (replay != null) begin = replay.offset(line, column, false);
+				else {
+					begin = plainOffset(path, input, line, column);
+					if (begin < 0) begin = map(path).offset(line, column, false);
+				}
+				end = begin;
 				while (end - begin < length && end < input.length && input[end] == image[end - begin]) end++;
 			}
 		}
 		return AnalysisRange.new(token.fileName, line, column, line, column + image.length, begin, end);
+	}
+	// The offset of {line} and {column} in {path}'s {input}, as the replay map
+	// gives it, if the parse's newlines are known (addLines), the column is at
+	// most MAX_PLAIN_COLUMN, and only plain bytes and tabs precede it on its
+	// line. Otherwise returns -1. Plain bytes are printable ASCII other than
+	// quotes, slashes or stars. Each advances one column, and a tab advances
+	// to the next tab stop. A tab inside a block comment advances one column,
+	// so a tabbed walk also rejects a terminator before the furthest possible
+	// token offset. The compiler's tokens in the Aeneas sources, a constructor's
+	// "new" and an index operation's bracket, are almost all found this way,
+	// so that no map is built for them: maps of 143 of the 208 files took 8 ms,
+	// 8% of collecting their occurrences.
+	private def plainOffset(path: string, input: Array<byte>, line: int, column: int) -> int {
+		if (column > MAX_PLAIN_COLUMN) return -1;
+		var ends = lineEnds[path];
+		if (ends == null || line < 1 || line - 2 >= ends.length) return -1;
+		var start = 0;
+		if (line > 1) {
+			var newline = ends[line - 2];
+			if (u32.view(newline) >= u32.view(input.length) || input[newline] != '\n') return -1;
+			start = newline + 1;
+		}
+		var i = start, expandedTab = false;
+		for (c = 1; c != column; i++) {
+			if (c > column || i >= input.length) return -1;
+			var b = input[i];
+			if (b == '\t') {
+				c = 1 + ((c + 8) / 8) * 8;
+				expandedTab = true;
+			} else if (b < ' ' || b >= 127 || b == '\"' || b == '\'' || b == '/' || b == '*') return -1;
+			else c++;
+		}
+		if (i >= input.length) return -1;
+		if (expandedTab) {
+			var end = start + Ints.min(column - 1, input.length - start);
+			for (j = i; j + 1 < end && input[j] != '\n'; j++) {
+				if (input[j] == '*' && input[j + 1] == '/') return -1;
+			}
+		}
+		return i;
 	}
 	// The source of {path}, or null if it has none.
 	def input(path: string) -> Array<byte> {

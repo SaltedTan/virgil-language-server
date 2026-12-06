@@ -29,6 +29,7 @@ def X = [
 	T("AnalysisTables:without_times", test_without_times),
 	T("AnalysisTables:random_words", test_random_words),
 	T("AnalysisTables:sort_prefix", test_sort_prefix),
+	T("AnalysisTables:sort_prefix_runs", test_sort_prefix_runs),
 	()
 ];
 // The key that tests run with, bytes 0 to 15, as in SipHash's test vectors.
@@ -523,4 +524,34 @@ def test_sort_prefix(t: Tester) {
 		t.assert(sorted != buffer, "sortPrefix returns a new array");
 	}
 	t.asserti(0, AnalysisTables.sortPrefix<int>(null, 0, before).length);
+}
+// sortPrefix merges the runs already in order, as a collector's uses mostly
+// are. Every count of runs, odd or even, of every length, with ties within
+// and across runs, a sorted prefix, and a descending one give sort's
+// stable order.
+def test_sort_prefix_runs(t: Tester) {
+	var before = fun (a: int, b: int) => (a >> 16) < (b >> 16);
+	for (runs = 1; runs < 12; runs++) {
+		for (length = 1; length < 9; length++) {
+			// Each run ascends by halves, so keys repeat within it, and starts
+			// lower than the last ended, so keys repeat across runs too.
+			var n = runs * length, buffer = Array<int>.new(n + 3), copy = Array<int>.new(n);
+			for (i < buffer.length) {
+				var run = i / length, step = i % length;
+				buffer[i] = if(i < n, ((((runs - run) * 3 + step) / 2) << 16) | i, -1);
+			}
+			for (i < n) copy[i] = buffer[i];
+			var expected = AnalysisTables.sort(copy, before), sorted = AnalysisTables.sortPrefix(buffer, n, before);
+			var same = sorted.length == n;
+			for (i < n) if (same && sorted[i] != expected[i]) same = false;
+			t.assert(same, "sortPrefix merges runs in sort's stable order");
+		}
+	}
+	var descending = Array<int>.new(40);
+	for (i < descending.length) descending[i] = ((40 - i) / 3) << 16 | i;
+	var copy = Arrays.dup(descending);
+	var expected = AnalysisTables.sort(copy, before), sorted = AnalysisTables.sortPrefix(descending, 40, before);
+	var same = true;
+	for (i < 40) if (sorted[i] != expected[i]) same = false;
+	t.assert(same, "sortPrefix sorts runs of one");
 }

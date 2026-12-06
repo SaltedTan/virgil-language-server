@@ -379,25 +379,40 @@ component AnalysisTables {
 	}
 	// Sorts the first {n} elements of {a} as sort does, into a new array of
 	// length {n}, and returns it. It merges through {a} itself, which it
-	// leaves in no particular order, so the result is all it allocates: a
-	// collector's shared buffer (AnalysisCollectorBuffers) need not be copied
-	// out before it is sorted.
+	// leaves in no particular order, so the result is all it allocates, with
+	// the ends of {a}'s sorted runs if there are more than one: a collector's
+	// shared buffer (AnalysisCollectorBuffers) need not be copied out before
+	// it is sorted. A collector's uses are mostly in order already, in a few
+	// runs for each file (the Aeneas sources' 192,000 in 2,300), so it
+	// merges those runs, as a natural merge sort does, rather than runs of
+	// one: that took a third of the passes, and a sorted prefix takes one
+	// pass. Like sort, it is stable, so the result is the same.
 	def sortPrefix<T>(a: Array<T>, n: int, before: (T, T) -> bool) -> Array<T> {
 		var result = Array<T>.new(n);
-		if (n < 2) {
-			if (n == 1) result[0] = a[0];
+		var runs = 1;
+		for (k = 1; k < n; k++) if (before(a[k], a[k - 1])) runs++;
+		if (runs == 1) {
+			for (k < n) result[k] = a[k];
 			return result;
 		}
+		// The end of each run, which each pass of merges halves.
+		var ends = Array<int>.new(runs), r = 0;
+		for (k = 1; k < n; k++) if (before(a[k], a[k - 1])) ends[r++] = k;
+		ends[r] = n;
 		var src = a, dst = result;
-		for (width = 1; width < n; width = 2 * width) {
-			for (low = 0; low < n; low += 2 * width) {
-				var middle = Ints.min(low + width, n), high = Ints.min(low + 2 * width, n);
-				var i = low, j = middle;
+		while (runs > 1) {
+			var low = 0, merged = 0;
+			for (i = 0; i < runs; i += 2) {
+				var middle = ends[i], high = if(i + 1 < runs, ends[i + 1], middle);
+				var x = low, y = middle;
 				for (k = low; k < high; k++) {
-					if (j >= high || (i < middle && !before(src[j], src[i]))) dst[k] = src[i++];
-					else dst[k] = src[j++];
+					if (y >= high || (x < middle && !before(src[y], src[x]))) dst[k] = src[x++];
+					else dst[k] = src[y++];
 				}
+				ends[merged++] = high;
+				low = high;
 			}
+			runs = merged;
 			var t = src;
 			src = dst;
 			dst = t;
@@ -455,12 +470,31 @@ component AnalysisTables {
 		return int.view(sipHash(bytes, length, 0, 0));
 	}
 	// The hash of a position in {path}, which may be null: a line, a column,
-	// and a small tag, such as a declaration kind's. The three share the
-	// prefix word, which keeps them apart for any line below 2^24 and tag
-	// below 256, beyond a supported source's size.
+	// and a small tag, such as a declaration kind's. It is the hash of two
+	// words, {path}'s hash (hashPath) and the position, so that a caller that
+	// looks up many positions in one path can hash the path once
+	// (positionIn). The line, column, and tag share the second word, which
+	// keeps them apart for any line below 2^24 and tag below 256, beyond a
+	// supported source's size.
 	def hashPosition(path: string, line: int, column: int, tag: int) -> u64 {
-		var prefix = (u64.view(line) << 40) ^ (u64.view(u32.view(column)) << 8) ^ u64.view(tag);
-		return hashBytes(path, if(path != null, path.length), prefix);
+		return positionIn(hashPath(path), line, column, tag);
+	}
+	// The hash of {path}, which may be null, for positionIn.
+	def hashPath(path: string) -> u64 {
+		return hashBytes(path, if(path != null, path.length), 0);
+	}
+	// hashPosition, given its path's hash {pathHash} from hashPath: the
+	// simple tabulation hash of the eight bytes of the position's word, from
+	// eight more tables like hashInt's, xored with the path's SipHash, which
+	// acts as a ninth character (see hashInt). A SipHash of the two words
+	// took 6% of collecting the Aeneas sources' occurrences.
+	def positionIn(pathHash: u64, line: int, column: int, tag: int) -> u64 {
+		var w = (u64.view(line) << 40) ^ (u64.view(u32.view(column)) << 8) ^ u64.view(tag), t = tables;
+		var h = t[1024 + int.view(w & 0xFF)] ^ t[1280 + int.view((w >> 8) & 0xFF)]
+			^ t[1536 + int.view((w >> 16) & 0xFF)] ^ t[1792 + int.view((w >> 24) & 0xFF)]
+			^ t[2048 + int.view((w >> 32) & 0xFF)] ^ t[2304 + int.view((w >> 40) & 0xFF)]
+			^ t[2560 + int.view((w >> 48) & 0xFF)] ^ t[2816 + int.view(w >> 56)];
+		return pathHash ^ h;
 	}
 	// Negative, zero, or positive as {a} is before, equal to, or after {b}
 	// in byte order.
@@ -481,9 +515,10 @@ component AnalysisTables {
 	var probes: long;
 	private var key0 = 0x0706050403020100ul;
 	private var key1 = 0x0F0E0D0C0B0A0908ul;
-	// hashInt's tables, filled from the key. The program is built with them
-	// filled from the fixed key, so they take no heap.
-	private def tables = fill(Array<u32>.new(1024));
+	// hashInt's four tables, then positionIn's eight, filled from the key.
+	// The program is built with them filled from the fixed key, so they take
+	// no heap.
+	private def tables = fill(Array<u32>.new(3072));
 	private def fill(t: Array<u32>) -> Array<u32> {
 		for (i < t.length) t[i] = u32.view(hashBytes(null, 0, u64.view(i)));
 		return t;
