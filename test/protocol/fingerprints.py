@@ -98,8 +98,7 @@ def publication_case(exe, work, mode):
     c.write_text(C)
     (root / '.virgil-lsp.json').write_text(json.dumps({'version': 1, 'projects': [
         {'name': 'p', 'sources': ['A.v3', 'dep/B.v3', 'C.v3']}]}))
-    # Idle completion off: a complete analysis after 2 s without changes would
-    # add a generation that completed() could take for the one it waits for.
+    # Turn off idle completion so completed() waits for the expected generation.
     s = Session(exe, '--idle-completion-ms=0')
     paused = None
     observed = {}

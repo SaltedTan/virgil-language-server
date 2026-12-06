@@ -38,7 +38,7 @@ component LspSemanticTiming {
 	// A context whose snapshot is current and partial gets one complete
 	// analysis, an idle completion, once this long has passed since the last
 	// event that scheduled it and nothing else waits to start (ADR-0021).
-	def IDLE_COMPLETION_MS = 2000;
+	def IDLE_COMPLETION_MS = 1000;
 }
 
 // Automatic whole-program analysis of configured projects and publication of
