@@ -866,7 +866,7 @@ class ResourceTest(unittest.TestCase):
         clock = iter(range(100))
         return bench.ResourceSampler(1, read=lambda: reads.pop(0), clock=lambda: next(clock))
 
-    def test_references_after_edit_rss_excludes_untimed_work(self):
+    def test_references_after_edit_samples_reply_between_polls(self):
         project = json.loads(bench.corpus.MANIFEST.read_text())["projects"]["small"]
         args, (exe,) = bench.parse_args(["--error-result", "--project", "aeneas", "--cpu", "none",
                                        "--warmups", "1", "--operations", "2"])
@@ -894,9 +894,12 @@ class ResourceTest(unittest.TestCase):
             return {"complete": restores <= diagnostic_restores, "generation": 1}
 
         def request(method, params=None):
+            nonlocal rss, hwm
             if method == "textDocument/references":
-                if restores > diagnostic_restores:
-                    observe(50 if restores == diagnostic_restores + 1 else 100)
+                iteration = restores - diagnostic_restores - 1
+                if iteration >= 0:
+                    rss = (50, 100, 300)[iteration]
+                    hwm = max(hwm, rss)
                 return list(map(bench.location, project["references"]))
             if method == "textDocument/hover":
                 return {"contents": {"kind": "plaintext", "value": project["hover_prefix"]},
@@ -919,14 +922,14 @@ class ResourceTest(unittest.TestCase):
             block.run()
 
         summary = {(entry["scenario"], entry["metric"]): entry["max"] for entry in bench.summaries([row])}
-        self.assertEqual(summary["references_after_edit", "worker.max_rss_bytes"], 100)
-        self.assertEqual(summary["references_after_edit", "worker.hwm_bytes"], 250)
+        self.assertEqual(summary["references_after_edit", "worker.max_rss_bytes"], 300)
+        self.assertEqual(summary["references_after_edit", "worker.hwm_bytes"], 300)
         worker, = row["processes"][-1]["resource_summary"]["processes"]
         peaks = {phase: values["max_rss_bytes"] for phase, values in worker["phases"].items()}
         self.assertEqual(peaks["session"], 400)
         self.assertEqual(peaks["semantic_diagnostic"], 10)
         self.assertEqual(peaks["warmup"], 50)
-        self.assertEqual(peaks["references_after_edit"], 100)
+        self.assertEqual(worker["phases"]["references_after_edit"]["samples"], 2 * args.operations)
         self.assertEqual(peaks["error_analysis"], 10)
 
     def test_replacement_keeps_each_pid_and_never_sums_separate_maxima(self):

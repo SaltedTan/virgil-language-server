@@ -773,6 +773,7 @@ class Block:
             elapsed = (time.perf_counter_ns() - start) / 1e6
         finally:
             if scenario == "references_after_edit" and self.sampler:
+                self.sampler.sample()
                 self.sampler.mark("session")
         end = (os.fstat(self.s.err.fileno()).st_size
                if scenario in ("syntax_diagnostic", "semantic_diagnostic") else None)
