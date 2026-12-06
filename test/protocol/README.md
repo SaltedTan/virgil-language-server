@@ -60,12 +60,13 @@ hints after the edit are those the client already has, and no analysis runs
 afterwards.
 Automatic analyses have no completion signal, so it waits until the latest
 snapshot's generation hasn't changed for four seconds. `EVICTED_SNAPSHOT_QUIET`
-can set a finite interval greater than the two-second idle period. Every
-receive has a deadline. The open documents' analyses are partial, and each
+can set a finite interval greater than two seconds. Every receive has a
+deadline. The open documents' analyses are partial, and each
 partial snapshot gets one
-[idle completion](../../docs/architecture.md#semantic-diagnostics) two seconds
-after the change that scheduled it, so the quiet period follows those
-completions, including one that a request rearms by rebuilding an evicted
+[idle completion](../../docs/architecture.md#semantic-diagnostics) after the
+server's default 1,000 ms idle period, measured from the change that scheduled
+it. The harness's quiet period allows time for those completions, including
+one that a request rearms by rebuilding an evicted
 project's partial snapshot. A project left evicted does no further work. On
 `ced30385`, before the fix, the compiler's hover and definition answer null
 and its semantic tokens fail with `ContentModified`.

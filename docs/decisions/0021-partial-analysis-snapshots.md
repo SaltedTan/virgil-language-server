@@ -100,19 +100,20 @@ Once a waiting analysis is made complete, it stays complete until it runs. When 
 
 ### 5. Idle completion
 
-`IDLE_COMPLETION_MS` is 2,000 ms. A context gets a complete analysis when all of these hold:
+`IDLE_COMPLETION_MS` is 1,000 ms. A context gets a complete analysis when all of these hold:
 
 - its retained snapshot is current and partial;
 - no analysis of it waits or runs;
 - no job waits and no other context is due;
-- at least 2,000 ms have passed since the last event that scheduled it;
+- at least 1,000 ms have passed since the last event that scheduled it;
 - it has no completion failure latched for that scheduling event (section 7).
 
 Each partial snapshot that becomes current can trigger at most one idle completion. An evicted context is ineligible while it has no snapshot. A demand analysis that rebuilds a current partial snapshot can make the context eligible again under the same scheduling event (section 7).
 
 Idle completion is an ordinary automatic analysis without a selection, and it isn't urgent. Contexts take turns in `loadedContexts` order, one analysis at a time, so after a configuration change, contexts with no open document complete one by one.
 
-- **Debounce.** An edit's analysis is due 200 ms after the last change (`DEBOUNCE_MS`). A request can make it urgent under section 4, and running work can delay its start. Idle completion waits 2,000 ms from the same event, so the worker is idle for about 1.66 s when a 142 ms partial analysis starts at its debounce deadline and no other work is scheduled. Typing pauses shorter than 2 s never start one. Every change schedules a waiting analysis, partial unless the waiting one is already complete. The wait blocks idle completion until it has run.
+- **Debounce.** An edit's analysis is due 200 ms after the last change (`DEBOUNCE_MS`). A request can make it urgent under section 4, and running work can delay its start. Idle completion waits 1,000 ms from the same event, so the worker is idle for about 0.66 s when a 142 ms partial analysis starts at its debounce deadline and no other work is scheduled. Typing pauses shorter than 1 s never start one. Every change schedules a waiting analysis, partial unless the waiting one is already complete. The wait blocks idle completion until it has run.
+- **Period.** The period was 2,000 ms when this decision was accepted and became 1,000 ms in December 2026. A scratch replay built on `scripts/bench-lsp.py`'s editor session, on the Aeneas sources, edited, waited for the edit's partial analysis, paused, and then timed `references`: after a pause of 1.1 s it took 104 ms instead of 319 ms, and after 1.8 s 1 ms instead of 315 ms. In two recorded LazyVim sessions for each period on a 225-file project with the shipped configuration, complete analyses rose from 73 and 76 to 108 per session and worker time from 37.1 and 37.2 s to 42.1 and 42.5 s, 13 to 14% more. Inlay hint, semantic token, and completion latencies stayed within run-to-run noise, and hints came back after a typing burst in 259 and 260 ms instead of 273 and 277 ms. In the same recorder, a period of 500 ms cost 16% more worker time, and starting as soon as the partial analysis ended cost 25% and made inlay hints slower (median 114 to 141 ms).
 - **Turn-taking.** Idle completion has the lowest priority. Jobs and due or urgent contexts start first, and `jobLast` alternation is unchanged.
 - **Staleness.** An edit during an idle completion waits behind it, at most one complete analysis. The waiting analysis keeps its waiters and runs with the latest inputs, complete if it was made complete under section 4. If the running analysis succeeds, it still becomes the context's snapshot, as any completed automatic analysis does. Its diagnostics are discarded as stale, and the waiting analysis replaces its snapshot on success. If the running analysis fails after the edit has scheduled the context, the newer event's latch stays clear and its waiting analysis is the only follow-up. A failure with no newer event follows section 7.
 - **Worker replacement.** Idle completions count toward the worker's 100-analysis limit and its other limits like any other analysis.
@@ -147,7 +148,7 @@ Changing a budget's number is the maintainer's decision.
 `scripts/bench-lsp.py` changes in three ways:
 
 - **Navigation.** The benchmark opens only the query document. On builds that support selections, the first automatic analysis, which the configuration's `definition` waits for, is partial on fixtures with more than one file. Before the measured loop of `definition`, `hover`, `references`, `prepareRename`, and `rename`, one unmeasured `references` request ensures a complete analysis. The `snapshot()` precondition before each measured request requires `complete: true`. It accepts a missing member only on a build known to predate protocol version 19, whose snapshots are all complete. Use the build's `AnalysisWire.PROTOCOL_VERSION` from its sources or metadata generated from those sources to establish that independently of the reply. Nothing in the loop replaces the snapshot. A rename's preflight and completion analyses are temporary, so every measured request sees a complete snapshot.
-- **Diagnostics and the editor session.** `syntax_diagnostic`, `semantic_diagnostic`, and `editor_session` keep their sequencing: `restore()`, then the measured edit or typing, with no pause of 2 s. Their samples record `complete_analyses`, the complete automatic analyses during the operation, so that an idle completion inside a measurement is visible.
+- **Diagnostics and the editor session.** `syntax_diagnostic`, `semantic_diagnostic`, and `editor_session` keep their sequencing: `restore()`, then the measured edit or typing, with no pause of 1,000 ms. Their samples record `complete_analyses`, the complete automatic analyses during the operation, so that an idle completion inside a measurement is visible.
 - **New scenario: `references_after_edit`.** Each operation runs `restore()`: an edit followed by `definition`, which waits for the edit's analysis. It then measures `references` at once. Under `--require-probes`, a selection-aware build must show exactly one automatic analysis transaction in total during the measured request, and that analysis must be complete. A build known to predate version 19 must show no transactions, since its `restore()` already left a complete snapshot. This proposes a new budget row for each fixture, with targets set from its first capture.
 
 ## Consequences
@@ -171,7 +172,7 @@ Changing a budget's number is the maintainer's decision.
 
 ## Alternatives considered
 
-- **Complete the snapshot after every debounce.** A complete analysis would start as soon as each partial one ended. A keystroke within its length, which at 10 keys a second is the next one, would wait for it, giving back the gain. The 2 s idle period starts one only when the user has stopped.
+- **Complete the snapshot after every debounce.** A complete analysis would start as soon as each partial one ended. A keystroke within its length, which at 10 keys a second is the next one, would wait for it, giving back the gain. The 1,000 ms idle period defers completion until the project has been quiet.
 - **Collect only the changed document.** Another open document, such as a split view or the file a definition opened, would lack data in every snapshot. Its hover, highlights, hints, and tokens would wait for a complete analysis. Each analysis would also change which open documents have data, and refresh comparisons would ask clients for tokens and hints that the next request couldn't serve without waiting.
 - **Keep the verified program in the worker and answer a follow-up request for the remaining occurrences.** [ADR-0004](0004-analysis-worker-process.md#alternatives-considered) rejected a long-lived program because a crash or replacement loses it. The worker's heap also rules it out:
   - The Aeneas sources' program needs 80 to 100 MB of live heap ([ADR-0004 measurements](0004-analysis-worker-process.md#measurements)). Kept across requests, it would exceed the live-heap limit of an eighth of the heap (48 MB) and retire the worker after every analysis.

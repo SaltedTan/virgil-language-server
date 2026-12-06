@@ -140,7 +140,7 @@ if [ "$JVM" -eq 1 ]; then timeout_ms=30000; else timeout_ms=10000; fi
 expect "help gives the target's default analysis time limit" 0 \
     "^ +Kill an analysis worker after n ms \\(default $timeout_ms\\)\\.$" "" -- --help
 expect "help gives the default idle period" 0 \
-    '^ +changes; 0 never does \(default 2000\)\.$' "" -- --help
+    '^ +changes; 0 never does \(default 1000\)\.$' "" -- --help
 expect "no arguments keeps stdout clean" 2 "" 'Usage: virgil-lsp' --
 expect "unknown argument keeps stdout clean" 2 "" "unknown argument" -- --bogus
 expect "parse clean file" 0 'ok, 2 top-level declarations' "" -- parse "$FIXTURES/syntax/clean.v3"
