@@ -475,7 +475,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	}
 	// Latches {reason} for {ctx} until the next event schedules it
 	// (ProjectContext.completionFailure). If {ctx} then has no current
-	// snapshot, freed by admission or stale, it schedules one ordinary partial
+	// snapshot, never analyzed, freed by admission, or stale, it schedules one
+	// ordinary partial
 	// analysis at once, which publishes diagnostics and gives the open
 	// documents their data, and leaves the latch set. That recovery isn't a
 	// completion, so nothing follows if it fails.
