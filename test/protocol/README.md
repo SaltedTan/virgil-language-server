@@ -60,7 +60,12 @@ hints after the edit are those the client already has, and no analysis runs
 afterwards.
 Automatic analyses have no completion signal, so it waits until the latest
 snapshot's generation hasn't changed for four seconds
-(`EVICTED_SNAPSHOT_QUIET` changes that); every receive has a deadline. On
+(`EVICTED_SNAPSHOT_QUIET` changes that); every receive has a deadline. The
+open documents' analyses are partial, and each partial snapshot gets one
+[idle completion](../../docs/architecture.md#semantic-diagnostics) two seconds
+after the change that scheduled it, so the quiet period follows those
+completions, including one that a request rearms by rebuilding an evicted
+project's partial snapshot. A project left evicted does no further work. On
 `ced30385`, before the fix, the compiler's hover and definition answer null
 and its semantic tokens fail with `ContentModified`.
 
