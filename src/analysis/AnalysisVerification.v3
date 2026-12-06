@@ -129,22 +129,31 @@ class AnalysisVerifyScope(v: Verifier, queryPath: string) {
 		}
 	}
 	// Gives each of {d}'s fields declared without a type, and each of its
-	// "=>" methods, its type, as MethodEnv.inferMemberType and
-	// typeCheckVstCompound would.
+	// "=>" methods, its type, as typeCheckVstCompound would.
 	private def inferSignatures(d: VstCompound) {
-		var file = d.verifier.file;
 		for (l = d.members; l != null; l = l.tail) {
 			match (l.head) {
-				x: VstField => if (x.vtype == null && x.init != null) {
-					var tc = TypeChecker.new(v.ERROR, file);
-					var env = tc.enterCompound(d, true, VarEnvironment.new());
+				x: VstNew => inferFields(d, x);
+				x: VstMethod => inferMethod(x);
+			}
+		}
+	}
+	private def inferFields(d: VstCompound, constructor: VstNew) {
+		var tc: TypeChecker, env: MethodEnv;
+		for (l = d.members; l != null; l = l.tail) {
+			match (l.head) {
+				x: VstField => if (x.tref == null && x.vtype == null && x.init != null) {
+					if (tc == null) {
+						tc = TypeChecker.new(v.ERROR, d.verifier.file);
+						var vars = VarEnvironment.new();
+						env = if(VstComponent.?(d), tc.enterMethod(constructor, vars), tc.enterCompound(d, true, vars));
+					}
 					x.initEnv = env;
 					env.initField = x;
 					env.initOrder = x.initOrder;
 					x.vtype = tc.inferClosedType(x.init);
 					x.initEnv = null;
 				}
-				x: VstMethod => inferMethod(x);
 			}
 		}
 	}

@@ -18,6 +18,7 @@ def X = [
 	T("AnalysisVerification:query_member_details", test_query_member_details),
 	T("AnalysisVerification:error_limit_elsewhere", test_error_limit_elsewhere),
 	T("AnalysisVerification:steps", test_steps),
+	T("AnalysisVerification:open_variant_tags", test_open_variant_tags),
 	T("AnalysisVerification:steps_with_errors", test_steps_with_errors),
 	T("AnalysisVerification:steps_for_target", test_steps_for_target),
 	T("AnalysisVerification:field_redefinitions", test_field_redefinitions),
@@ -194,15 +195,26 @@ def test_query_member_details(t: Tester) {
 		"\tdef twice() => count * 2;",
 		"\tdef label() => \"p\";",
 		"\tdef typed() -> bool { return true; }",
+		"}",
+		"component Lib {",
+		"\tdef read() => copy;",
+		"\tdef value: int = 7;",
+		"\tdef copy = this.value;",
 		"}"
 	]));
-	// Only "typed" is used, so nothing else infers the other members.
-	var text = "def main(p: P) {\n\tvar x = p.typed();\n}\n", offset = 28; // just past "p."
-	var files = [(OPEN, text), lib];
+	var p = "def main(p: P) {\n\tvar x = p.";
+	var libUse = Arrays.concat(p, "typed();\n\tvar y = Lib.");
+	var text = Arrays.concat(libUse, "value;\n}\n");
+	var files = [lib, (OPEN, text)];
 	var all = complete(files), some = checking(files);
-	var expected = details(all.membersAt(OPEN, offset, "")), got = details(some.membersAt(OPEN, offset, ""));
-	if (!has(expected, "count: int")) t.fail1("the untyped field's type is not shown:\n%s", expected);
-	assertSame(t, "member details", expected, got);
+	assertSame(t, "full diagnostics", "", diagnostics(all, null));
+	for (query in [(p.length, ["count: int", "twice() -> int"]),
+			(libUse.length, ["copy: int", "read() -> int"])]) {
+		var expected = details(all.membersAt(OPEN, query.0, "")), got = details(some.membersAt(OPEN, query.0, ""));
+		for (detail in query.1) if (!has(expected, detail)) t.fail2("missing %s in member details:\n%s", detail, expected);
+		assertSame(t, "member details", expected, got);
+	}
+	assertSame(t, "query diagnostics", "", diagnostics(some, null));
 }
 // Errors in other files' bodies don't count toward the error limit, so the
 // query file, which a complete verification stops before, is checked and
@@ -447,24 +459,8 @@ def compareSteps(t: Tester, program: (Array<AnalysisSource>, Array<int>), target
 // The RESULT that the worker would send for {a} with {files} and the answers.
 def encode(a: ProgramAnalysis, files: Array<(string, Array<AnalysisOccurrence>)>,
 		scope: AnalysisScopeAnswer, members: AnalysisMemberAnswer, call: AnalysisCallAnswer) -> Array<byte> {
-	return normalize(AnalysisWire.encodeResultWithQuery(1, 1, 0, a, 0, -1, files, scope, members, call).extract());
-}
-// The frame without its length, its parse and verification times, and the
-// count of IDs that the analysis used, which skipping bodies lowers.
-def normalize(frame: Array<byte>) -> Array<byte> {
-	// Length, RESULT, ID, analysis count, UID counter, live heap, flags.
-	var at = 4 + 1 + 4 + 4 + 4 + 8 + 1;
-	var out = Vector<byte>.new();
-	out.puta(Arrays.range(frame, 4, at));
-	// The parse and verification times, the collection time, then the IDs.
-	var p = skipLeb(frame, skipLeb(frame, at)), q = skipLeb(frame, p);
-	out.putr(frame[p ..+ (q - p)]);
-	out.putr(frame[skipLeb(frame, q) ...]);
-	return out.extract();
-}
-def skipLeb(frame: Array<byte>, at: int) -> int {
-	while ((frame[at] & 0x80) != 0) at++;
-	return at + 1;
+	var frame = AnalysisWire.encodeResultWithQuery(1, 1, 0, a, 0, -1, files, scope, members, call).extract();
+	return AnalysisResultTestFrames.normalize(frame, true);
 }
 def sameFrame(t: Tester, what: string, expected: Array<byte>, got: Array<byte>) {
 	if (expected.length != got.length) return t.fail3("%s differs in length: %d against %d", what, got.length, expected.length);
@@ -478,6 +474,25 @@ def test_steps(t: Tester) {
 	assertSame(t, "diagnostics", "", diagnostics(r.0, null));
 	t.assertz(true, r.0.verified);
 	assertAnswers(t, r.1);
+}
+def test_open_variant_tags(t: Tester) {
+	var prefix = "def use(v: V) {\n\tvar tagValue = v.tag;\n\tvar copy = ";
+	var files = sources([
+		(CLOSED, "type V { case A; case _; }\ntype W extends V { case B; case C; }\n"),
+		(OPEN, Arrays.concat(prefix, "tagValue;\n}\n"))
+	]);
+	var options = ["-lang:open-types"];
+	var all = AeneasAdapter.analyzeForScope(files, options, null, false);
+	var some = AeneasAdapter.analyzeForScopeAt(files, options, null, false, OPEN);
+	assertSame(t, "full diagnostics", "", diagnostics(all, null));
+	assertSame(t, "query diagnostics", "", diagnostics(some, null));
+	var expected = all.scopeAt(OPEN, prefix.length, AnalysisScopeKinds.VALUES, "tagValue");
+	var got = some.scopeAt(OPEN, prefix.length, AnalysisScopeKinds.VALUES, "tagValue");
+	if (expected == null) return t.fail("expected a scope answer");
+	var tags = Arrays.filter(expected.declarations, fun (d: AnalysisDeclaration) => Strings.equal(d.name, "tagValue"));
+	if (tags.length != 1) return t.fail("expected tagValue in scope");
+	t.assert_string("var tagValue: u2", tags[0].signature);
+	sameFrame(t, "open variant tag scope answer", encode(all, [], expected, null, null), encode(some, [], got, null, null));
 }
 // Every answer kind comes up, so that the comparisons are not of nothing.
 def assertAnswers(t: Tester, counts: StepCounts) {

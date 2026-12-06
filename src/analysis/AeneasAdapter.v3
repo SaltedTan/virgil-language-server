@@ -813,9 +813,11 @@ component AeneasAdapter {
 	// {analyzeForScope}, for a query in the file at {queryPath} only, whose
 	// syntax index is the only one kept, so that other files can parse lean
 	// (AnalysisParseReuse), and whose method bodies and field initializers
-	// are the only ones type-checked (AnalysisVerification). The other files'
-	// body errors and occurrences are missing, so the result serves only the
-	// query; {analyzeForScope} verifies every body.
+	// are checked in full (AnalysisVerification). Errors in skipped bodies
+	// don't count toward the limit. Errors from inferring the other files'
+	// untyped fields and "=>" methods or checking typed literal constants
+	// still count. The result serves only the query; {analyzeForScope} verifies
+	// every body.
 	def analyzeForScopeAt(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool,
 			queryPath: string) -> ProgramAnalysis {
 		return analyze(sources, options, target, collectStats, true, queryPath);
