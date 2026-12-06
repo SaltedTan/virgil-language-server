@@ -366,7 +366,7 @@ def cold_session(config, files):
 
 def boundary_session(config, project, files, args, jars, limit):
     """One server driven past the worker's analysis limit; see the module comment."""
-    options = [f"--worker-max-analyses={limit}"] if args.max_analyses is not None else []
+    options = [f"--worker-max-analyses={limit}"] if args.max_analyses else []
     hwm = config["dir"] / "hwm-records"
     shutil.rmtree(hwm, ignore_errors=True)
     hwm.mkdir()
@@ -481,8 +481,6 @@ def main():
     if args.smoke:
         args.project, args.max_analyses, args.analyses, args.blocks = ["small"], 3, 5, 1
         args.startup, args.cold = args.startup or 2, args.cold or 1
-    if args.max_analyses is not None and not 1 <= args.max_analyses <= 999_999_999:
-        parser.error("--max-analyses must be between 1 and 999999999")
     os.chdir(ROOT)
     pinned, _ = corpus.validate(strict=not args.smoke)
     launcher = parse_launcher(args.exe.resolve())
@@ -507,6 +505,20 @@ def main():
                         "worker_options": parts[2].split() + nmt, "java": resolve(parts[3], "java") if len(parts) == 4 else java})
     if args.prepare and not args.work:
         parser.error("--prepare needs --work")
+    limit = args.max_analyses
+    if not limit and args.boundary and not (args.prepare or args.startup_only):
+        config = configs[0]
+        with tempfile.TemporaryDirectory(prefix="jvm-memory-help-") as temp:
+            probe = Path(temp) / "virgil-lsp"
+            write_launcher(probe, config["java"], config["server_options"], launcher["jar"])
+            try:
+                limit = default_max_analyses(probe)
+            except ValueError as error:
+                parser.error(str(error))
+    if limit:
+        args.analyses = args.analyses or limit + 5
+        if args.analyses <= limit:
+            parser.error("--analyses must exceed the analysis limit to cross the restart boundary")
     work = args.work or Path(tempfile.mkdtemp(prefix="jvm-memory-"))
     # SIGTERM, like Ctrl-C, unwinds through the cleanup below.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
@@ -534,17 +546,6 @@ def main():
             for c in configs:
                 print(f"{c['name']}: {c['dir'] / 'plain' / 'virgil-lsp'} (with waiters: {c['dir'] / 'hwm' / 'virgil-lsp'})")
             return 0
-        limit = args.max_analyses
-        if args.boundary and not args.startup_only:
-            if limit is None:
-                try:
-                    limit = default_max_analyses(configs[0]["dir"] / "plain" / "virgil-lsp")
-                except ValueError as error:
-                    parser.error(str(error))
-            if args.analyses is None:
-                args.analyses = limit + 5
-            if args.analyses <= limit:
-                parser.error("--analyses must exceed the analysis limit to cross the restart boundary")
         result = {"schema": 1, "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   "command": [sys.executable, *sys.argv],
                   "server_revision": corpus.git_revision(ROOT, "rev-parse", "HEAD"),
