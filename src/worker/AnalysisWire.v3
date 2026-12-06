@@ -98,36 +98,28 @@ component AnalysisWire {
 			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> long {
 		var targetLength = target.length;
 		var size = long.view(WorkerFraming.HEADER_BYTES) + 1
-			+ sleb32Size(id) + sleb32Size(flags) + sleb32Size(timeoutMs)
-			+ sleb32Size(options.length) + sleb32Size(targetLength) + sleb32Size(sources.length);
+			+ AnalysisTables.sleb32Size(id) + AnalysisTables.sleb32Size(flags) + AnalysisTables.sleb32Size(timeoutMs)
+			+ AnalysisTables.sleb32Size(options.length) + AnalysisTables.sleb32Size(targetLength) + AnalysisTables.sleb32Size(sources.length);
 		for (o in options) size += analyzeStringSize(o);
 		size += long.view(targetLength);
 		for (s in sources) {
 			var inputLength = if(s.input == null, 0, s.input.length);
 			size += analyzeStringSize(s.path);
-			size += sleb32Size(inputLength) + long.view(inputLength);
+			size += AnalysisTables.sleb32Size(inputLength) + long.view(inputLength);
 		}
 		if (scope != null) {
-			size += sleb32Size(scope.file) + sleb32Size(scope.offset) + sleb32Size(scope.kinds);
+			size += AnalysisTables.sleb32Size(scope.file) + AnalysisTables.sleb32Size(scope.offset) + AnalysisTables.sleb32Size(scope.kinds);
 			size += analyzeStringSize(scope.prefix);
 		}
 		if (selection != null) {
-			size += sleb32Size(selection.length);
-			for (i in selection) size += sleb32Size(i);
+			size += AnalysisTables.sleb32Size(selection.length);
+			for (i in selection) size += AnalysisTables.sleb32Size(i);
 		}
 		return size;
 	}
 	private def analyzeStringSize(value: string) -> long {
 		if (value == null) return 1L;
-		return sleb32Size(value.length) + long.view(value.length);
-	}
-	private def sleb32Size(value: int) -> int {
-		var size = 1;
-		while (value < -64 || value > 63) {
-			value = value >> 7;
-			size++;
-		}
-		return size;
+		return AnalysisTables.sleb32Size(value.length) + long.view(value.length);
 	}
 	// Encodes an ANALYZE request, with {scope} unless it is null, in which
 	// case {flags} must not have WANT_SCOPE, and with {selection} unless it is
@@ -689,12 +681,18 @@ component AnalysisWire {
 			if (strings.find(sig.label) < 0) missing++;
 			for (p in sig.params) if (strings.find(p) < 0) missing++;
 		}
+		// Each signature's record, which names each string by its index in the
+		// table or, after it, in the text table, made once for both passes:
+		// looking each string up again in each pass took 3 ms of the 55 ms
+		// that encoding the Aeneas sources' complete result took.
 		text.reserve(missing);
+		var signatureRecords = typeEncoding.records;
 		for (i in order) {
 			var sig = analysis.callSignature(i);
-			if (strings.find(sig.label) < 0) text.add(sig.label);
-			for (p in sig.params) if (strings.find(p) < 0) text.add(p);
+			signatureRecords.put_sleb32(stringRef(strings, text, sig.label)).put_sleb32(sig.start).put_sleb32(sig.params.length);
+			for (p in sig.params) signatureRecords.put_sleb32(stringRef(strings, text, p));
 		}
+		var signatureData = signatureRecords.alias();
 		return encodeSized(prefix, fun (w: DataWriter) {
 			w.put_sleb32(strings.length());
 			for (i < strings.length()) putString(w, strings[i]);
@@ -734,23 +732,26 @@ component AnalysisWire {
 			}
 			w.put_sleb32(text.length());
 			for (i < text.length()) putString(w, text[i]);
-			w.put_sleb32(order.length);
-			for (i in order) {
-				var sig = analysis.callSignature(i);
-				w.put_sleb32(stringRef(strings, text, sig.label)).put_sleb32(sig.start).put_sleb32(sig.params.length);
-				for (p in sig.params) w.put_sleb32(stringRef(strings, text, p));
-			}
+			w.put_sleb32(order.length).putr(signatureData);
 			w.put_sleb32(files.length);
 			for (i < files.length) {
 				var f = files[i], counts = typeEncoding.counts[i];
 				w.put_sleb32(paths[f.0] - 1).put_sleb32(firstSite[i]).put_sleb32(sites[i].length);
 				w.put_sleb32(if(typeEncoding.compactCoordinates[i], -counts.0, counts.0));
-				for (o in f.1) {
-					var r = o.range;
-					if (!r.isTokenSpan()) continue;
-					putSpan(w, r);
-					var target = typeEncoding.declaration(o.declaration);
-					w.put_sleb32(if(o.isWrite(), ~target, target));
+				// The sizing pass takes these bytes from the type targets'
+				// preparation, which visited each occurrence already; visiting
+				// them again took 3 ms of the 55 ms that encoding the Aeneas
+				// sources' complete result took.
+				if (AnalysisResultSizer.?(w)) {
+					AnalysisResultSizer.!(w).bytes += typeEncoding.occurrenceBytes[i];
+				} else {
+					for (o in f.1) {
+						var r = o.range;
+						if (!r.isTokenSpan()) continue;
+						putSpan(w, r);
+						var target = typeEncoding.declaration(o.declaration);
+						w.put_sleb32(if(o.isWrite(), ~target, target));
+					}
 				}
 				w.put_sleb32(counts.1).putr(typeEncoding.typedUses[i]);
 				w.put_sleb32(counts.2).putr(typeEncoding.builtinUses[i]);
@@ -797,12 +798,12 @@ component AnalysisWire {
 	// is sent only if its use is.
 	private def encodeCalls(w: DataWriter, c: AnalysisCallCursor, check: AnalysisCallCheck,
 			occurrences: Array<AnalysisOccurrence>, builtins: Array<AnalysisBuiltinUse>, rank: Array<int>, hints: AnalysisHintEncoding) {
-		var last = 0;
+		var last = 0, uses = AnalysisUseEnds.new(occurrences, builtins);
 		while (c.next()) {
 			var from = c.r.pos;
 			if (!check.sends()) continue;
 			var open = c.open, flags = c.flags & AnalysisCallFlags.CLOSE_GAP;
-			var calleeEnd = if(c.calleeDelta > 0, useEnd(occurrences, builtins, open - c.calleeDelta), -1);
+			var calleeEnd = if(c.calleeDelta > 0, uses.end(open - c.calleeDelta), -1);
 			if (check.labeled) flags |= 3;
 			else if (calleeEnd == open) flags |= AnalysisCallFlags.CALLEE_AT_PAREN;
 			else if (calleeEnd >= 0) flags |= AnalysisCallFlags.CALLEE_OFFSET;
@@ -1078,36 +1079,11 @@ component AnalysisWire {
 	}
 	// A signature's string is an index into the string table or, past its
 	// end, into the signature text.
+	// The index of {s} in {strings} or, if it is not there, its index plus
+	// {strings}' length in {text}, to which it is added if it is new.
 	private def stringRef(strings: AnalysisStringTable, text: AnalysisStringTable, s: string) -> int {
 		var i = strings.find(s);
-		return if(i >= 0, i, strings.length() + text.find(s));
-	}
-	// The end offset of the use that starts at {offset} and is sent: an
-	// occurrence or a builtin use that is a token span. Otherwise -1.
-	private def useEnd(occurrences: Array<AnalysisOccurrence>, builtins: Array<AnalysisBuiltinUse>, offset: int) -> int {
-		if (offset < 0) return -1;
-		var low = 0, high = occurrences.length;
-		while (low < high) {
-			var mid = low + (high - low) / 2;
-			if (occurrences[mid].range.beginOffset < offset) low = mid + 1;
-			else high = mid;
-		}
-		for (i = low; i < occurrences.length && occurrences[i].range.beginOffset == offset; i++) {
-			var r = occurrences[i].range;
-			if (r.isTokenSpan()) return r.endOffset;
-		}
-		low = 0;
-		high = builtins.length;
-		while (low < high) {
-			var mid = low + (high - low) / 2;
-			if (builtins[mid].range.beginOffset < offset) low = mid + 1;
-			else high = mid;
-		}
-		for (i = low; i < builtins.length && builtins[i].range.beginOffset == offset; i++) {
-			var r = builtins[i].range;
-			if (r.isTokenSpan()) return r.endOffset;
-		}
-		return -1;
+		return if(i >= 0, i, strings.length() + text.add(s));
 	}
 	private def putString(w: DataWriter, s: string) {
 		if (s == null) w.put_sleb32(-1);
@@ -1152,11 +1128,7 @@ class AnalysisResultSizer extends DataWriter {
 		bytes += 8;
 	}
 	def put_sleb32(value: int) -> this {
-		bytes++;
-		while (value < -64 || value > 63) {
-			value = value >> 7;
-			bytes++;
-		}
+		bytes += AnalysisTables.sleb32Size(value);
 	}
 	def put_uleb32(value: u32) -> this {
 		bytes++;
@@ -1952,6 +1924,59 @@ class AnalysisCallCheck(signatures: int) {
 		closes.put(c.close);
 		previous = c.open;
 		return true;
+	}
+}
+
+// The ends of a file's uses that start at given offsets, for encoding its
+// calls (AnalysisWire.encodeCalls). Calls are ordered by opening parenthesis,
+// so their callees mostly are too, and the uses are in byte order. A binary
+// search for each call took 4 ms of the 55 ms that encoding the Aeneas
+// sources' result took.
+class AnalysisUseEnds(occurrences: Array<AnalysisOccurrence>, builtins: Array<AnalysisBuiltinUse>) {
+	private var occurrence: int;
+	private var builtin: int;
+	private var previous = 0;
+
+	// The end offset of the use that starts at {offset} and is sent: an
+	// occurrence or a builtin use that is a token span. Otherwise -1.
+	def end(offset: int) -> int {
+		if (offset < 0) return -1;
+		var forward = offset >= previous;
+		if (forward) previous = offset;
+		var low = if(forward, occurrence), high = occurrences.length;
+		if (forward) {
+			var limit = low + Ints.min(16, high - low);
+			while (low < limit && occurrences[low].range.beginOffset < offset) low++;
+			if (low < limit) high = low;
+		}
+		while (low < high) {
+			var mid = low + (high - low) / 2;
+			if (occurrences[mid].range.beginOffset < offset) low = mid + 1;
+			else high = mid;
+		}
+		if (forward) occurrence = low;
+		for (i = low; i < occurrences.length && occurrences[i].range.beginOffset == offset; i++) {
+			var r = occurrences[i].range;
+			if (r.isTokenSpan()) return r.endOffset;
+		}
+		low = if(forward, builtin);
+		high = builtins.length;
+		if (forward) {
+			var limit = low + Ints.min(16, high - low);
+			while (low < limit && builtins[low].range.beginOffset < offset) low++;
+			if (low < limit) high = low;
+		}
+		while (low < high) {
+			var mid = low + (high - low) / 2;
+			if (builtins[mid].range.beginOffset < offset) low = mid + 1;
+			else high = mid;
+		}
+		if (forward) builtin = low;
+		for (i = low; i < builtins.length && builtins[i].range.beginOffset == offset; i++) {
+			var r = builtins[i].range;
+			if (r.isTokenSpan()) return r.endOffset;
+		}
+		return -1;
 	}
 }
 
