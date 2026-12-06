@@ -2384,6 +2384,8 @@ def PARTIAL_A_ERROR = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomp
 def test_partial_idle_completes(t: Tester) {
 	var s = PartialScheduler.new(t, PARTIAL_C_ERROR), semantic = s.semantic;
 	s.open(t, "A.v3", PARTIAL_A);
+	var warmup = s.supervisor.analyze([AnalysisSource.new(s.path("A.v3"), PARTIAL_A)], [], null, 0);
+	t.assert(AnalysisOutcome.Completed.?(warmup), "the worker starts before the scheduling event");
 	var ctx = s.context(), earliest = System.ticksMs();
 	semantic.schedule([ctx], true);
 	var latest = System.ticksMs();
@@ -2403,7 +2405,7 @@ def test_partial_idle_completes(t: Tester) {
 	t.assertz(false, semantic.busy());
 	semantic.onPoll();
 	t.assertz(false, s.supervisor.busy());
-	var early = Ints.max(0, 1900 - (System.ticksMs() - earliest) - advanced);
+	var early = Ints.max(0, 1000 - (System.ticksMs() - earliest) - advanced);
 	semantic.advance(early);
 	advanced += early;
 	semantic.onPoll();

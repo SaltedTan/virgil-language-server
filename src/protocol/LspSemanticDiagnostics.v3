@@ -419,10 +419,6 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// null whenever idle completion is off (idleCompletionMs is 0).
 	private def nextIdle(now: int) -> ProjectContext {
 		if (idleCompletionMs <= 0 || idle.length == 0) return null;
-		if (idle.length == 1) {
-			var ctx = idle[0];
-			return if(idleDue(ctx, now), ctx);
-		}
 		for (ctx in projects.loadedContexts()) {
 			for (i < idle.length) { if (idle[i] == ctx && idleDue(ctx, now)) return ctx; }
 		}
