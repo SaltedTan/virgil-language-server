@@ -45,7 +45,7 @@ component VirgilLsp {
 		buf.puts("  --stdio also accepts the worker policy options below, and:\n");
 		buf.puts("    --idle-completion-ms=<n>\n");
 		buf.puts("                     Complete a project's partial analysis after n ms without\n");
-		buf.puts("                     changes; 0 never does (default 2000).\n");
+		buf.put1("                     changes; 0 never does (default %d).\n", LspSemanticTiming.IDLE_COMPLETION_MS);
 		buf.puts("  parse <file.v3>... Parse files with Aeneas and print syntax diagnostics.\n");
 		buf.puts("  analyze [options] <file.v3>...\n");
 		buf.puts("                     Parse and verify the files as one program and print diagnostics.\n");

@@ -65,6 +65,7 @@ def X = [
 	T("LspSemanticDiagnostics:partial_idle_restarts", test_partial_idle_restarts),
 	T("LspSemanticDiagnostics:partial_idle_after_job", test_partial_idle_after_job),
 	T("LspSemanticDiagnostics:partial_idle_after_due_context", test_partial_idle_after_due_context),
+	T("LspSemanticDiagnostics:partial_idle_refreshes_configuration", test_partial_idle_refreshes_configuration),
 	T("LspSemanticDiagnostics:partial_idle_contexts_in_order", test_partial_idle_contexts_in_order),
 	T("LspSemanticDiagnostics:partial_idle_none_when_complete", test_partial_idle_none_when_complete),
 	T("LspSemanticDiagnostics:partial_idle_off", test_partial_idle_off),
@@ -2382,7 +2383,7 @@ def PARTIAL_A_ERROR = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomp
 def test_partial_idle_completes(t: Tester) {
 	var s = PartialScheduler.new(t, PARTIAL_C_ERROR), semantic = s.semantic;
 	semantic.idleCompletionMs = IDLE_MS;
-	t.asserti(IDLE_MS, semantic.IDLE_COMPLETION_MS);
+	t.asserti(IDLE_MS, LspSemanticTiming.IDLE_COMPLETION_MS);
 	s.open(t, "A.v3", PARTIAL_A);
 	semantic.schedule([s.context()], true);
 	var debounce = semantic.pollTimeout();
@@ -2522,6 +2523,28 @@ def test_partial_idle_after_due_context(t: Tester) {
 	var remaining = scheduler.pollTimeout();
 	t.assert(remaining > IDLE_MS / 2, "the rescheduled context's idle period restarted");
 	s.server.close();
+}
+def test_partial_idle_refreshes_configuration(t: Tester) {
+	var s = CompletionFailureSession.new(t), scheduler = s.server.rename.scheduler;
+	s.server.idleCompletion(IDLE_MS);
+	s.edit(PARTIAL_A);
+	s.settle();
+	var retired = s.context(), partial = retired.snapshot, before = s.analyses();
+	t.assert(partial != null && !partial.complete && partial.documentIndex(s.uri("C.v3")) >= 0,
+		"the initial partial snapshot includes the closed source in its inputs");
+	var config = ".virgil-lsp.json", original = System.fileLoad(ProjectFiles.join(s.base, config));
+	s.write(config, "{\"version\":1,\"projects\":[{\"name\":\"replacement\",\"sources\":[\"A.v3\",\"B.v3\"]}]}");
+	scheduler.advance(IDLE_MS);
+	s.settle();
+	var latest = s.supervisor.snapshot;
+	t.assert(!retired.config.current && retired.snapshot == partial, "the retired project was not analyzed again");
+	t.asserti(before + 1, s.analyses());
+	t.assert(latest != null && !latest.complete && latest.documentIndex(s.uri("C.v3")) < 0,
+		"the replacement's partial analysis ran without the removed source");
+	t.asserti(0, s.failures);
+	t.asserti(0, s.warnings);
+	s.server.close();
+	s.write(config, original);
 }
 // Contexts whose idle periods have passed complete one at a time, in
 // loadedContexts() order.

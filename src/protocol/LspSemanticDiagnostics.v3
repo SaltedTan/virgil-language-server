@@ -34,6 +34,13 @@ class LspAnalysisJob(begin: AnalysisSupervisor -> AnalysisOutcome, complete: Ana
 	var withdrawn: bool;
 }
 
+component LspSemanticTiming {
+	// A context whose snapshot is current and partial gets one complete
+	// analysis, an idle completion, once this long has passed since the last
+	// event that scheduled it and nothing else waits to start (ADR-0021).
+	def IDLE_COMPLETION_MS = 2000;
+}
+
 // Automatic whole-program analysis of configured projects and publication of
 // its diagnostics, and the one-off analyses of jobs. See
 // docs/architecture.md#semantic-diagnostics and docs/architecture.md#rename.
@@ -42,13 +49,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	var parser: LspParserDiagnostics;
 	// See "Semantic diagnostics" in docs/architecture.md for the measurements.
 	def DEBOUNCE_MS = 200;
-	// A context whose snapshot is current and partial gets one complete
-	// analysis, an idle completion, once this long has passed since the last
-	// event that scheduled it and nothing else waits to start (ADR-0021).
-	def IDLE_COMPLETION_MS = 2000;
 	// The idle period in use: IDLE_COMPLETION_MS unless a test or the
 	// --idle-completion-ms option sets it, and 0 for no idle completion.
-	var idleCompletionMs = IDLE_COMPLETION_MS;
+	var idleCompletionMs = LspSemanticTiming.IDLE_COMPLETION_MS;
 	// Makes an automatic analysis that no request needs to be complete
 	// partial: it collects occurrences only for the open documents of its
 	// context (ADR-0021). Off until requests that read every file can wait for
@@ -344,22 +347,27 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		while (!closed) {
 			pruneIdle(null);
 			if (supervisor.busy()) return;
-			var now = System.ticksMs(), next: LspSemanticWait;
-			for (i < waiting.length) {
-				var w = waiting[i];
-				if (w.due - now <= 0 && (next == null || (w.urgent && !next.urgent))) next = w;
+			var now = System.ticksMs(), next = nextDue(now);
+			if (next == null && jobs.length == 0) {
+				// Idle completion comes last, and leaves the turns of jobs
+				// and due contexts as they were.
+				if (nextIdle(now) == null) return;
+				projects.refresh();
+				reconcile();
+				if (closed || supervisor.busy()) return;
+				pruneIdle(null);
+				now = System.ticksMs();
+				next = nextDue(now);
+				if (next == null && jobs.length == 0) {
+					var ctx = nextIdle(now);
+					if (ctx == null) return;
+					pruneIdle(ctx);
+					start(ctx, true);
+					continue;
+				}
 			}
 			if (jobs.length > 0 && (next == null || !jobLast)) {
 				startJob();
-				continue;
-			}
-			if (next == null) {
-				// Idle completion comes last, and leaves the turns of jobs
-				// and due contexts as they were.
-				var ctx = nextIdle(now);
-				if (ctx == null) return;
-				pruneIdle(ctx);
-				start(ctx, true);
 				continue;
 			}
 			jobLast = false;
@@ -376,6 +384,14 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				finished(next.listener);
 			}
 		}
+	}
+	private def nextDue(now: int) -> LspSemanticWait {
+		var next: LspSemanticWait;
+		for (i < waiting.length) {
+			var w = waiting[i];
+			if (w.due - now <= 0 && (next == null || (w.urgent && !next.urgent))) next = w;
+		}
+		return next;
 	}
 	// Whether {ctx} can get an idle completion once its idle period has
 	// passed: its snapshot is current and partial, no analysis of it waits or
