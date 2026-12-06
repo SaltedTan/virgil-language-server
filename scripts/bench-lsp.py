@@ -724,6 +724,7 @@ class Block:
         # Keep all measured operations below retirement, including warmups and resets.
         self.options = ["--worker-max-analyses=" + str(50 + 20 * (args.warmups + args.operations))]
         self.s = None
+        self.session_id = 0
         self.sampler = None
         self.analysis_generation = 0
 
@@ -775,6 +776,7 @@ class Block:
                   "version": self.version, "server_pid": self.s.proc.pid, "latency_ms": elapsed,
                   "probes": probes(logs(self.s, offset))}
         if end is not None:
+            sample["_session_id"] = self.session_id
             sample["_snapshot_generations"] = snapshot_generations(self.s, offset, end)
         self.row["samples"].append(sample)
 
@@ -1079,6 +1081,7 @@ class Block:
             "discarded_analyses": discarded_analyses(trace),
             "worker_replacements": len(re.findall(r"^virgil-lsp: replacing analysis worker ", trace, re.M)),
             "request_ids": list(sent), "probes": probes(trace),
+            "_session_id": self.session_id,
             "_snapshot_generations": snapshot_generations(self.s, offset, end)})
 
     def typing_burst(self, iteration):
@@ -1177,6 +1180,7 @@ class Block:
             options = [f"--worker-max-analyses={50 + analyses_per_replay * count}"]
         self.command = [str(self.exe), "--stdio", *options]
         inlay_refresh = self.args.inlay_refresh or editor
+        self.session_id += 1
         self.s = (HintsSession if inlay_refresh else Session)(self.exe, *options)
         if not editor and (self.args.error_result or self.args.parse_work):
             # Per-process memory for the opt-in workloads; the default run is unsampled.
@@ -1196,7 +1200,7 @@ class Block:
             if self.mover:
                 self.mover.settle(self.s.proc.pid)
             summary = self.stop_sampler()  # Before shutdown, while the PIDs are still this session's.
-            record = {"pid": self.s.proc.pid, "command": self.command,
+            record = {"_session_id": self.session_id, "pid": self.s.proc.pid, "command": self.command,
                       "resources": resources(self.s.proc.pid, cpus=bool(self.mover)), "stderr": logs(self.s)}
             if summary:
                 record["resource_summary"] = summary
@@ -1250,6 +1254,7 @@ class Block:
         if order == "source_first":
             documents.reverse()
         self.version, self.command = 1, [str(self.exe), "--stdio"]
+        self.session_id += 1
         launch = time.perf_counter_ns()
         self.s = Session(self.exe)
         self.sampler = ResourceSampler(self.s.proc.pid, "warmup" if warmup else scenario,
@@ -1435,7 +1440,8 @@ class Block:
                 self.finish_session()
         except BaseException:
             if self.s:
-                self.row["failure"] = {"pid": self.s.proc.pid, "transcript": self.s.transcript, "stderr": logs(self.s)}
+                self.row["failure"] = {"_session_id": self.session_id, "pid": self.s.proc.pid,
+                                       "transcript": self.s.transcript, "stderr": logs(self.s)}
             raise
         finally:
             if self.sampler:
@@ -1449,27 +1455,28 @@ def record_complete_analyses(blocks):
     probed_builds, inconsistent, session_flags = set(), {}, []
     for block in blocks:
         build = block["build"]
-        traces = {record["pid"]: record["stderr"] for record in block["processes"]}
+        traces = {record.pop("_session_id"): record for record in block["processes"]}
         if "failure" in block:
             failed = block["failure"]
-            traces[failed["pid"]] = failed["stderr"]
-        by_pid = {}
-        for pid, trace in traces.items():
-            server = [p for p in probes(trace) if p["process"] == "server"]
+            traces[failed.pop("_session_id")] = failed
+        by_session = {}
+        for session_id, record in traces.items():
+            server = [p for p in probes(record["stderr"]) if p["process"] == "server"]
             installed = collections.Counter(p["analysis_id"] for p in server if p["metric"] == "snapshot_bytes")
             flags = [p for p in server if p["metric"] == "snapshot_complete"]
             if flags:
                 probed_builds.add(build)
-            by_pid[pid] = {p["analysis_id"]: p["value"] for p in flags if p["value"] in (0, 1)}
-            if installed != collections.Counter(p["analysis_id"] for p in flags) or len(by_pid[pid]) != len(flags):
-                inconsistent.setdefault(build, (build, block["project"], pid, "inconsistent snapshot_complete probes"))
-        session_flags.append(by_pid)
+            values = {p["analysis_id"]: p["value"] for p in flags if p["value"] in (0, 1)}
+            if installed != collections.Counter(p["analysis_id"] for p in flags) or len(values) != len(flags):
+                inconsistent.setdefault(build, (build, block["project"], record["pid"], "inconsistent snapshot_complete probes"))
+            by_session[session_id] = values
+        session_flags.append(by_session)
 
-    for block, by_pid in zip(blocks, session_flags):
+    for block, by_session in zip(blocks, session_flags):
         for sample in block["samples"]:
             if sample["scenario"] in ("syntax_diagnostic", "semantic_diagnostic", "editor_session"):
-                generations = sample.pop("_snapshot_generations", ())
-                flags = by_pid.get(sample["server_pid"], {})
+                generations = sample.pop("_snapshot_generations")
+                flags = by_session[sample.pop("_session_id")]
                 known = block["build"] in probed_builds and sample["probes"] and all(g in flags for g in generations)
                 sample["complete_analyses"] = sum(flags[g] for g in generations) if known else None
     return next((problem for build, problem in inconsistent.items() if build in probed_builds), None)

@@ -234,8 +234,10 @@ sequencing: the restore, then the timed edit or typing, with no pause.
 [ADR-0021, section 5](decisions/0021-partial-analysis-snapshots.md#5-idle-completion)
 plans snapshot completion after 2 s without a scheduling event. No build has
 implemented it yet. Each sample records `complete_analyses`, the number of
-complete automatic analyses during the operation. It counts the server's
-`snapshot_complete` probes with the value 1. It is null without probes or on
+complete automatic analyses from the start of the operation through the end of
+its snapshot probe capture, including any that finish after the timer stops
+and before that cutoff. It counts the server's `snapshot_complete` probes
+with the value 1. It is null without probes or on
 builds that emit only `snapshot_bytes`, and summaries leave a null out. Generic
 probe summaries omit `snapshot_complete`. A build that emits it must emit it
 beside each `snapshot_bytes` in the session trace.

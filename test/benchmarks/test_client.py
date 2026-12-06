@@ -349,7 +349,8 @@ class ValidationTest(unittest.TestCase):
             block.s.err, block.s.proc, block.s.refreshes = log, mock.Mock(pid=127), []
             block.s.send, block.s.raw = send, acknowledge
             block.editor_session(0)
-            block.row.update(build=0, processes=[{"pid": 127, "stderr": bench.logs(block.s)}])
+            block.row.update(build=0, processes=[{"_session_id": block.session_id, "pid": 127,
+                                                 "stderr": bench.logs(block.s)}])
             bench.record_complete_analyses([block.row])
         return block.row["samples"][0], requested, cancelled
 
@@ -627,34 +628,58 @@ class SummaryTest(unittest.TestCase):
         installed = "BENCH server 2 snapshot_bytes 100\n"
         flagged = installed + "BENCH server 2 snapshot_complete 1\n"
         warmup = {"scenario": "semantic_diagnostic", "warmup": True, "server_pid": 25,
-                  "probes": bench.probes(flagged), "_snapshot_generations": [2]}
+                  "probes": bench.probes(flagged), "_session_id": 1, "_snapshot_generations": [2]}
         first_semantic = {"scenario": "first_semantic_source_first", "warmup": False, "latency_ms": 1.0,
                           "probes": bench.probes(flagged)}
         parser = "BENCH server 0 parser_diagnostics_us 10\n"
         syntax = {"scenario": "syntax_diagnostic", "warmup": False, "latency_ms": 1.0,
-                  "server_pid": 26, "probes": bench.probes(parser)}
+                  "server_pid": 26, "probes": bench.probes(parser), "_session_id": 1, "_snapshot_generations": []}
         unprobed = {**syntax, "probes": [], "server_pid": 27}
-        blocks = [{"build": 0, "project": "small", "samples": [warmup], "processes": [{"pid": 25, "stderr": flagged}]},
-                  {"build": 0, "project": "util", "samples": [syntax], "processes": [{"pid": 26, "stderr": parser}]},
-                  {"build": 1, "project": "small", "samples": [unprobed], "processes": [{"pid": 27, "stderr": ""}]}]
+        blocks = [{"build": 0, "project": "small", "samples": [warmup],
+                   "processes": [{"_session_id": 1, "pid": 25, "stderr": flagged}]},
+                  {"build": 0, "project": "util", "samples": [syntax],
+                   "processes": [{"_session_id": 1, "pid": 26, "stderr": parser}]},
+                  {"build": 1, "project": "small", "samples": [unprobed],
+                   "processes": [{"_session_id": 1, "pid": 27, "stderr": ""}]}]
 
+        for trace in (installed, installed + "BENCH server 3 snapshot_complete 1\n"):
+            with self.subTest(trace=trace):
+                invalid = copy.deepcopy(blocks)
+                invalid[1]["processes"][0]["stderr"] = parser + trace
+                self.assertEqual(bench.record_complete_analyses(invalid),
+                                 (0, "util", 26, "inconsistent snapshot_complete probes"))
+
+        first_semantic_blocks = [copy.deepcopy({**blocks[0], "samples": [first_semantic]})]
         self.assertIsNone(bench.record_complete_analyses(blocks))
         self.assertEqual(warmup["complete_analyses"], 1)
         self.assertEqual(syntax["complete_analyses"], 0)
         self.assertIsNone(unprobed["complete_analyses"])
 
-        first_semantic_blocks = [{**blocks[0], "samples": [first_semantic]}]
         self.assertIsNone(bench.record_complete_analyses(first_semantic_blocks))
-        self.assertNotIn("complete_analyses", first_semantic)
+        self.assertNotIn("complete_analyses", first_semantic_blocks[0]["samples"][0])
         metrics = {row["metric"] for row in bench.summaries(first_semantic_blocks)}
         self.assertIn("server.snapshot_bytes", metrics)
         self.assertNotIn("server.snapshot_complete", metrics)
 
-        for trace in (installed, installed + "BENCH server 3 snapshot_complete 1\n"):
-            with self.subTest(trace=trace):
-                blocks[1]["processes"][0]["stderr"] = parser + trace
-                self.assertEqual(bench.record_complete_analyses(blocks),
-                                 (0, "util", 26, "inconsistent snapshot_complete probes"))
+    def test_snapshot_counts_are_isolated_when_sessions_reuse_a_pid(self):
+        project = json.loads(bench.corpus.MANIFEST.read_text())["projects"]["small"]
+        args, (exe,) = bench.parse_args(["--cpu", "none", "--warmups", "0"])
+        row = {"build": 0, "project": "small", "samples": [], "processes": []}
+        block = bench.Block(exe, project, args, row)
+        for complete in (1, 0):
+            with tempfile.TemporaryFile(dir=ROOT) as log, mock.patch.object(block, "initialize"), \
+                    mock.patch.object(bench, "Session", return_value=mock.Mock(err=log, proc=mock.Mock(pid=25))):
+                block.session()
+
+                def analyze():
+                    log.write(f"BENCH server 2 snapshot_bytes 100\nBENCH server 2 snapshot_complete {complete}\n".encode())
+                    log.flush()
+
+                block.measure("semantic_diagnostic", 0, analyze, lambda _: None)
+                block.finish_session()
+
+        self.assertIsNone(bench.record_complete_analyses([row]))
+        self.assertEqual([sample["complete_analyses"] for sample in row["samples"]], [1, 0])
 
     def test_editor_sample_without_completion_requests_cannot_be_summarized(self):
         valid = {"scenario": "editor_session", "warmup": False, "completion_requests": 6, "probes": []}
@@ -682,8 +707,8 @@ class SummaryTest(unittest.TestCase):
                 block.row["samples"].append({
                     "scenario": "editor_session", "warmup": False, "changes": 2, "hints_ms": 200,
                     "discarded_analyses": 0, "completion_names": 1, "completion_requests": 2,
-                    "server_pid": 25, "probes": bench.probes(trace), "_snapshot_generations": [41, 42]})
-                block.row["processes"].append({"pid": 25, "stderr": trace})
+                    "server_pid": 25, "probes": bench.probes(trace), "_session_id": 1, "_snapshot_generations": [41, 42]})
+                block.row["processes"].append({"_session_id": 1, "pid": 25, "stderr": trace})
 
             executables = [arg for i in range(len(traces)) for arg in ("--exe", f"build/bench-{i}/virgil-lsp")]
             with mock.patch.object(sys, "argv", argv + executables), \
@@ -750,7 +775,8 @@ class SummaryTest(unittest.TestCase):
                                       lambda _: emit("BENCH server 5 snapshot_bytes 100\n"))
                         if mode == "timeout":
                             emit("BENCH server 4 snapshot_complete 1\n")
-                            block.row["failure"] = {"pid": 25, "stderr": bench.logs(block.s)}
+                            block.row["failure"] = {"_session_id": block.session_id, "pid": 25,
+                                                    "stderr": bench.logs(block.s)}
                             raise ValueError("later operation timed out")
                         block.s.shutdown.side_effect = lambda: emit("BENCH server 4 snapshot_complete 1\n"
                                                                    "BENCH server 5 snapshot_complete 1\n")
