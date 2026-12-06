@@ -194,6 +194,12 @@ class LspServer {
 	def partialAnalyses(on: bool) {
 		if (semanticDiagnostics != null) semanticDiagnostics.partialAnalyses = on;
 	}
+	// Sets the idle period after which a partial snapshot is completed
+	// (LspSemanticDiagnostics.idleCompletionMs), in milliseconds; 0 turns idle
+	// completion off. For --idle-completion-ms and tests.
+	def idleCompletion(ms: int) -> this {
+		if (semanticDiagnostics != null) semanticDiagnostics.idleCompletionMs = ms;
+	}
 	// True while an analysis runs or waits to run.
 	def analyzing() -> bool {
 		return semanticDiagnostics != null && semanticDiagnostics.busy();

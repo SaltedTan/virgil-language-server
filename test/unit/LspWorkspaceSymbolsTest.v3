@@ -75,7 +75,7 @@ def PAR = [
 
 class WorkspaceSymbolTestSession {
 	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
 	def store = server.documents;
 	var base: string;
 	var nextId = 100;
@@ -810,7 +810,7 @@ def expectBudget(t: Tester, s: WorkspaceSymbolTestSession, budget: int, outlines
 // matches. Its automatic analyses are partial if {partial}.
 class PartialSymbolSession(t: Tester, partial: bool, count: int) {
 	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
 	def replies = Vector<HashMap<string, JsonValue>>.new();
 	def texts = Array<string>.new(count + 1);
 	def versions = Array<int>.new(count + 1);

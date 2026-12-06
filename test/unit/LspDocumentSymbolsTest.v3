@@ -656,7 +656,7 @@ def DETAILS_OUTLINE = "Opt = type Opt<T>\n  None = case None\n  Some = case Some
 // own copy, whose Symbols.v3 each session writes before the project loads.
 class SymbolTestSession {
 	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
 	var base: string;
 	var nextId = 100;
 	new(t: Tester) {
