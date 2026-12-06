@@ -418,6 +418,11 @@ for name in ["one", "two", "shared", "lib"]:
 for name in ["a", "z"]:
     shutil.rmtree(workspace_symbols / name, ignore_errors=True)
     (workspace_symbols / name).mkdir(parents=True, exist_ok=True)
+# LspWorkspaceSymbolsTest's partial analysis tests write the project file and
+# the sources of projects p1 to p6 themselves.
+partial_symbols = root / "partial-symbols"
+for n in range(1, 7):
+    (partial_symbols / f"p{n}").mkdir(parents=True, exist_ok=True)
 # LspReferencesTest writes and changes the sources itself. They are analyzed in
 # this order, which is not their paths' byte order.
 references = root / "references"

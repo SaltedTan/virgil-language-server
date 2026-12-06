@@ -1,16 +1,23 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-// workspace/symbol from the declaration sites in the snapshots that loaded
-// project contexts already hold. It never waits for or starts an analysis,
-// so a project that has not been analyzed yet contributes nothing. A file's
-// symbols are returned only while one of those snapshots still matches its
-// text, and their container names come from an outline of that text, parsed
-// at most once per reply and within a budget. See
-// docs/architecture.md#workspace-symbols.
+// workspace/symbol from the declaration sites in the complete snapshots that
+// loaded project contexts hold. A request first waits for a complete analysis
+// of each context whose snapshot is partial or that has an analysis waiting
+// or running while partial analyses are on, unless its completion failure
+// is latched (LspSemanticDiagnostics.whenComplete), and then replies once,
+// from the snapshots the contexts hold then. It is answered at once when
+// there is no such context, and a project that has not been analyzed and has
+// no pending analysis contributes nothing. A file's symbols are returned
+// only while one of those snapshots still matches its text, and their
+// container names come from an outline of that text, parsed at most once per
+// reply and within a budget. See docs/architecture.md#workspace-symbols.
 class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 	// The most symbols a reply holds: the first matches in rank order.
 	def MAX_RESULTS = 1000;
+	// The longest query, in bytes, that a request can wait with
+	// (LspSnapshotRequests.submitSearch).
+	def MAX_DEFERRED_QUERY_BYTES = 1024;
 	// The most bytes of analyzed text that one reply parses for containers.
 	// Parsing an outline costs about 30 ms per MB of source, and without a
 	// bound, the empty query's 136 files (2.6 MB) in the Aeneas benchmark
@@ -24,18 +31,32 @@ class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 	// The number of outlines that replies parsed, and their bytes, for tests.
 	var outlines: int;
 	var outlineBytes: long;
+	// Defers the requests that wait for complete analyses.
+	private var requests: LspSnapshotRequests;
 
-	def register(dispatcher: JsonRpcDispatcher) {
-		dispatcher.onRequest("workspace/symbol", workspaceSymbol);
+	def register(dispatcher: JsonRpcDispatcher, requests: LspSnapshotRequests) {
+		this.requests = requests;
+		dispatcher.onDeferrableRequest("workspace/symbol", workspaceSymbol);
 	}
-	private def workspaceSymbol(request: JsonRpcMessage.Request) -> JsonRpcReply {
+	private def workspaceSymbol(request: JsonRpcMessage.Request) -> (bool, JsonRpcReply) {
 		var params = if(JsonRpcParams.ByName.?(request.params), JsonRpcParams.ByName.!(request.params).v);
 		var query = if(params != null && params.has("query"), params["query"]);
 		// A missing member reads as the default JsonValue, String(null).
 		if (!JsonValue.String.?(query) || JsonValue.String.!(query).v == null) {
-			return JsonRpcReply.Error(JsonRpcError.new(JsonRpcErrorCode.INVALID_PARAMS, "workspace/symbol params require a query string"));
+			return (true, JsonRpcReply.Error(JsonRpcError.new(JsonRpcErrorCode.INVALID_PARAMS, "workspace/symbol params require a query string")));
 		}
-		var matches = LspWorkspaceSymbolSearch.new(store, JsonValue.String.!(query).v, MAX_RESULTS)
+		var text = JsonValue.String.!(query).v;
+		// A longer query is answered at once, so that waiting requests hold
+		// at most MAX_DEFERRED_QUERY_BYTES each.
+		if (requests.submitSearch(request, text, search, text.length <= MAX_DEFERRED_QUERY_BYTES)) {
+			return (false, JsonRpcReply.Result(JsonValue.Null));
+		}
+		return (true, search(text));
+	}
+	// The reply to a request for {query}, from the snapshots that the loaded
+	// contexts hold now.
+	private def search(query: string) -> JsonRpcReply {
+		var matches = LspWorkspaceSymbolSearch.new(store, query, MAX_RESULTS)
 			.run(projects.loadedContexts());
 		findContainers(matches);
 		var result = Array<JsonValue>.new(matches.length);
@@ -204,8 +225,10 @@ class LspWorkspaceSymbolSearch(store: DocumentStore, query: string, max: int) {
 			var s = ctx.snapshot;
 			// A parse failure leaves a snapshot without a declaration-site
 			// index, so it contributes no symbols and must not hide a shared
-			// file from another program's analysis, which has one.
-			if (s == null || !s.matchesProject() || !s.hasDeclarationSites()) continue;
+			// file from another program's analysis, which has one. A partial
+			// snapshot has no sites for the files it didn't select, so it
+			// contributes nothing either.
+			if (s == null || !s.complete || !s.matchesProject() || !s.hasDeclarationSites()) continue;
 			var n = Ints.min(s.paths.length, s.documentVersions.length);
 			for (i < n) list.put((s.paths[i], s, i, ctx.definition.compilerArgs));
 		}

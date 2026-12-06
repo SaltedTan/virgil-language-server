@@ -31,6 +31,12 @@ def X = [
 	T("LspWorkspaceSymbols:containers_of_stale_and_substituted_files", test_containers_stale_and_substituted),
 	T("LspWorkspaceSymbols:container_budget", test_container_budget),
 	T("LspWorkspaceSymbols:container_budget_skips_a_large_file", test_container_budget_skips),
+	T("LspWorkspaceSymbols:partial_waits_for_complete_analyses", test_partial_waits),
+	T("LspWorkspaceSymbols:partial_joins_complete_and_coalesced_edit", test_partial_joins_and_coalesced),
+	T("LspWorkspaceSymbols:partial_waits_registered_first", test_partial_registered_first),
+	T("LspWorkspaceSymbols:partial_best_effort", test_partial_best_effort),
+	T("LspWorkspaceSymbols:partial_cancel_bound_close", test_partial_cancel_bound_close),
+	T("LspWorkspaceSymbols:partial_long_query_answered_at_once", test_partial_long_query),
 	()
 ];
 def CONFIG = "{\"version\":1,\"projects\":[{\"name\":\"one\",\"sources\":[\"one/*.v3\"],\"dependencies\":[\"shared/*.v3\",\"lib/*.v3\"]},{\"name\":\"two\",\"sources\":[\"two/*.v3\",\"shared/*.v3\"]}]}";
@@ -796,4 +802,409 @@ def expectBudget(t: Tester, s: WorkspaceSymbolTestSession, budget: int, outlines
 	t.assert(w.outlineBytes - beforeBytes <= budget, "parsed bytes within the budget");
 	expectSymbols(t, PAR, s.symbols(t, "par"));
 	w.maxOutlineBytes = w.MAX_OUTLINE_BYTES;
+}
+
+// A server for project-fixtures/partial-symbols with projects p1 to {count},
+// each of whose directories has Open.v3, which uses Closed.v3, and
+// Closed.v3, whose declarations are the only ones that the query "closed"
+// matches. Its automatic analyses are partial if {partial}.
+class PartialSymbolSession(t: Tester, partial: bool, count: int) {
+	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	def replies = Vector<HashMap<string, JsonValue>>.new();
+	def texts = Array<string>.new(count + 1);
+	def versions = Array<int>.new(count + 1);
+	var base: string;
+	var nextId = 100;
+	// Whether handle() returned the last request's reply.
+	var immediate: bool;
+	new() {
+		HostOs.ignoreSigpipe();
+		base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", "partial-symbols"));
+		var config = StringBuilder.new().puts("{\"version\":1,\"projects\":[");
+		for (n = 1; n <= count; n++) writeProject(config, n);
+		write(".virgil-lsp.json", config.puts("]}").toString());
+		server.partialAnalyses(partial);
+		server.sendNotification = receive;
+		server.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"rootUri\":\"%s\",\"capabilities\":{}}}",
+			ProjectFiles.uri(base)));
+	}
+	// Writes p{n}'s sources, and adds it to the project file's {config}.
+	def writeProject(config: StringBuilder, n: int) {
+		if (n > 1) config.putc(',');
+		config.put2("{\"name\":\"p%d\",\"sources\":[\"p%d/*.v3\"]}", n, n);
+		texts[n] = partialOpen(n, 1);
+		write(Strings.format1("p%d/Open.v3", n), texts[n]);
+		write(Strings.format1("p%d/Closed.v3", n), Strings.format2("component Closed%d {\n\tdef closed%d() -> int { return 1; }\n}\n", n, n));
+	}
+	def write(name: string, text: string) {
+		var fd = System.fileOpen(ProjectFiles.join(base, name), false);
+		t.assert(fd >= 0, "fixture source written");
+		if (fd < 0) return;
+		System.fileWriteK(fd, text, 0, text.length);
+		System.fileClose(fd);
+	}
+	def receive(bytes: Array<byte>) {
+		var msg = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
+		if (msg.has("id") && !msg.has("method")) replies.put(msg);
+	}
+	def uri(n: int) -> string { return ProjectFiles.uri(ProjectFiles.join(base, Strings.format1("p%d/Open.v3", n))); }
+	def context(n: int) -> ProjectContext { return server.projects.forDocument(uri(n)).active; }
+	// Opens p{n}/Open.v3, which schedules p{n} at once.
+	def open(n: int) {
+		versions[n] = 1;
+		openUri(uri(n), texts[n]);
+	}
+	def openUri(uri: string, text: string) {
+		server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"virgil\",\"version\":1,\"text\":%s}}}",
+			uri, quoted(text)));
+	}
+	// Replaces the text of the open p{n}/Open.v3, which schedules p{n} after
+	// the debounce.
+	def change(n: int, text: string) {
+		texts[n] = text;
+		server.handle(StringBuilder.new()
+			.put2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"version\":%d},", uri(n), ++versions[n])
+			.put1("\"contentChanges\":[{\"text\":%s}]}}", quoted(text)).extract());
+	}
+	// Appends a line to p{n}/Open.v3.
+	def edit(n: int) { change(n, Strings.format1("%s\n", texts[n])); }
+	def quoted(text: string) -> string {
+		return JsonRpcJson.render(StringBuilder.new(), JsonValue.String(text)).toString();
+	}
+	// Sends {method} at a method name in p{n}/Open.v3, with the rest of its
+	// parameters {params}, and returns its id.
+	def send(method: string, n: int, params: string) -> int {
+		var id = nextId++;
+		var reply = server.handle(StringBuilder.new()
+			.put2("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",", id, method)
+			.put2("\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":1,\"character\":6}%s}}", uri(n), params).extract());
+		if (reply != null) receive(reply);
+		return id;
+	}
+	// References to a method of Open{n}, which wait for a complete analysis
+	// of p{n}.
+	def references(n: int) -> int { return send("textDocument/references", n, ",\"context\":{\"includeDeclaration\":true}"); }
+	// Sends a workspace/symbol request for {query} and returns its id.
+	def request(query: string) -> int {
+		var id = nextId++;
+		var reply = server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"workspace/symbol\",\"params\":{\"query\":%s}}",
+			id, quoted(query)));
+		immediate = reply != null;
+		if (reply != null) receive(reply);
+		return id;
+	}
+	def cancel(id: int) {
+		server.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"method\":\"$/cancelRequest\",\"params\":{\"id\":%d}}", id));
+	}
+	// The first reply to {id}, or null if it has none yet.
+	def reply(id: int) -> HashMap<string, JsonValue> {
+		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
+		return null;
+	}
+	// The number of replies to {id}.
+	def replyCount(id: int) -> int {
+		var n = 0;
+		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) n++;
+		return n;
+	}
+	def errorCode(id: int) -> int {
+		var r = reply(id);
+		return if(r != null, intAt(r["error"], "code"));
+	}
+	// Each symbol of {id}'s reply, as "name path", with the path relative to
+	// the fixture.
+	def symbols(id: int) -> Array<string> {
+		var r = reply(id);
+		t.assert(r != null && r.has("result") && JsonValue.JArray.?(r["result"]), "a SymbolInformation[]");
+		if (r == null || !r.has("result") || !JsonValue.JArray.?(r["result"])) return [];
+		var list = JsonValue.JArray.!(r["result"]).v, result = Array<string>.new(list.length);
+		var prefix = Strings.format1("%s/", ProjectFiles.uri(base));
+		for (i < list.length) {
+			var uri = stringAt(member(list[i], "location"), "uri");
+			if (Strings.startsWith(uri, prefix)) uri = Arrays.range(uri, prefix.length, uri.length);
+			result[i] = Strings.format2("%s %s", stringAt(list[i], "name"), uri);
+		}
+		return result;
+	}
+	// The generation of the supervisor's latest snapshot, which counts the
+	// analyses completed.
+	def generation() -> int {
+		return if(supervisor.snapshot != null, supervisor.snapshot.generation);
+	}
+	// Whether p{n}'s snapshot is complete and current.
+	def completeCurrent(n: int) -> bool {
+		var ctx = context(n), s = ctx.snapshot;
+		return s != null && s.complete && LspAnalysisCapture.current(server.documents, ctx, s);
+	}
+	def poll() {
+		var fds = Array<int>.new(4);
+		var count = supervisor.pollFds(fds, 0);
+		HostOs.poll(fds, count, server.pollTimeout());
+		server.onPoll();
+	}
+	// Polls until no analysis runs or waits.
+	def settle() {
+		server.onPoll();
+		while (server.analyzing()) poll();
+	}
+	// Polls until an analysis runs.
+	def untilRunning() {
+		while (!supervisor.busy() && server.analyzing()) poll();
+		t.assertz(true, supervisor.busy());
+	}
+	def close() { server.close(); }
+}
+// The text of p{n}/Open.v3 with {uses} methods that use Closed.v3.
+def partialOpen(n: int, uses: int) -> string {
+	var buf = StringBuilder.new().put1("component Open%d {\n", n);
+	for (i < uses) buf.put3("\tdef open%d_%d() -> int { return Closed%d.", n, i, n).put1("closed%d(); }\n", n);
+	return buf.puts("}\n").toString();
+}
+// The symbols that "closed" matches in projects {projects}, in rank order,
+// and then {more}.
+def closedSymbols(projects: Array<int>, more: Array<string>) -> Array<string> {
+	var result = Vector<string>.new();
+	for (n in projects) {
+		result.put(Strings.format2("Closed%d p%d/Closed.v3", n, n));
+		result.put(Strings.format2("closed%d p%d/Closed.v3", n, n));
+	}
+	return result.puta(more).extract();
+}
+// A request about six projects: p1 holds a current partial snapshot; p2 a
+// stale one, which a failed analysis left; p3 a complete snapshot and a
+// waiting partial analysis; p4 a running partial analysis and a partial
+// snapshot, or a complete one if {runningComplete}; p5 a complete snapshot,
+// with nothing pending; and p6 no snapshot, which admission freed, and a
+// waiting partial analysis. With partial analyses on, the request waits for
+// a complete analysis of each project but p5, and returns the symbols of
+// their closed files from those. With partial analyses off, the request
+// answers at once and a second request supplies the returned symbols after
+// every analysis has ended.
+def waitScenario(t: Tester, partial: bool, runningComplete: bool) -> string {
+	var s = PartialSymbolSession.new(t, partial, 6);
+	prepareWaits(t, s, runningComplete);
+	var kept = s.context(5).snapshot, id = s.request("closed");
+	// Without partial analyses, the request is answered at once, before p6
+	// has a snapshot; the result is another's, once every analysis has ended.
+	t.assertz(!partial, s.immediate);
+	if (!partial) {
+		expectSymbols(t, closedSymbols([1, 2, 3, 4, 5], []), s.symbols(id));
+		s.settle();
+		id = s.request("closed");
+	}
+	while (s.reply(id) == null && s.server.analyzing()) s.poll();
+	// It replied once every analysis it waited for had ended.
+	if (partial) for (n in [1, 2, 3, 4, 6]) t.assertz(true, s.completeCurrent(n));
+	expectSymbols(t, closedSymbols([1, 2, 3, 4, 5, 6], []), s.symbols(id));
+	var reply = s.reply(id), result = if(reply != null, reply["result"], JsonValue.Null);
+	s.settle();
+	t.asserti(1, s.replyCount(id));
+	t.assert(s.context(5).snapshot == kept, "p5 was not analyzed again");
+	s.close();
+	return JsonRpcJson.render(StringBuilder.new(), result).toString();
+}
+// The six projects of waitScenario, before its request.
+def prepareWaits(t: Tester, s: PartialSymbolSession, runningComplete: bool) {
+	for (n = 1; n <= 5; n++) s.open(n);
+	s.settle();
+	s.references(3);
+	s.references(5);
+	if (runningComplete) s.references(4);
+	s.settle();
+	s.server.projects.snapshotBudget = 0;
+	s.edit(2);
+	s.settle();
+	s.server.projects.snapshotBudget = s.server.projects.MAX_SNAPSHOT_BYTES;
+	t.assertz(false, s.context(2).snapshot == null || LspAnalysisCapture.current(s.server.documents, s.context(2), s.context(2).snapshot));
+	s.context(6).snapshot = null;
+	s.edit(4);
+	s.untilRunning();
+	s.edit(3);
+	s.open(6);
+}
+def test_partial_waits(t: Tester) {
+	for (runningComplete in [false, true]) {
+		var complete = waitScenario(t, false, runningComplete), partial = waitScenario(t, true, runningComplete);
+		t.assert_string(complete, partial);
+	}
+}
+// A context with a running complete analysis and no snapshot, which
+// admission freed, and one with a complete snapshot and a waiting complete
+// analysis are each analyzed once, for the requests that made those
+// analyses complete, and the workspace/symbol request waits for both. Then
+// an edit that coalesces into a waiting complete analysis keeps another
+// request's wait, which is answered once, from the edited text.
+def test_partial_joins_and_coalesced(t: Tester) {
+	var s = PartialSymbolSession.new(t, true, 2);
+	s.open(1);
+	s.open(2);
+	s.settle();
+	s.references(2);
+	s.settle();
+	s.edit(2);
+	var first = s.references(1);
+	t.assertz(true, s.supervisor.busy());
+	s.context(1).snapshot = null;
+	var second = s.references(2);
+	var before = s.generation(), id = s.request("closed");
+	s.settle();
+	t.asserti(before + 2, s.generation());
+	t.assert(s.reply(first) != null && s.reply(second) != null, "the references are answered");
+	expectSymbols(t, closedSymbols([1, 2], []), s.symbols(id));
+	// p1's partial snapshot, and p2's running partial analysis.
+	s.edit(1);
+	s.settle();
+	s.edit(2);
+	s.untilRunning();
+	before = s.generation();
+	id = s.request("closed");
+	s.change(1, Strings.format1("%scomponent ClosedLate { }\n", s.texts[1]));
+	s.settle();
+	t.asserti(1, s.replyCount(id));
+	// p2's partial and complete analyses, and p1's one complete analysis.
+	t.asserti(before + 3, s.generation());
+	t.assertz(true, s.completeCurrent(1) && s.completeCurrent(2));
+	expectSymbols(t, closedSymbols([1, 2], ["ClosedLate p1/Open.v3"]), s.symbols(id));
+	s.close();
+}
+// p3, whose files are all open, is analyzed last, so admission never evicts
+// its snapshot until another analysis completes. Under a budget that has
+// room for p2's and p3's snapshots beside a reservation, but not p1's too,
+// the complete analysis of p1 that a request starts evicts p2's partial
+// snapshot. The request registered its wait for p2 before that, so p2 is
+// analyzed and contributes.
+def test_partial_registered_first(t: Tester) {
+	var s = PartialSymbolSession.new(t, true, 3), two = s.context(2);
+	prepareEviction(t, s);
+	var id = s.request("closed");
+	t.assertz(false, s.immediate);
+	t.assert(two.snapshot == null && two.evicted, "p1's admission evicts p2's snapshot");
+	s.settle();
+	t.assertz(true, s.completeCurrent(1) && s.completeCurrent(2));
+	expectSymbols(t, closedSymbols([1, 2, 3], []), s.symbols(id));
+	s.close();
+}
+// The projects of test_partial_registered_first and its budget.
+def prepareEviction(t: Tester, s: PartialSymbolSession) {
+	s.texts[2] = partialOpen(2, 200);
+	s.write("p2/Open.v3", s.texts[2]);
+	for (n = 1; n <= 3; n++) s.open(n);
+	var closed = ProjectFiles.join(s.base, "p3/Closed.v3");
+	s.openUri(ProjectFiles.uri(closed), System.fileLoad(closed));
+	s.settle();
+	s.edit(3);
+	s.settle();
+	var two = s.context(2).snapshot, three = s.context(3).snapshot;
+	t.assert(three != null && three.complete && three == s.supervisor.snapshot, "p3 is complete and analyzed last");
+	t.assert(two != null && !two.complete && !s.context(1).snapshot.complete, "p1 and p2 are partial");
+	if (two != null && three != null) s.server.projects.snapshotBudget = AnalysisWire.MAX_RESULT_ALLOCATION
+		+ int.view(two.retainedBytes + three.retainedBytes) - 1;
+}
+// p4 has never been analyzed: its only analysis was refused. Under a budget
+// with room for one complete snapshot beside a reservation, p3's complete
+// analysis evicts p1's, which p2's had left as the only other snapshot, and
+// p1 has none when the request replies. Neither contributes, and the reply
+// succeeds.
+def test_partial_best_effort(t: Tester) {
+	var s = PartialSymbolSession.new(t, true, 4), one = s.context(1);
+	prepareBestEffort(t, s);
+	var id = s.request("closed");
+	t.assertz(false, s.immediate);
+	s.settle();
+	t.assert(one.snapshot == null && one.evicted, "p1's complete snapshot was evicted");
+	t.assertz(true, s.completeCurrent(2) && s.completeCurrent(3));
+	t.assert(s.context(4).snapshot == null, "p4 is still not analyzed");
+	expectSymbols(t, closedSymbols([2, 3], []), s.symbols(id));
+	s.close();
+}
+// The projects of test_partial_best_effort and its budget.
+def prepareBestEffort(t: Tester, s: PartialSymbolSession) {
+	s.server.projects.snapshotBudget = 0;
+	s.open(1);
+	s.settle();
+	s.server.projects.snapshotBudget = s.server.projects.MAX_SNAPSHOT_BYTES;
+	s.edit(1);
+	s.open(2);
+	s.open(3);
+	s.settle();
+	s.references(1);
+	s.settle();
+	var one = s.context(1), size = if(one.snapshot != null && one.snapshot.complete, one.snapshot.retainedBytes);
+	t.assert(size > 0, "p1 is complete");
+	s.edit(1);
+	s.settle();
+	t.assert(s.context(4).snapshot == null && !s.context(4).evicted, "p4 has never been analyzed");
+	for (n = 1; n <= 3; n++) t.assertz(false, s.context(n).snapshot == null || s.context(n).snapshot.complete);
+	// A reservation with p1's provenance, of its two sources, and some slack.
+	for (source in one.sources) size += 272L + source.path.length + source.uri.length;
+	s.server.projects.snapshotBudget = AnalysisWire.MAX_RESULT_ALLOCATION + int.view(size) + 1024 + 256;
+}
+// A waiting request is answered with RequestCancelled when it is cancelled
+// or the server closes, and once it loses its slot to the bound on waiting
+// requests, from the complete snapshots then held.
+def test_partial_cancel_bound_close(t: Tester) {
+	var s = PartialSymbolSession.new(t, true, 2);
+	s.open(1);
+	s.settle();
+	var id = s.request("closed");
+	s.cancel(id);
+	t.asserti(LspErrorCode.REQUEST_CANCELLED, s.errorCode(id));
+	s.settle();
+	t.asserti(1, s.replyCount(id));
+	bounded(t, s);
+	id = s.request("closed");
+	t.assertz(false, s.immediate);
+	s.close();
+	t.asserti(LspErrorCode.REQUEST_CANCELLED, s.errorCode(id));
+	t.asserti(1, s.replyCount(id));
+}
+// A query of 1,025 UTF-8 bytes is answered at once from the snapshots held.
+// A query of 1,024 UTF-8 bytes waits for a complete analysis.
+def test_partial_long_query(t: Tester) {
+	var s = PartialSymbolSession.new(t, true, 1);
+	s.open(1);
+	s.settle();
+	var query = StringBuilder.new();
+	for (i < 512) query.puts("\xC3\xA9");
+	var shortQuery = query.toString();
+	var long = s.request(Strings.format1("%sq", shortQuery));
+	t.assertz(true, s.immediate);
+	t.asserti(1, s.replyCount(long));
+	t.asserti(0, s.symbols(long).length);
+	t.assertz(false, s.server.analyzing());
+	var short = s.request(shortQuery);
+	t.assertz(false, s.immediate);
+	t.asserti(0, s.replyCount(short));
+	s.settle();
+	t.asserti(1, s.replyCount(short));
+	s.close();
+}
+// Both searches wait for p1 and p2, while the hovers wait for p1's next partial
+// analysis. p1 retains its previous complete snapshot during the wait.
+def bounded(t: Tester, s: PartialSymbolSession) {
+	s.open(2);
+	s.references(1);
+	s.settle();
+	var two = s.context(2).snapshot;
+	t.assert(two != null && !two.complete, "p2 needs completion");
+	s.edit(1);
+	var first = s.request("Closed1");
+	t.assertz(false, s.immediate);
+	t.assertz(true, s.supervisor.busy());
+	var second = s.request("Closed2");
+	t.assertz(false, s.immediate);
+	s.edit(1);
+	var firstHover = s.nextId;
+	for (i < 254) s.send("textDocument/hover", 1, "");
+	t.assert(s.reply(first) == null && s.reply(second) == null, "both searches still wait with 254 hovers");
+	s.send("textDocument/hover", 1, "");
+	t.assert(s.reply(second) == null && s.reply(firstHover) == null, "only the oldest search loses its slot");
+	expectSymbols(t, closedSymbols([1], []), s.symbols(first));
+	s.settle();
+	t.assertz(true, s.completeCurrent(2));
+	expectSymbols(t, closedSymbols([2], []), s.symbols(second));
+	t.asserti(1, s.replyCount(first));
+	t.asserti(1, s.replyCount(second));
+	for (h = firstHover; h < s.nextId; h++) t.assert(s.reply(h) != null, "the hovers are answered");
 }

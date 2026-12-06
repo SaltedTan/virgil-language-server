@@ -56,8 +56,8 @@ class LspServer {
 	var sendNotification: Array<byte> -> void;
 	private var documentSync: LspDocumentSync;
 	private var developmentAnalysis: LspDevelopmentAnalysis;
-	// Definition, hover, references, document highlight, signature help, and
-	// rename requests, answered from snapshots.
+	// Definition, hover, references, document highlight, signature help,
+	// rename, and workspace symbol requests, answered from snapshots.
 	private var snapshotRequests: LspSnapshotRequests;
 	private def hover = LspHover.new();
 	private var inlayHints: LspInlayHints;
@@ -101,7 +101,6 @@ class LspServer {
 		documentSync.capacityWarning = capacityExceeded;
 		documentSync.register(dispatcher);
 		documentSymbols.register(dispatcher);
-		workspaceSymbols.register(dispatcher);
 		foldingRanges.register(dispatcher);
 		formatting.register(dispatcher);
 		formatting.warn = projectWarning;
@@ -110,6 +109,7 @@ class LspServer {
 		documents.onOutOfSync = completion.rememberRefusals;
 		completion.register(dispatcher);
 		snapshotRequests = LspSnapshotRequests.new(documents, projects, publishNotification);
+		workspaceSymbols.register(dispatcher, snapshotRequests);
 		snapshotRequests.register(dispatcher, "textDocument/definition", "definition", LspDefinition.answer);
 		snapshotRequests.register(dispatcher, "textDocument/typeDefinition", "type definition", LspDefinition.typeAnswer);
 		snapshotRequests.register(dispatcher, "textDocument/hover", "hover", hover.answer);
@@ -167,6 +167,7 @@ class LspServer {
 		semanticDiagnostics.info = analysisInfo;
 		semanticDiagnostics.compareOpen = analyzedOwners;
 		snapshotRequests.whenAnalyzed = semanticDiagnostics.whenAnalyzed;
+		snapshotRequests.whenComplete = semanticDiagnostics.whenComplete;
 		rename.scheduler = semanticDiagnostics;
 		completion.scheduler = semanticDiagnostics;
 		signatureHelp.scheduler = semanticDiagnostics;
