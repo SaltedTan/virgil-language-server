@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- After an analysis fails, the server notices a project file that was replaced on disk without a file event, as it already did after an analysis that completes. Before, workspace symbols could keep listing a file that the new project file leaves out, and the old project's diagnostics stayed, until the next request about a document or the next event ([#682](https://github.com/SaltedTan/virgil-language-server/issues/682)).
+- After an analysis fails, the server notices when a project file with no open editor buffer was replaced on disk without a file event, as it already did after an analysis that completes. Before, workspace symbols could keep listing a file that the new project file leaves out, and the old project's diagnostics stayed, until the next request about a document or the next event ([#682](https://github.com/SaltedTan/virgil-language-server/issues/682)).
 
 ## [1.0.0] - 2026-11-29
 
