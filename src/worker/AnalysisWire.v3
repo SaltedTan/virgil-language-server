@@ -1275,7 +1275,8 @@ class AnalysisWireReader {
 	private var budget = long.view(AnalysisWire.MAX_RESULT_ALLOCATION);
 	def var overBudget: bool;
 
-	new(payload: Array<byte>, kind: byte) {
+	private def payload: Array<byte>;
+	new(payload, kind: byte) {
 		r = DataReader.new(payload);
 		remaining = if(kind == AnalysisWire.RESULT, long.view(AnalysisWire.MAX_RESULT_ALLOCATION), long.max);
 		if (r.read1() != kind) r.fail("unexpected message kind");
@@ -1300,7 +1301,39 @@ class AnalysisWireReader {
 	def readByte() -> byte {
 		return r.read1();
 	}
+	// A signed LEB128 number, as DataReader.read_sleb32 reads it. A number
+	// of four bytes or fewer, all within the limit, is read here, which
+	// cannot be out of range or overlong; the reader reads any other, and
+	// fails as it does. A result's numbers are mostly one to three bytes,
+	// and reading them took two fifths of decoding the Aeneas sources'.
 	def readInt() -> int {
+		var p = r.pos, data = payload;
+		if (p >= 0 && p + 4 <= r.limit) {
+			var b = data[p];
+			if (b < 0x80) {
+				r.at(p + 1);
+				return i7.view(b);
+			}
+			var v = int.view(b & 0x7F);
+			b = data[p + 1];
+			v |= int.view(b & 0x7F) << 7;
+			if (b < 0x80) {
+				r.at(p + 2);
+				return (v << 18) >> 18;
+			}
+			b = data[p + 2];
+			v |= int.view(b & 0x7F) << 14;
+			if (b < 0x80) {
+				r.at(p + 3);
+				return (v << 11) >> 11;
+			}
+			b = data[p + 3];
+			v |= int.view(b & 0x7F) << 21;
+			if (b < 0x80) {
+				r.at(p + 4);
+				return (v << 4) >> 4;
+			}
+		}
 		return r.read_sleb32();
 	}
 	def readLong() -> long {
@@ -1315,7 +1348,7 @@ class AnalysisWireReader {
 	// A count of items, each of which takes at least {itemBytes} more bytes,
 	// so that a count can't make the reader allocate beyond the message's size.
 	def readCount(itemBytes: int, allocationBytes: int) -> int {
-		var n = r.read_sleb32();
+		var n = readInt();
 		if (n < 0 || n > r.available() / itemBytes) {
 			r.fail("invalid count");
 			return 0;
@@ -1325,7 +1358,7 @@ class AnalysisWireReader {
 	// Index strings need only snapshot storage. Diagnostic strings also need
 	// room for JSON escaping and response buffers, charged at 32 bytes per byte.
 	def readString(allocationBytes: int) -> string {
-		var n = r.read_sleb32();
+		var n = readInt();
 		if (n == -1) return null;
 		if (n < -1 || n > r.available()) {
 			r.fail("invalid string length");
@@ -1354,7 +1387,7 @@ class AnalysisWireReader {
 	}
 	// An index into a table of {count} paths, or -1 for an invalid one.
 	def readPathIndex(count: int) -> int {
-		var i = r.read_sleb32();
+		var i = readInt();
 		if (u32.view(i) >= u32.view(count)) {
 			r.fail("invalid path index");
 			return -1;
@@ -1365,7 +1398,7 @@ class AnalysisWireReader {
 	// snapshot packs the flag in the sign bit of the existing target int:
 	// the allocation bound limits declaration indexes well below 2^31.
 	def readOccurrenceTarget(declarations: int) -> int {
-		var packed = r.read_sleb32(), write = packed < 0;
+		var packed = readInt(), write = packed < 0;
 		var index = if(write, ~packed, packed);
 		if (u32.view(index) >= u32.view(declarations)) {
 			r.fail("invalid declaration index");
@@ -1375,7 +1408,7 @@ class AnalysisWireReader {
 	}
 	// A source type's declaration ID plus one, or zero for no location.
 	def readOptionalTarget(declarations: int) -> int {
-		var i = r.read_sleb32();
+		var i = readInt();
 		if (i < 0 || i > declarations) {
 			r.fail("invalid type declaration index");
 			return 0;
@@ -1385,7 +1418,7 @@ class AnalysisWireReader {
 	// Declaration {i}'s parent: another declaration's index plus one, or
 	// zero for none. checkParents then checks both declarations' kinds.
 	def readParent(i: int, declarations: int) -> int {
-		var p = r.read_sleb32();
+		var p = readInt();
 		if (p < 0 || p > declarations || p == i + 1) {
 			r.fail("invalid parent declaration index");
 			return 0;
@@ -1413,7 +1446,7 @@ class AnalysisWireReader {
 		if (r.ok && AnalysisWire.dropCycles(parents)) r.fail("cyclic parent declarations");
 	}
 	def readTarget(declarations: int) -> int {
-		var i = r.read_sleb32();
+		var i = readInt();
 		if (u32.view(i) >= u32.view(declarations)) {
 			r.fail("invalid declaration index");
 			return 0;
@@ -1427,7 +1460,7 @@ class AnalysisWireReader {
 	}
 	// The index of a string table entry, which is never null.
 	def readStringId(strings: Array<string>) -> int {
-		var i = r.read_sleb32();
+		var i = readInt();
 		if (u32.view(i) >= u32.view(strings.length) || strings[i] == null) {
 			r.fail("invalid string index");
 			return 0;
@@ -1436,7 +1469,7 @@ class AnalysisWireReader {
 	}
 	// A string table index plus one, or zero for null.
 	def readOptionalString(strings: Array<string>) -> string {
-		var i = r.read_sleb32();
+		var i = readInt();
 		if (i == 0) return null;
 		if (u32.view(i - 1) >= u32.view(strings.length) || strings[i - 1] == null) {
 			r.fail("invalid string index");
@@ -1477,13 +1510,13 @@ class AnalysisWireReader {
 	// and column, offset, length. Full coordinates retain four range ints.
 	// Both wire forms still send and validate all four numbers.
 	def readOccurrenceCount() -> int {
-		var encoded = r.read_sleb32(), n = if(encoded < 0, -long.view(encoded), long.view(encoded));
+		var encoded = readInt(), n = if(encoded < 0, -long.view(encoded), long.view(encoded));
 		if (n > r.available() / 5) { r.fail("invalid occurrence count"); return 0; }
 		return if(reserve(64 + n * if(encoded < 0, 16, 20)), encoded, 0);
 	}
 	def readOccurrenceSpan(a: Array<int>, i: int, end: int, compact: bool) -> int {
 		if (!compact) return readSpan(a, i, end);
-		var line = r.read_sleb32(), column = r.read_sleb32(), offset = r.read_sleb32(), length = r.read_sleb32();
+		var line = readInt(), column = readInt(), offset = readInt(), length = readInt();
 		if (line < 1 || line > 65535 || column < 1 || column > 65535 || offset < end
 				|| length < 1 || length > int.max - offset || length > int.max - column) {
 			r.fail("invalid compact use range"); return end;
@@ -1498,7 +1531,7 @@ class AnalysisWireReader {
 	// starts at or after {end}, the end of the previous use, so that uses
 	// are in byte order without overlaps, as a binary search requires.
 	def readSpan(a: Array<int>, i: int, end: int) -> int {
-		var line = r.read_sleb32(), column = r.read_sleb32(), offset = r.read_sleb32(), length = r.read_sleb32();
+		var line = readInt(), column = readInt(), offset = readInt(), length = readInt();
 		if (line < 1 || column < 1 || offset < end || length < 1 || length > int.max - offset || length > int.max - column) {
 			r.fail("invalid use range");
 			return end;
@@ -1521,7 +1554,7 @@ class AnalysisWireReader {
 		}
 	}
 	def readHints(file: AnalysisSnapshotFile, declarations: Array<AnalysisDeclaration>, strings: Array<string>) {
-		var count = r.read_sleb32(), start = r.pos;
+		var count = readInt(), start = r.pos;
 		if (count < 0 || count > r.available() / 4) return fail("invalid hint count");
 		if (count == 0) return;
 		if (hintLabelStrings != strings) {
@@ -1553,7 +1586,7 @@ class AnalysisWireReader {
 	// declaration name, strictly in source order. Bounds apply even to a
 	// no-parse snapshot; no index can escape the declaration table.
 	def readTypeTargets(file: AnalysisSnapshotFile, declarations: Array<AnalysisDeclaration>) -> AnalysisSnapshotTypeTargets {
-		var count = r.read_sleb32(), start = r.pos;
+		var count = readInt(), start = r.pos;
 		if (count < 0 || count > r.available() / 2) {
 			r.fail("invalid type target count");
 			return null;
@@ -1568,7 +1601,7 @@ class AnalysisWireReader {
 		var checkpoints = Array<int>.new(2 * blocks), previous = -1;
 		var occurrence = 0, builtin = 0, site = file.firstSite;
 		for (i = 0; i < count && r.ok; i++) {
-			var delta = r.read_sleb32(), offset = if(i % 32 == 0, long.view(delta), long.view(previous) + delta);
+			var delta = readInt(), offset = if(i % 32 == 0, long.view(delta), long.view(previous) + delta);
 			if (delta < 0 || offset <= previous || offset > int.max) {
 				r.fail("invalid type target offset");
 				break;
@@ -1601,7 +1634,7 @@ class AnalysisWireReader {
 	def readSignatures(strings: Array<string>) -> AnalysisSnapshotSignatures {
 		var count = readCount(1, 4), start = r.pos, total = 0;
 		for (i < count) {
-			var n = r.read_sleb32();
+			var n = readInt();
 			if (n < 0 || n > r.available()) {
 				r.fail("invalid string length");
 				break;
@@ -1627,9 +1660,9 @@ class AnalysisWireReader {
 		start = r.pos;
 		for (i = 0; i < records && r.ok; i++) {
 			offsets[i] = r.pos - start;
-			var label = readStringRef(table), offset = r.read_sleb32();
+			var label = readStringRef(table), offset = readInt();
 			if (r.ok && (offset < 0 || offset > table.length(label))) r.fail("invalid parameter offset");
-			var n = r.read_sleb32(), end = long.view(offset);
+			var n = readInt(), end = long.view(offset);
 			if (n < 0 || n > r.available()) r.fail("invalid parameter count");
 			// Laid out from the offset with separators, as the label lists
 			// them, the parameters end at an offset that an int holds.
@@ -1643,7 +1676,7 @@ class AnalysisWireReader {
 		return AnalysisSnapshotSignatures.new(strings, text, textOffsets, copyFrom(start, 64), offsets);
 	}
 	private def readStringRef(table: AnalysisSnapshotSignatures) -> int {
-		var i = r.read_sleb32();
+		var i = readInt();
 		if (!table.valid(i)) {
 			r.fail("invalid string index");
 			return 0;
@@ -1708,7 +1741,7 @@ class AnalysisWireReader {
 			args[2 * i + 1] = cursor.argEnd;
 		}
 		if (!r.ok || !cursor.finish()) return null;
-		var target = r.read_sleb32() - 1;
+		var target = readInt() - 1;
 		if (target < -1 || target >= declarations.length) {
 			r.fail("invalid declaration index");
 			return null;
@@ -1727,7 +1760,7 @@ class AnalysisWireReader {
 	// each a different declaration, with levels that never decrease. Each
 	// candidate takes at least two bytes and is charged its index and level.
 	def readScope(declarations: int) -> AnalysisSnapshotScope {
-		var flags = r.read1(), thisLevel = r.read_sleb32();
+		var flags = r.read1(), thisLevel = readInt();
 		if (flags > AnalysisWire.SCOPE_TRUNCATED || thisLevel < -1) {
 			r.fail("invalid scope");
 			return null;
@@ -1740,7 +1773,7 @@ class AnalysisWireReader {
 		var indices = Array<int>.new(count), levels = Array<int>.new(count), previous = 0;
 		for (i = 0; i < count && r.ok; i++) {
 			indices[i] = readTarget(declarations);
-			var level = r.read_sleb32();
+			var level = readInt();
 			if (level < previous) r.fail("invalid scope level");
 			levels[i] = previous = level;
 		}
@@ -1787,7 +1820,7 @@ class AnalysisWireReader {
 		var indices = Array<int>.new(count), names = Array<string>.new(count), kinds = Array<AnalysisDeclKind>.new(count);
 		var details = Array<string>.new(count), levels = Array<int>.new(count), previous = 0;
 		for (i = 0; i < count && r.ok; i++) {
-			var index = r.read_sleb32() - 1;
+			var index = readInt() - 1;
 			if (index == -1) {
 				kinds[i] = readKind();
 				names[i] = readStringIndex(strings);
@@ -1802,7 +1835,7 @@ class AnalysisWireReader {
 			if (r.ok && !memberKind(kinds[i])) r.fail("invalid member kind");
 			indices[i] = index;
 			details[i] = readOptionalString(strings);
-			var level = r.read_sleb32();
+			var level = readInt();
 			if (level < previous) r.fail("invalid member level");
 			levels[i] = previous = level;
 		}
@@ -1858,7 +1891,7 @@ class AnalysisWireReader {
 	// not zero, so that the comment lies in the file before the name. The
 	// name lies in the file ({readRange}), so the comment does too.
 	def readComment(d: AnalysisDocumentedDeclaration) {
-		var gap = r.read_sleb32(), length = r.read_sleb32(), name = d.range.beginOffset;
+		var gap = readInt(), length = readInt(), name = d.range.beginOffset;
 		if (name < 0 || gap < 0 || gap > name || length <= 0 || length > name - gap) {
 			r.fail("invalid declaration comment");
 			return;
@@ -1879,8 +1912,8 @@ class AnalysisWireReader {
 	// A declaration's range in {path}, whose offsets, unless -1 for none,
 	// must be at most {length}, its file's.
 	def readRange(path: string, length: int) -> AnalysisRange {
-		var range = AnalysisRange.new(path, r.read_sleb32(), r.read_sleb32(), r.read_sleb32(), r.read_sleb32(),
-			r.read_sleb32(), r.read_sleb32());
+		var range = AnalysisRange.new(path, readInt(), readInt(), readInt(), readInt(),
+			readInt(), readInt());
 		if (range.beginOffset > length || range.endOffset > length) r.fail("declaration offset past the end of its file");
 		return range;
 	}
