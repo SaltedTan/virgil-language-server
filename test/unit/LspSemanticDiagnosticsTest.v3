@@ -2541,9 +2541,11 @@ def test_partial_idle_restarts(t: Tester) {
 	semantic.schedule([s.context()], false);
 	s.settle();
 	var before = s.generation(), text = PARTIAL_A;
+	var pause = 3 * IDLE_MS / 4, sinceEdit = IDLE_MS / 3;
+	var advanced = 0;
 	for (round < 4) {
-		// A pause of 1,200 ms after the event and the debounce.
-		semantic.advance(IDLE_MS - 1000);
+		// Edit three quarters into the idle period, then poll past its original deadline.
+		semantic.advance(pause - advanced);
 		semantic.onPoll();
 		t.assertz(false, s.supervisor.busy());
 		text = Strings.format1("%s\n", text);
@@ -2553,6 +2555,10 @@ def test_partial_idle_restarts(t: Tester) {
 		t.assert(due >= 0 && due <= semantic.DEBOUNCE_MS, "only the waiting analysis is due");
 		semantic.advance(semantic.DEBOUNCE_MS);
 		s.settle();
+		semantic.advance(sinceEdit - semantic.DEBOUNCE_MS);
+		advanced = sinceEdit;
+		semantic.onPoll();
+		t.assertz(false, s.supervisor.busy());
 		var remaining = semantic.pollTimeout();
 		t.assert(remaining > IDLE_MS / 2, Strings.format1("the idle period restarted at the edit: %d ms remain", remaining));
 	}
