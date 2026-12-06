@@ -287,14 +287,62 @@ def host_info(affinity, worker=None):
             "load_average": list(os.getloadavg()) if hasattr(os, "getloadavg") else None}
 
 
+# Worker protocol version 19 lets an automatic analysis select files, so that
+# its snapshot can be partial (ADR-0021). A build from before it retains only
+# complete snapshots, and its virgil-lsp/snapshot reply has no `complete` member.
+SELECTION_PROTOCOL = 19
+PROTOCOL_SOURCE = "src/worker/AnalysisWire.v3"
+
+
+def analysis_protocol(exe, build):
+    """The worker protocol version {exe} was compiled with, and its source: (version, how), or (None, None).
+
+    The benchmark metadata {build} records it as `analysis_protocol_version`.
+    Older metadata doesn't, so the version is read from PROTOCOL_SOURCE in
+    the checkout that built {exe}. A relative output path identifies the
+    checkout. For an absolute output path, look up from {exe}'s directory.
+    In either case the source must match the metadata's SHA-256.
+    """
+    if not build:
+        return None, None
+    if "analysis_protocol_version" in build:
+        return build["analysis_protocol_version"], "metadata"
+    digest = (build.get("source_sha256") or {}).get(PROTOCOL_SOURCE)
+    output = next((arg[len("-output="):] for arg in (build.get("commands") or {}).get("virgil-lsp", ())
+                   if arg.startswith("-output=")), None)
+    if digest is None or output is None:
+        return None, None
+    output, directory = Path(output), Path(exe).parent
+    if output.is_absolute():
+        candidates = (directory, *directory.parents)
+    else:
+        parts = output.parts
+        if not parts or len(parts) >= len(directory.parts) or directory.parts[-len(parts):] != parts:
+            return None, None
+        candidates = (directory.parents[len(parts) - 1],)
+    for candidate in candidates:
+        try:
+            data = (candidate / PROTOCOL_SOURCE).read_bytes()
+        except OSError:
+            continue
+        if corpus.sha256(data) == digest:
+            match = re.search(rb"^\s*def PROTOCOL_VERSION = (\d+);", data, re.M)
+            if match:
+                return int(match[1]), "source"
+    return None, None
+
+
 def binary_info(exe, smoke=False):
     info = {"exe": str(exe), "version": command(str(exe), "--version"),
             "binaries": {p.name: {"sha256": corpus.sha256(p.read_bytes()), "bytes": p.stat().st_size}
                          for p in (exe, exe.with_name("virgil-lsp-worker"))},
             "build_info": optional_file(exe.parent / "gen/BuildInfo.v3")}
     manifest = exe.parent / "benchmark-build.json"
-    check(smoke or manifest.exists(), f"missing {manifest}; build with make BUILD={exe.parent} bench-metadata")
+    check(smoke or manifest.exists(), f"missing {manifest}; run make bench-metadata from the build's checkout "
+                                     "with BUILD set to the checkout-relative executable directory")
     info["build"] = json.loads(manifest.read_text()) if manifest.exists() else None
+    version, source = analysis_protocol(exe, info["build"])
+    info["analysis_protocol"] = {"version": version, "source": source}
     return info
 
 
@@ -484,14 +532,22 @@ class ResourceSampler:
         return summary
 
 
-def logs(session, offset=0):
+def logs(session, offset=0, end=None):
     # pread does not change the file offset shared with the child writing stderr.
-    return os.pread(session.err.fileno(), os.fstat(session.err.fileno()).st_size - offset, offset).decode(errors="replace")
+    fd = session.err.fileno()
+    if end is None:
+        end = os.fstat(fd).st_size
+    return os.pread(fd, end - offset, offset).decode(errors="replace")
 
 
 def probes(text):
     return [{"process": role, "analysis_id": int(id), "metric": metric, "value": int(value)}
             for role, id, metric, value in re.findall(r"^BENCH (server|worker) (\d+) (\w+) (-?\d+)$", text, re.M)]
+
+
+def snapshot_generations(session, offset, end):
+    return [p["analysis_id"] for p in probes(logs(session, offset, end))
+            if (p["process"], p["metric"]) == ("server", "snapshot_bytes")]
 
 
 def discarded_analyses(trace):
@@ -654,8 +710,11 @@ def parse_work_inputs(name, project):
 
 
 class Block:
-    def __init__(self, exe, project, args, row, mover=None):
+    def __init__(self, exe, project, args, row, mover=None, protocol=None):
         self.exe, self.p, self.args, self.row, self.mover = exe, project, args, row, mover
+        # Only a build whose metadata or sources say it predates selections
+        # may answer virgil-lsp/snapshot without `complete`.
+        self.predates_selection = protocol is not None and protocol < SELECTION_PROTOCOL
         self.worker_cpu = mover.cpu if mover else None
         self.uri = (ROOT / project["query"]["path"]).as_uri()
         self.text = (ROOT / project["query"]["path"]).read_text()
@@ -665,6 +724,7 @@ class Block:
         # Keep all measured operations below retirement, including warmups and resets.
         self.options = ["--worker-max-analyses=" + str(50 + 20 * (args.warmups + args.operations))]
         self.s = None
+        self.session_id = 0
         self.sampler = None
         self.analysis_generation = 0
 
@@ -676,14 +736,25 @@ class Block:
     def request(self, method, params=None):
         return self.s.result(self.s.send(method, params), timeout=60)
 
-    def snapshot(self, result=None, diagnostics=None):
+    def snapshot(self, result=None, diagnostics=None, complete=False):
+        """The current project snapshot, checked; with {complete}, it must be complete."""
         if result is None:
             result = self.request("virgil-lsp/snapshot")
         check(result is not None and result["diagnostics"] == (diagnostics or []), result)
         check(result["documentVersions"] == [
             {"uri": uri, "version": self.version if uri == self.uri else None, "current": True}
             for uri in self.uris], result)
+        check(not complete or self.snapshot_complete(result), ("snapshot is not complete", result))
         return result
+
+    def snapshot_complete(self, result):
+        """Whether a snapshot reply is complete; a missing member means so only before selections."""
+        if "complete" not in result:
+            check(self.predates_selection, ("snapshot without `complete` from a build not known to "
+                                            f"predate worker protocol {SELECTION_PROTOCOL}", result))
+            return True
+        check(type(result["complete"]) is bool, ("snapshot `complete`", result))
+        return result["complete"]
 
     def definition(self, result):
         check(result == location(self.p["definition"]), ("definition", result))
@@ -698,11 +769,16 @@ class Block:
         start = time.perf_counter_ns()
         result = action()
         elapsed = (time.perf_counter_ns() - start) / 1e6
+        end = (os.fstat(self.s.err.fileno()).st_size
+               if scenario in ("syntax_diagnostic", "semantic_diagnostic") else None)
         validate(result)  # Do not publish a fast sample for a failed/fallback answer.
-        self.row["samples"].append({"scenario": scenario, "iteration": iteration,
-                                    "warmup": iteration < self.args.warmups,
-                                    "version": self.version, "server_pid": self.s.proc.pid, "latency_ms": elapsed,
-                                    "probes": probes(logs(self.s, offset))})
+        sample = {"scenario": scenario, "iteration": iteration, "warmup": iteration < self.args.warmups,
+                  "version": self.version, "server_pid": self.s.proc.pid, "latency_ms": elapsed,
+                  "probes": probes(logs(self.s, offset))}
+        if end is not None:
+            sample["_session_id"] = self.session_id
+            sample["_snapshot_generations"] = snapshot_generations(self.s, offset, end)
+        self.row["samples"].append(sample)
 
     def change(self, text):
         self.version += 1
@@ -968,6 +1044,7 @@ class Block:
             elif kind == 3:
                 send_hint()
 
+        end = os.fstat(self.s.err.fileno()).st_size
         last_key_ns = key_times[-1]
         names = keywords_only = empty = empty_incomplete = 0
         names_latency_ms = []
@@ -1003,7 +1080,9 @@ class Block:
             "diagnostic_latency_ms": (diagnostic_ns - last_key_ns) / 1e6,
             "discarded_analyses": discarded_analyses(trace),
             "worker_replacements": len(re.findall(r"^virgil-lsp: replacing analysis worker ", trace, re.M)),
-            "request_ids": list(sent), "probes": probes(trace)})
+            "request_ids": list(sent), "probes": probes(trace),
+            "_session_id": self.session_id,
+            "_snapshot_generations": snapshot_generations(self.s, offset, end)})
 
     def typing_burst(self, iteration):
         """Four edits 20 ms apart, cancelling the preceding completion each time.
@@ -1063,6 +1142,11 @@ class Block:
             "worker_starts": sum(p["metric"] == "worker_start_us" for p in metrics),
             "request_ids": ids, "probes": metrics})
 
+    def validate_references(self, result):
+        check(isinstance(result, list) and sorted(result, key=lambda value: json.dumps(value, sort_keys=True)) ==
+              sorted(map(location, self.p["references"]), key=lambda value: json.dumps(value, sort_keys=True)),
+              ("references", result))
+
     def validate_rename(self, result):
         check(isinstance(result, dict) and set(result) == {"documentChanges"}, result)
         actual = []
@@ -1096,6 +1180,7 @@ class Block:
             options = [f"--worker-max-analyses={50 + analyses_per_replay * count}"]
         self.command = [str(self.exe), "--stdio", *options]
         inlay_refresh = self.args.inlay_refresh or editor
+        self.session_id += 1
         self.s = (HintsSession if inlay_refresh else Session)(self.exe, *options)
         if not editor and (self.args.error_result or self.args.parse_work):
             # Per-process memory for the opt-in workloads; the default run is unsampled.
@@ -1115,7 +1200,7 @@ class Block:
             if self.mover:
                 self.mover.settle(self.s.proc.pid)
             summary = self.stop_sampler()  # Before shutdown, while the PIDs are still this session's.
-            record = {"pid": self.s.proc.pid, "command": self.command,
+            record = {"_session_id": self.session_id, "pid": self.s.proc.pid, "command": self.command,
                       "resources": resources(self.s.proc.pid, cpus=bool(self.mover)), "stderr": logs(self.s)}
             if summary:
                 record["resource_summary"] = summary
@@ -1124,6 +1209,7 @@ class Block:
                                                           logged=worker_pids(record["stderr"]))
             self.row["processes"].append(record)
             self.s.shutdown()
+            record["stderr"] = logs(self.s)
             self.s.close()
             self.s = None
 
@@ -1168,6 +1254,7 @@ class Block:
         if order == "source_first":
             documents.reverse()
         self.version, self.command = 1, [str(self.exe), "--stdio"]
+        self.session_id += 1
         launch = time.perf_counter_ns()
         self.s = Session(self.exe)
         self.sampler = ResourceSampler(self.s.proc.pid, "warmup" if warmup else scenario,
@@ -1300,19 +1387,24 @@ class Block:
                                  lambda: self.request("virgil-lsp/analyze", {"uri": self.uri}), self.analysis)
                 if self.has_inlay_hints:
                     check(len(self.s.refreshes) == refreshes_before, "unchanged project analyses refreshed hints")
+            references = {"context": {"includeDeclaration": True}}
+            # The definition above waited for the configuration's first automatic
+            # analysis, which a build with selections makes partial. An unmeasured
+            # references request waits for a complete one, so that every
+            # navigation request below sees a complete snapshot (ADR-0021).
+            self.validate_references(self.request("textDocument/references", {**self.query, **references}))
             for i in range(count):
                 for method, extra, validate in (
                     ("definition", {}, self.definition),
                     ("hover", {}, lambda r: check(r is not None and r["contents"]["kind"] == "plaintext" and
                                                  r["contents"]["value"].startswith(self.p["hover_prefix"]) and
                                                  r["range"] == self.p["query"]["range"], ("hover", r))),
-                    ("references", {"context": {"includeDeclaration": True}},
-                     lambda r: check(isinstance(r, list) and sorted(r, key=lambda value: json.dumps(value, sort_keys=True)) ==
-                                     sorted(map(location, self.p["references"]), key=lambda value: json.dumps(value, sort_keys=True)), ("references", r))),
+                    ("references", references, self.validate_references),
                     ("prepareRename", {}, lambda r: check(r == {"placeholder": self.p["query"]["token"],
                                                                "range": self.p["query"]["range"]}, r)),
                     ("rename", {"newName": self.p["rename_to"]}, self.validate_rename)):
-                    self.snapshot()  # Unmeasured freshness precondition; never a polling loop.
+                    # Unmeasured freshness precondition; never a polling loop.
+                    self.snapshot(complete=True)
                     self.measure(method, i, lambda: self.request("textDocument/" + method, {**self.query, **extra}), validate)
                 comp = {**self.query, "position": self.p["completion_positions"][i % 2]}
                 self.snapshot()
@@ -1348,7 +1440,8 @@ class Block:
                 self.finish_session()
         except BaseException:
             if self.s:
-                self.row["failure"] = {"transcript": self.s.transcript, "stderr": logs(self.s)}
+                self.row["failure"] = {"_session_id": self.session_id, "pid": self.s.proc.pid,
+                                       "transcript": self.s.transcript, "stderr": logs(self.s)}
             raise
         finally:
             if self.sampler:
@@ -1356,6 +1449,37 @@ class Block:
                 self.sampler = None
             if self.s:
                 self.s.close()
+
+
+def record_complete_analyses(blocks):
+    probed_builds, inconsistent, session_flags = set(), {}, []
+    for block in blocks:
+        build = block["build"]
+        traces = {record.pop("_session_id"): record for record in block["processes"]}
+        if "failure" in block:
+            failed = block["failure"]
+            traces[failed.pop("_session_id")] = failed
+        by_session = {}
+        for session_id, record in traces.items():
+            server = [p for p in probes(record["stderr"]) if p["process"] == "server"]
+            installed = collections.Counter(p["analysis_id"] for p in server if p["metric"] == "snapshot_bytes")
+            flags = [p for p in server if p["metric"] == "snapshot_complete"]
+            if flags:
+                probed_builds.add(build)
+            values = {p["analysis_id"]: p["value"] for p in flags if p["value"] in (0, 1)}
+            if installed != collections.Counter(p["analysis_id"] for p in flags) or len(values) != len(flags):
+                inconsistent.setdefault(build, (build, block["project"], record["pid"], "inconsistent snapshot_complete probes"))
+            by_session[session_id] = values
+        session_flags.append(by_session)
+
+    for block, by_session in zip(blocks, session_flags):
+        for sample in block["samples"]:
+            if sample["scenario"] in ("syntax_diagnostic", "semantic_diagnostic", "editor_session"):
+                generations = sample.pop("_snapshot_generations")
+                flags = by_session[sample.pop("_session_id")]
+                known = block["build"] in probed_builds and sample["probes"] and all(g in flags for g in generations)
+                sample["complete_analyses"] = sum(flags[g] for g in generations) if known else None
+    return next((problem for build, problem in inconsistent.items() if build in probed_builds), None)
 
 
 def summaries(blocks):
@@ -1375,6 +1499,9 @@ def summaries(blocks):
                            *EDITOR_NUMERIC_METRICS):
                 if metric in sample:
                     groups[key + (metric,)].append(sample[metric])
+            # Unknown without probes; never a measured zero.
+            if sample.get("complete_analyses") is not None:
+                groups[key + ("complete_analyses",)].append(sample["complete_analyses"])
             for value in sample.get("names_latency_ms", ()):
                 groups[key + ("names_latency_ms",)].append(value)
             for word, value in sample.get("word_first_names_ms", {}).items():
@@ -1382,7 +1509,8 @@ def summaries(blocks):
                     groups[key + ("word_first_names_ms." + word,)].append(value)
             # Preserve each worker transaction, even if an operation runs several.
             for probe in sample["probes"]:
-                groups[key + (probe["process"] + "." + probe["metric"],)].append(probe["value"])
+                if (probe["process"], probe["metric"]) != ("server", "snapshot_complete"):
+                    groups[key + (probe["process"] + "." + probe["metric"],)].append(probe["value"])
         # One value per observed PID and measured phase; an unknown HWM is left out, not zero.
         for process in block.get("processes", ()):
             for record in process.get("resource_summary", {}).get("processes", []):
@@ -1478,16 +1606,21 @@ def main():
                                 "editor_hints": args.editor_hints, "key_ms": args.key_ms},
               "builds": [binary_info(p, args.smoke) for p in executables], "blocks": []}
     try:
-        for block in range(args.blocks):
-            order = list(range(len(executables)))
-            if block % 2:
-                order.reverse()
-            for project in args.project or pinned["projects"]:
-                for build in order:
-                    row = {"block": block, "build": build, "project": project, "samples": [], "processes": []}
-                    result["blocks"].append(row)
-                    Block(executables[build], pinned["projects"][project], args, row, mover).run()
-                    print(f"block {block + 1}, build {build}, {project}: all semantic checks passed", file=sys.stderr)
+        try:
+            for block in range(args.blocks):
+                order = list(range(len(executables)))
+                if block % 2:
+                    order.reverse()
+                for project in args.project or pinned["projects"]:
+                    for build in order:
+                        row = {"block": block, "build": build, "project": project, "samples": [], "processes": []}
+                        result["blocks"].append(row)
+                        protocol = (result["builds"][build].get("analysis_protocol") or {}).get("version")
+                        Block(executables[build], pinned["projects"][project], args, row, mover, protocol).run()
+                        print(f"block {block + 1}, build {build}, {project}: all semantic checks passed", file=sys.stderr)
+        finally:
+            completeness_problem = record_complete_analyses(result["blocks"])
+        check(completeness_problem is None, completeness_problem)
         if mover:
             check(not mover.info["problems"], ("workers not kept on --worker-cpu", mover.info["problems"]))
         expected = {**pinned, "projects": {name: pinned["projects"][name] for name in checked_projects}}
