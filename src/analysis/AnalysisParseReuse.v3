@@ -52,7 +52,7 @@ class AnalysisParsedFile(input: Array<byte>, records: Array<int>) { }
 
 class AnalysisParseMemo(fingerprint: u64) {
 	// The last parse's files, by path; REPEATED for a path that it held more
-	// than once or that did not parse without errors.
+	// than once.
 	private var last = OrderedStringMap<AnalysisParsedFile>.new();
 	// This parse's.
 	private var next: OrderedStringMap<AnalysisParsedFile>;
@@ -63,7 +63,8 @@ class AnalysisParseMemo(fingerprint: u64) {
 
 	def start(paths: Array<string>) {
 		next = OrderedStringMap<AnalysisParsedFile>.new();
-		for (path in paths) if (!next.add(path, null)) next[path] = REPEATED;
+		var seen = OrderedStringMap<bool>.new();
+		for (path in paths) if (!seen.add(path, true)) next[path] = REPEATED;
 		leanFiles = 0;
 		lookupUs = 0;
 	}
@@ -86,10 +87,6 @@ class AnalysisParseMemo(fingerprint: u64) {
 	def kept(path: string, f: AnalysisParsedFile) {
 		leanFiles++;
 		next[path] = f;
-	}
-	// Records that the file at {path} did not parse without errors.
-	def failed(path: string) {
-		next[path] = REPEATED;
 	}
 	// Makes this parse's files the ones the next parse finds.
 	def finish() {

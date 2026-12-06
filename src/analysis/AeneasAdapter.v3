@@ -964,13 +964,9 @@ component AeneasAdapter {
 				if (record) comments.attach(path, parsed.records);
 			} else {
 				if (record && errors.numErrors == 0) comments.add(path, input, file, index);
-				if (memo != null) {
-					// Only a file whose own errors would all have been counted.
-					if (errors.numErrors == before && before < errors.maxErrors && !errors.stopped) {
-						memo.parsed(path, input, if(record, comments.recorded(path)));
-					} else {
-						memo.failed(path);
-					}
+				// Only a file whose own errors would all have been counted.
+				if (memo != null && errors.numErrors == before && before < errors.maxErrors && !errors.stopped) {
+					memo.parsed(path, input, if(record, comments.recorded(path)));
 				}
 			}
 		}
