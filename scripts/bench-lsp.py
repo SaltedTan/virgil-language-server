@@ -568,8 +568,10 @@ def location(site):
     return {"uri": (ROOT / site["path"]).as_uri(), "range": site["range"]}
 
 
-# references_after_edit sends its timed request before the idle period that
-# the restore's edit starts (1,000 ms, ADR-0021 section 5). A restore that
+# references_after_edit aims to send its timed request well before the idle
+# period that the restore's edit starts (1,000 ms, ADR-0021 section 5).
+# The timing guard leaves a 100 ms margin. Server scheduling still
+# determines which event starts the complete analysis. A restore that
 # reaches the limit is discarded and repeated, at most this many times in all.
 REFERENCES_AFTER_EDIT_LIMIT_MS = 900
 REFERENCES_AFTER_EDIT_ATTEMPTS = 3

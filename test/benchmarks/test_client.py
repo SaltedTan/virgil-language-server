@@ -111,16 +111,16 @@ class ValidationTest(unittest.TestCase):
 
     def test_references_after_edit_repeats_late_restores_and_rejects_late_requests(self):
         args, (exe,) = bench.parse_args(["--smoke", "--cpu", "none"])
-        limit, attempts = bench.REFERENCES_AFTER_EDIT_LIMIT_MS, bench.REFERENCES_AFTER_EDIT_ATTEMPTS
         # Each case: the references phase's restore durations, one for each
         # attempt; the second snapshot's and the send's durations; and the
         # rejected delay in milliseconds, or the sample's late_restores.
         for restores, snapshot_seconds, send_seconds, rejected_ms, late in (
                 ([0.625], 0, 0, None, 0),
+                ([0.85], 0, 0.049, None, 0),
                 ([0.95, 0.625], 0, 0, None, 1),
                 ([0.95, 1.5, 0.5], 0, 0, None, 2),
-                ([0.95] * attempts, 0, 0, 950.0, None),
-                ([0.775] * attempts, 0.0625, 0, 900.0, None),
+                ([0.95] * 3 + [0.5], 0, 0, 950.0, None),
+                ([0.775] * 3 + [0.5], 0.0625, 0, 900.0, None),
                 ([0.89], 0, 0.03, 920.0, None)):
             row = {"build": 0, "project": "small", "samples": [], "processes": []}
             block = bench.Block(exe, self.project, args, row)
@@ -183,7 +183,8 @@ class ValidationTest(unittest.TestCase):
                         block.run()
                     scenario, iteration, _, delay, rejected_limit = raised.exception.args[0]
                     self.assertEqual((scenario, iteration, delay, rejected_limit),
-                                     ("references_after_edit", 0, rejected_ms, limit))
+                                     ("references_after_edit", 0, rejected_ms, 900))
+                    self.assertEqual(pending, [] if send_seconds else [0.5])
                     self.assertEqual(references_awaited, [])
                     self.assertFalse(any(sample["scenario"] == "references_after_edit" for sample in row["samples"]))
                 # A request is sent only after a restore within the limit.
