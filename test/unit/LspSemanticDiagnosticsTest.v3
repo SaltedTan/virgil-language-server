@@ -60,6 +60,7 @@ def X = [
 	T("LspSemanticDiagnostics:partial_failed_completion_rescheduled", test_partial_failed_completion_rescheduled),
 	T("LspSemanticDiagnostics:failed_waiter_refreshes_configuration", test_failed_waiter_refreshes_configuration),
 	T("LspSemanticDiagnostics:failed_symbol_waiter_refreshes_configuration", test_failed_symbol_waiter_refreshes_configuration),
+	T("LspSemanticDiagnostics:failed_start_reconciles_configuration", test_failed_start_reconciles_configuration),
 	T("LspSemanticDiagnostics:partial_failed_completion_workspace_symbols", test_partial_failed_completion_workspace_symbols),
 	T("LspSemanticDiagnostics:long_symbol_query_reconciles_configuration", test_long_symbol_query_reconciles_configuration),
 	T("LspSemanticDiagnostics:partial_idle_completes", test_partial_idle_completes),
@@ -2360,6 +2361,42 @@ def test_failed_symbol_waiter_refreshes_configuration(t: Tester) {
 	t.assert(snapshot != null && snapshot.paths.length == 2, "the next analysis uses the configuration written on disk");
 	s.server.close();
 	s.write(file, config);
+}
+// A start that fails notices a project file replaced on disk, after the
+// update that started it has reconciled. The change still pending makes the
+// poll timeout 0, so the next poll retires the replaced context and analyzes
+// the new project without waiting for a message. Here the debounced analysis
+// of an edit fails to capture closed B.v3, which is gone, and the project
+// file no longer lists it; no file event reports either.
+def test_failed_start_reconciles_configuration(t: Tester) {
+	var s = CompletionFailureSession.new(t);
+	var file = s.server.projects.FILE, config = System.fileLoad(ProjectFiles.join(s.base, file));
+	var ctx = s.context(), before = s.failures;
+	s.edit(PARTIAL_A);
+	s.write(file, "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"A.v3\",\"C.v3\"]}]}");
+	var pid = HostOs.spawn(["/bin/rm\x00", "-f\x00", Arrays.concat(ProjectFiles.join(s.base, "B.v3"), "\x00")], [0, 1, 2]);
+	var status = Array<int>.new(1);
+	t.assert(pid > 0 && HostOs.wait(pid, status) == pid && status[0] == 0, "B.v3 removed");
+	var fds = Array<int>.new(4);
+	while (s.failures == before && s.server.analyzing()) {
+		var count = s.supervisor.pollFds(fds, 0);
+		HostOs.poll(fds, count, s.server.pollTimeout());
+		s.server.onPoll();
+	}
+	t.asserti(before + 1, s.failures);
+	t.assert(!ctx.config.current, "the failed start noticed the replaced project file");
+	t.assertz(false, s.supervisor.busy());
+	t.asserti(0, s.server.pollTimeout());
+	s.server.onPoll();
+	t.assert(s.server.analyzing(), "the next poll schedules the new project");
+	s.settle();
+	var replaced = s.context(), snapshot = s.supervisor.snapshot;
+	t.assert(replaced != ctx && replaced.snapshot != null, "the new project was analyzed");
+	t.assert(snapshot != null && snapshot.paths.length == 2, "from the project file on disk");
+	t.asserti(-1, s.server.pollTimeout());
+	s.server.close();
+	s.write(file, config);
+	s.write("B.v3", PARTIAL_B);
 }
 def expectFailureSymbols(t: Tester, s: CompletionFailureSession, id: int, complete: bool, what: string) {
 	if (!complete) return noSymbols(t, s, id, what);

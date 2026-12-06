@@ -139,9 +139,13 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	def idleCount() -> int {
 		return idle.length;
 	}
-	// The poll timeout: the supervisor's deadline, or the next due context or
-	// idle completion.
+	// The poll timeout: 0 while a configuration change waits to be applied,
+	// so that one noticed after an update has reconciled, as by a start that
+	// fails (failed), is applied by the next poll rather than the next
+	// message; otherwise the supervisor's deadline, or the next due context
+	// or idle completion.
 	def pollTimeout() -> int {
+		if (!closed && configurationChanged) return 0;
 		var timeout = supervisor.pollTimeout();
 		if (closed || supervisor.busy()) return timeout;
 		var now = System.ticksMs();
