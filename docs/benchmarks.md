@@ -980,6 +980,94 @@ under the benchmark lock. Medians off / on, for the two rounds:
 Each session ran 477 analyses off and 480 on, with four worker replacements in
 each, which these builds made at 100 analyses.
 
+### Query verification (2026-12-06)
+
+Measured on 2026-12-06 on the i7-14700KF host of the [reference baseline](#reference-baseline)
+for analyses with a completion's or a signature help's query, which type-check
+only the query file's bodies and give the other files' untyped fields and `=>`
+methods their types ([Query verification](architecture.md#query-verification)).
+Most of verification is type-checking bodies: a scratch probe that replayed
+`Verifier.verify()` step by step on `main` `1e57a2b6`, pinned to hardware
+thread 12 under the benchmark lock, took 39.9 ms for the Aeneas corpus, of which
+`typeCheckVstCompound` took 32.0 ms, building the files 2.1 ms, the other
+declarations 3.7 ms, the override checks 0.24 ms, and the initializers' and
+enums' roots 1.6 ms (medians of 21 after a warm-up). For the 225-file x86-64
+unit-test project of a Wizard engine checkout (`x86-64-linux` target), it took
+39.7 ms, of which 31.9 ms were bodies.
+
+The same kind of probe timed `analyzeForScopeAt`, which the worker calls for a
+query, built in this checkout from the change that parses unchanged files lean
+([#697](https://github.com/SaltedTan/virgil-language-server/pull/697), at its
+revision `ae719954`) and from this change. Medians of 21 runs after a warm-up, in
+milliseconds, of verification and of the whole call:
+
+| Query file | Verification, before / after | Whole call, before / after |
+| --- | ---: | ---: |
+| Aeneas, `core/Program.v3` | 38.7 / 8.8 | 73.1 / 40.7 |
+| Aeneas, `vst/Verifier.v3` (106 KB) | 37.5 / 9.8 | 71.2 / 42.3 |
+| 225 files, `src/engine/BinParser.v3` | 38.4 / 9.9 | 75.1 / 43.5 |
+| 225 files, `test/unittest/x86-64-linux/RegionAllocatorTest.v3` | 37.6 / 10.5 | 73.7 / 44.6 |
+
+`analyzeForScope`, which still verifies every body, took 37.6 to 40.9 ms to
+verify in both builds. Of the remaining 9 to 10 ms, giving the other files'
+`=>` methods and untyped fields their types takes about 1.5 ms.
+
+The benchmark compared the two revisions, built in this physical checkout in
+equal-length `build/b-lean` and `build/b-qver` directories with
+`BENCH=1 all bench-metadata`. Worker SHA-256 hashes: before
+`fc72bbf1ea9eadd58db1bdae9f135cdac50511e354aa3c7f72d2453ff427f2b5`, after
+`04e3eeff9d8de34660f9cf563a0b872b9dcae725e72e01896521b420052834a6`; the servers
+differ only in their revision. Every semantic check passed:
+
+```sh
+flock ~/.t3/scratch-virgil/bench.lock python3 scripts/bench-lsp.py \
+  --exe "$PWD/build/b-lean/virgil-lsp" --exe "$PWD/build/b-qver/virgil-lsp" \
+  --require-probes --project aeneas --cpu 12 --worker-cpu 14 --editor-session --output query-verify.json
+```
+
+Medians over 15 operations in milliseconds, before / after:
+
+| Aeneas | Latency | Worker `verify_us` | Server `roundtrip_us` |
+| --- | ---: | ---: | ---: |
+| `completion_miss` | 88.2 / 56.6 | 38.5 / 9.0 | 80.0 / 48.8 |
+| `semantic_diagnostic` | 298.3 / 297.2 | 37.2 / 35.2 | 86.4 / 84.1 |
+| `references_after_edit` | 223.2 / 224.8 | 38.9 / 38.6 | 216.9 / 218.4 |
+| `reused_analysis` | 229.8 / 230.3 | 39.3 / 37.8 | 220.2 / 219.7 |
+| `fresh_analysis` | 305.2 / 307.4 | 50.4 / 52.2 | 296.0 / 297.9 |
+
+Only `completion_miss` asks a query; the other analyses verify every body as
+before, and their differences are within the noise of two builds. A
+completion's analysis allocated 92.4 MB instead of 116.0 MB, and the worker's
+live heap after it didn't change (3,356,336 bytes). In the editor session,
+completion names arrived at 140.8 instead of 169.4 ms (60 samples), and at a
+word's first letter at 142.2 instead of 165.9 ms (`explicitName`) and 144.6
+instead of 174.8 ms (`benchA`); diagnostics (139.9 / 141.4 ms), inlay hints
+(140.8 / 142.3 ms), and semantic tokens (249.4 / 249.3 ms) after the last key
+didn't change. Each session discarded more automatic analyses, a median of 7
+instead of 3 (6 to 10 per session instead of 3 to 6): with hints after every
+change, an automatic analysis that starts sooner after a completion's is more
+often made stale by the next key. The LazyVim sessions below didn't show it.
+
+A scratch LazyVim session recorder, running the shipped LazyVim configuration
+on the 225-file project above, compared the same two builds in two sessions
+each, in both orders, pinned to CPUs 8 to 15 under the benchmark lock.
+Completion replies with names arrived at medians of 85 and 87 ms instead of
+109 and 109 ms (90th percentiles 106 and 110 instead of 139 and 138 ms),
+signature help at 63 and 57 instead of 64 and 66 ms, and the worker used 31.6
+and 31.6 s of CPU time per session instead of 33.8 and 34.2 s, for 480 to 482
+analyses. Inlay hints (94 and 91 instead of 95 and 97 ms), semantic tokens (81
+and 79 instead of 80 and 82 ms), and discarded analyses (11 and 9 instead of 10
+and 9) didn't change.
+
+`AnalysisVerification` unit tests compare both verifications of programs that
+use every step of `Verifier.verify()`. A scratch probe also compared the
+encoded answers of 6,413 scope, member, and call queries spread through six
+files of each project, between `analyzeForScope` and `analyzeForScopeAt`: all
+were identical, and 6,062 had an answer (2,917 scope, 1,900 member, and 1,245
+call answers). Built without giving the other files' `=>` methods and untyped
+fields their types, the probe found 655 different answers (10 percent; up to
+17 percent of a file's).
+
 ### Source capture's read and hash (2026-11-01)
 
 Measured on 2026-11-01 for [#413](https://github.com/SaltedTan/virgil-language-server/issues/413),
