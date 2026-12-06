@@ -59,6 +59,8 @@ def X = [
 	T("LspSemanticDiagnostics:partial_failed_every_file_open", test_partial_failed_every_file_open),
 	T("LspSemanticDiagnostics:partial_failed_completion_rescheduled", test_partial_failed_completion_rescheduled),
 	T("LspSemanticDiagnostics:failed_waiter_refreshes_configuration", test_failed_waiter_refreshes_configuration),
+	T("LspSemanticDiagnostics:partial_failed_completion_workspace_symbols", test_partial_failed_completion_workspace_symbols),
+	T("LspSemanticDiagnostics:long_symbol_query_reconciles_configuration", test_long_symbol_query_reconciles_configuration),
 	()
 ];
 class SemanticTestSession {
@@ -1943,6 +1945,7 @@ class CompletionFailureSession(t: Tester) {
 	var warnings: int;	// window/showMessage
 	var nextId = 100;
 	var version = 1;
+	var immediate: bool;	// the last workspace/symbol request was answered at once
 	new() {
 		HostOs.ignoreSigpipe();
 		base = partialBase(t, Strings.format2("// %s\n%s", SyntheticAnalysisWorker.COLLECTED_TOO_LARGE, PARTIAL_C));
@@ -1970,9 +1973,9 @@ class CompletionFailureSession(t: Tester) {
 		if (Strings.startsWith(msg, "automatic analysis of project")) failures++;
 	}
 	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
-	def writeConfig(text: string) {
-		var fd = System.fileOpen(ProjectFiles.join(base, server.projects.FILE), false);
-		t.assert(fd >= 0, "fixture configuration written");
+	def write(name: string, text: string) {
+		var fd = System.fileOpen(ProjectFiles.join(base, name), false);
+		t.assert(fd >= 0, "fixture file written");
 		if (fd < 0) return;
 		System.fileWriteK(fd, text, 0, text.length);
 		System.fileClose(fd);
@@ -2002,6 +2005,21 @@ class CompletionFailureSession(t: Tester) {
 			.put3("\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":%d,\"character\":%d}", uri(name), line, character)
 			.put1("%s}}", rest).extract());
 		return id;
+	}
+	// Sends a workspace/symbol request for {query} and returns its id.
+	def symbols(query: string) -> int {
+		var id = nextId++;
+		var reply = server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"workspace/symbol\",\"params\":{\"query\":%s}}",
+			id, rendered(JsonValue.String(query))));
+		immediate = reply != null;
+		if (reply != null) receive(reply);
+		return id;
+	}
+	// The number of replies to {id}.
+	def replyCount(id: int) -> int {
+		var n = 0;
+		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) n++;
+		return n;
 	}
 	// The references to Shape from open A.v3, which read every file.
 	def references() -> int { return referencesIn("A.v3"); }
@@ -2199,7 +2217,7 @@ def test_failed_waiter_refreshes_configuration(t: Tester) {
 		var waiting = if(partial, s.referencesIn("B.v3"), s.hover("A.v3"));
 		t.assert(s.supervisor.busy() && s.reply(waiting) == null, "the request waits for the failing analysis");
 		s.edit(PARTIAL_A);
-		s.writeConfig("{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"A.v3\",\"B.v3\"]}]}");
+		s.write(s.server.projects.FILE, "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"A.v3\",\"B.v3\"]}]}");
 		s.settle();
 		var reply = s.reply(waiting);
 		if (partial) failedTooLarge(t, reply, "the waiting references");
@@ -2209,6 +2227,122 @@ def test_failed_waiter_refreshes_configuration(t: Tester) {
 		var snapshot = s.supervisor.snapshot;
 		t.assert(snapshot != null && snapshot.paths.length == 2, "the next analysis uses the configuration written on disk");
 		s.server.close();
-		s.writeConfig(config);
+		s.write(s.server.projects.FILE, config);
+	}
+}
+// workspace/symbol and failed completions: a request that waits for a
+// completion that fails is answered once, with success, as soon as it fails,
+// and the partial recovery that follows doesn't make it wait again. Nor does
+// a later request wait, while the failure is latched, for that recovery or for
+// another complete analysis: it is answered at once and starts nothing. A
+// retained complete snapshot still contributes B.v3's symbol until recovery.
+// The next edit clears the latch, and a request waits again.
+def test_partial_failed_completion_workspace_symbols(t: Tester) {
+	for (complete in [false, true]) {
+		var s = CompletionFailureSession.new(t);
+		if (complete) {
+			var failing = System.fileLoad(ProjectFiles.join(s.base, "C.v3"));
+			s.write("C.v3", PARTIAL_C);
+			s.edit(PARTIAL_A);
+			s.references();
+			s.settle();
+			var snapshot = s.context().snapshot;
+			t.assert(snapshot != null && snapshot.complete, "the original analysis is complete");
+			s.write("C.v3", failing);
+		}
+		failedCompletionWorkspaceSymbols(t, s, complete);
+		s.server.close();
+	}
+}
+def failedCompletionWorkspaceSymbols(t: Tester, s: CompletionFailureSession, complete: bool) {
+	var ctx = s.context(), kept = ctx.snapshot, before = s.analyses();
+	s.edit(PARTIAL_A);
+	var id = s.symbols("Square");
+	t.assertz(false, s.immediate);
+	var fds = Array<int>.new(4);
+	while (s.reply(id) == null && s.server.analyzing()) {
+		var count = s.supervisor.pollFds(fds, 0);
+		HostOs.poll(fds, count, s.server.pollTimeout());
+		s.server.onPoll();
+	}
+	t.assert(ctx.snapshot == kept, "the failed completion retains the snapshot");
+	expectFailureSymbols(t, s, id, complete, "the request that waited");
+	t.asserti(before + 1, s.analyses());
+	t.assertz(true, latched(s));
+	t.assert(s.server.analyzing(), "the recovery follows");
+	var during = s.symbols("Square");
+	t.assertz(true, s.immediate);
+	expectFailureSymbols(t, s, during, complete, "a request during the recovery");
+	s.settle();
+	t.asserti(1, s.replyCount(id));
+	t.asserti(before + 2, s.analyses());
+	t.assert(ctx.snapshot != null && !ctx.snapshot.complete && s.current(), "the recovery's partial snapshot");
+	var after = s.symbols("Square");
+	t.assertz(true, s.immediate);
+	noSymbols(t, s, after, "a request after the recovery");
+	var open = s.symbols("Shape");
+	t.assertz(true, s.immediate);
+	noSymbols(t, s, open, "a declaration in the open file after recovery");
+	t.assertz(false, s.server.analyzing());
+	t.asserti(before + 2, s.analyses());
+	t.assertz(true, latched(s));
+	// The next edit clears the latch, and the request waits again.
+	s.edit(PARTIAL_A);
+	var next = s.symbols("Square");
+	t.assertz(false, s.immediate);
+	s.settle();
+	noSymbols(t, s, next, "the request after the edit");
+	t.asserti(1, s.replyCount(next));
+	t.assertz(true, latched(s));
+}
+def expectFailureSymbols(t: Tester, s: CompletionFailureSession, id: int, complete: bool, what: string) {
+	if (!complete) return noSymbols(t, s, id, what);
+	var r = s.reply(id), result = if(r != null && r.has("result"), r["result"], JsonValue.Null);
+	t.assert(JsonValue.JArray.?(result), Strings.format1("%s: a successful symbol result", what));
+	if (JsonValue.JArray.?(result)) {
+		var symbols = JsonValue.JArray.!(result).v;
+		t.asserti(1, symbols.length);
+		if (symbols.length == 1) {
+			t.assert_string("Square", JsonValue.String.!(field(symbols[0], "name")).v);
+			t.assert_string(s.uri("B.v3"), JsonValue.String.!(field(field(symbols[0], "location"), "uri")).v);
+		}
+	}
+	t.asserti(1, s.replyCount(id));
+}
+// Whether {id}'s only reply is a successful, empty SymbolInformation[].
+def noSymbols(t: Tester, s: CompletionFailureSession, id: int, what: string) {
+	var r = s.reply(id);
+	var result = if(r != null && r.has("result"), r["result"], JsonValue.Null);
+	t.assert(JsonValue.JArray.?(result) && JsonValue.JArray.!(result).v.length == 0, Strings.format1("%s: an empty result", what));
+	t.asserti(1, s.replyCount(id));
+}
+def test_long_symbol_query_reconciles_configuration(t: Tester) {
+	var query = Array<byte>.new(1025);
+	for (i < query.length) query[i] = 'q';
+	for (partial in [false, true]) {
+		var s = CompletionFailureSession.new(t), uri = s.uri("A.v3");
+		var configFile = s.server.projects.FILE, config = System.fileLoad(ProjectFiles.join(s.base, configFile));
+		s.write("C.v3", PARTIAL_C);
+		s.server.partialAnalyses(partial);
+		s.edit(Strings.format1("%scomponent Broken { def value() -> int { return missing; } }\n", PARTIAL_A));
+		s.settle();
+		var original = s.published[uri], ctx = s.context();
+		t.assert(original != null && JsonValue.JArray.!(original["diagnostics"]).v.length == 1, "the semantic error was published");
+		s.write(configFile, "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"B.v3\",\"C.v3\"]}]}");
+		var hover = s.hover("A.v3");
+		t.assert(s.reply(hover) != null && !ctx.config.current, "the hover discovers the new configuration and replies");
+		t.assert(s.published[uri] == original, "the old diagnostic remains until reconciliation");
+		var id = s.symbols(query);
+		t.assertz(true, s.immediate);
+		noSymbols(t, s, id, "the oversized query");
+		var publication = s.published[uri];
+		t.assert(publication != null && JsonValue.JArray.!(publication["diagnostics"]).v.length == if(partial, 0, 1),
+			"only partial analyses reconcile before the reply");
+		s.server.onPoll();
+		publication = s.published[uri];
+		t.assert(publication != null && JsonValue.JArray.!(publication["diagnostics"]).v.length == 0, "the diagnostic is cleared by the next poll");
+		t.asserti(1, s.replyCount(id));
+		s.server.close();
+		s.write(configFile, config);
 	}
 }
