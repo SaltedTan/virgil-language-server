@@ -996,8 +996,9 @@ unit-test project of a Wizard engine checkout (`x86-64-linux` target), it took
 39.7 ms, of which 31.9 ms were bodies.
 
 The same kind of probe timed `analyzeForScopeAt`, which the worker calls for a
-query, built in this checkout from revision `ae719954`, which parses unchanged
-files lean, and from this change. Medians of 21 runs after a warm-up, in
+query, built in this checkout from the change that parses unchanged files lean
+([#697](https://github.com/SaltedTan/virgil-language-server/pull/697), at its
+revision `ae719954`) and from this change. Medians of 21 runs after a warm-up, in
 milliseconds, of verification and of the whole call:
 
 | Query file | Verification, before / after | Whole call, before / after |
@@ -1045,7 +1046,18 @@ instead of 174.8 ms (`benchA`); diagnostics (139.9 / 141.4 ms), inlay hints
 didn't change. Each session discarded more automatic analyses, a median of 7
 instead of 3 (6 to 10 per session instead of 3 to 6): with hints after every
 change, an automatic analysis that starts sooner after a completion's is more
-often made stale by the next key.
+often made stale by the next key. The LazyVim sessions below didn't show it.
+
+A scratch LazyVim session recorder, running the shipped LazyVim configuration
+on the 225-file project above, compared the same two builds in two sessions
+each, in both orders, pinned to CPUs 8 to 15 under the benchmark lock.
+Completion replies with names arrived at medians of 85 and 87 ms instead of
+109 and 109 ms (90th percentiles 106 and 110 instead of 139 and 138 ms),
+signature help at 63 and 57 instead of 64 and 66 ms, and the worker used 31.6
+and 31.6 s of CPU time per session instead of 33.8 and 34.2 s, for 480 to 482
+analyses. Inlay hints (94 and 91 instead of 95 and 97 ms), semantic tokens (81
+and 79 instead of 80 and 82 ms), and discarded analyses (11 and 9 instead of 10
+and 9) didn't change.
 
 `AnalysisVerification` unit tests compare both verifications of programs that
 use every step of `Verifier.verify()`. A scratch probe also compared the
