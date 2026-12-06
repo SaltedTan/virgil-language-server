@@ -478,7 +478,8 @@ def long_error_chains(exe, work):
         over_chains = ()
     for operators in error_chains:
         root, chain, other = chain_project(work, operators, observer)
-        s = Session(exe)
+        # With Chain.v3 closed, virgil-lsp/analyze would be refused during idle completion.
+        s = Session(exe, "--idle-completion-ms=0")
         try:
             s.result(s.send("initialize", {"rootUri": root.as_uri()}))
             s.send("textDocument/didOpen", {"textDocument": {
@@ -519,7 +520,8 @@ def long_error_chains(exe, work):
     # file's queries return null.
     for operators in over_chains:
         root, chain, other = chain_project(work, operators, observer)
-        s = Session(exe)
+        # With Chain.v3 closed, virgil-lsp/analyze would be refused during idle completion.
+        s = Session(exe, "--idle-completion-ms=0")
         try:
             s.result(s.send("initialize", {"rootUri": root.as_uri()}))
             s.send("textDocument/didOpen", {"textDocument": {
