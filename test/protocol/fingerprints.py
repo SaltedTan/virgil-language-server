@@ -187,6 +187,7 @@ def overlay_case(exe, work):
         s.initialize()
         open_file(s, uri, text, version=-3)
         result = s.result(s.analyze([uri]))
+        assert result['complete'] is True, result
         assert result['documentVersions'] == [{'uri': uri, 'version': -3, 'current': True}]
         # A duplicate/rejected version must leave the accepted record current.
         notify(s, 'textDocument/didChange', {'textDocument': {'uri': uri, 'version': -3},
@@ -196,7 +197,9 @@ def overlay_case(exe, work):
                                            'contentChanges': [{'text': text}]})
         assert inspect(s)['documentVersions'][0]['current'] is False
         result = s.result(s.analyze([uri]))
+        assert result['complete'] is True, result
         assert result['documentVersions'][0]['current'] is True
+        assert inspect(s) == result
         notify(s, 'textDocument/didClose', {'textDocument': {'uri': uri}})
         assert inspect(s)['documentVersions'][0]['current'] is False
         open_file(s, uri, text, version=-2)
@@ -204,6 +207,7 @@ def overlay_case(exe, work):
         # Disk freshness remains stamp-based even if unreported bytes change.
         notify(s, 'textDocument/didClose', {'textDocument': {'uri': uri}})
         result = s.result(s.analyze([uri]))
+        assert result['complete'] is True, result
         path.write_text('def changed = 2;\n')
         assert inspect(s) == result
         changed(s, uri)

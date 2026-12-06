@@ -89,7 +89,7 @@ def run(exe, root):
         path.write_text(text)
     (root / '.virgil-lsp.json').write_text(json.dumps({'version': 1, 'projects': [
         {'name': 'shapes', 'sources': ['A.v3', 'B.v3', 'C.v3']}]}))
-    # Retire every completed worker. A second, unrelated analysis launches
+    # Retire every completed worker. An unrelated analysis launches
     # and replaces another worker while the context keeps its first snapshot.
     s = Session(exe, '--worker-max-analyses=1')
     try:
@@ -101,9 +101,11 @@ def run(exe, root):
         # In byte order of path and then by offset, after non-ASCII text, in
         # an open file and a closed one.
         assert query(s, b, B, 's: Shape', 3) == [square, circle]
-        assert 'after 1 analyses (limit 1)' in s.logs(), s.logs()
+        retirement = 'after 1 analyses (limit 1)'
+        retirements_before = s.logs().count(retirement)
+        assert retirements_before >= 1, s.logs()
         s.result(s.analyze([extra.as_uri()]))
-        assert s.logs().count('after 1 analyses (limit 1)') >= 2, s.logs()
+        assert s.logs().count(retirement) > retirements_before, s.logs()
         assert query(s, a, A, 'class Shape', 6) == [square, circle]
         areas = [location(a, A, 'def area() -> int { return 1', 'area'), location(b, B, 'def area() -> int { return 2', 'area')]
         assert query(s, b, B, 's.area()', 2) == areas
