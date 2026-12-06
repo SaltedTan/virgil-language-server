@@ -135,10 +135,9 @@ class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 }
 
 // A deferred workspace/symbol request for {query}. Once the analyses it waits
-// for have ended, it is answered from the snapshots then held. So is one that
-// loses its slot to the bound on waiting requests (LspSnapshotRequests.overflow),
-// since a context that the request cannot wait for contributes nothing rather
-// than failing the request.
+// for have ended, it is answered from the complete snapshots then held. So is
+// one that loses its slot to the bound on waiting requests
+// (LspSnapshotRequests.overflow), with the same per-file freshness check.
 class LspWorkspaceSymbolQuery(owner: LspWorkspaceSymbols, query: string) {
 	def NONE = JsonRpcReply.Result(JsonValue.Null);
 	def reply() -> JsonRpcReply {
