@@ -216,26 +216,29 @@ preflight and a completion's query analysis are temporary.
 The reply has no `complete` member before worker protocol version 19, when
 every snapshot was complete. The inspection accepts a missing member only from
 a build known to predate version 19, and the build's replies never decide
-that. `make bench-metadata` records the compiled
-`AnalysisWire.PROTOCOL_VERSION` as `analysis_protocol_version` in
+that. Revision `01226b9b` uses version 19 and predates the `complete` member,
+so it cannot be used as a comparison build. `make bench-metadata` records the
+compiled `AnalysisWire.PROTOCOL_VERSION` as `analysis_protocol_version` in
 `benchmark-build.json`. For older metadata without it, such as a
 [comparison](#compare-builds)'s base built with its own scripts, the client
-reads `src/worker/AnalysisWire.v3` in the checkout that built the executable:
-the directory above the checkout-relative build directory that the metadata's
-compile command names. It uses that file only when its SHA-256 is the one the
-metadata records. Each build's `analysis_protocol` in the JSON has the `version` and
+reads `src/worker/AnalysisWire.v3` in the checkout that built the executable.
+A relative output path identifies the checkout. With an absolute output path,
+the client searches upward from the executable's directory. It uses a source
+file only when its SHA-256 is the one the metadata records. Each build's
+`analysis_protocol` in the JSON has the `version` and
 its `source` (`metadata` or `source`), both null when neither tells, as for a
 smoke run without metadata.
 
 `syntax_diagnostic`, `semantic_diagnostic`, and `editor_session` keep their
-sequencing: the restore, then the timed edit or typing, with no pause. Partial
-analyses complete a project's snapshot after 2 s without a scheduling event,
-so each of their samples records `complete_analyses`, the number of complete
-automatic analyses during the operation. It counts the server's
+sequencing: the restore, then the timed edit or typing, with no pause.
+[ADR-0021, section 5](decisions/0021-partial-analysis-snapshots.md#5-idle-completion)
+plans snapshot completion after 2 s without a scheduling event. No build has
+implemented it yet. Each sample records `complete_analyses`, the number of
+complete automatic analyses during the operation. It counts the server's
 `snapshot_complete` probes with the value 1. It is null without probes or on
-builds that emit only `snapshot_bytes`, and summaries leave a null out. The raw
-`snapshot_complete` probes appear only in the samples. A build that emits
-`snapshot_complete` must emit it beside each `snapshot_bytes`.
+builds that emit only `snapshot_bytes`, and summaries leave a null out. Generic
+probe summaries omit `snapshot_complete`. A build that emits it must emit it
+beside each `snapshot_bytes` in the session trace.
 `--require-probes` still checks the other probes on older builds.
 
 ### Error-result regression
@@ -611,7 +614,8 @@ Metadata includes the corpus, both revisions, generated
 BuildInfo, compiler and binary hashes, compilation commands/source hashes, heap
 settings, the worker protocol version, host CPU, logical cores, kernel, Python, load, affinity, the worker CPU
 with `--worker-cpu`, governors when readable, and all server command lines. Missing build metadata fails with a request
-to run `make bench-metadata` with the executable's checkout-relative `BUILD` directory.
+to run `make bench-metadata` from the build's checkout using the executable's
+`BUILD` directory, preferably as a checkout-relative path.
 
 ### Unchanged-file parse work (2026-11-01)
 

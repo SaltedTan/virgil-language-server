@@ -299,10 +299,9 @@ def analysis_protocol(exe, build):
 
     The benchmark metadata {build} records it as `analysis_protocol_version`.
     Older metadata doesn't, so the version is read from PROTOCOL_SOURCE in
-    the checkout that built {exe}: the directory above the build directory
-    that the metadata's compile command names, when {exe} is in that
-    directory and the file there has the SHA-256 that the metadata records.
-    The build's own replies never decide it.
+    the checkout that built {exe}. A relative output path identifies the
+    checkout. For an absolute output path, look up from {exe}'s directory.
+    In either case the source must match the metadata's SHA-256.
     """
     if not build:
         return None, None
@@ -311,19 +310,26 @@ def analysis_protocol(exe, build):
     digest = (build.get("source_sha256") or {}).get(PROTOCOL_SOURCE)
     output = next((arg[len("-output="):] for arg in (build.get("commands") or {}).get("virgil-lsp", ())
                    if arg.startswith("-output=")), None)
-    if digest is None or output is None or Path(output).is_absolute():
+    if digest is None or output is None:
         return None, None
-    parts, directory = Path(output).parts, Path(exe).parent.parts
-    if not parts or len(parts) >= len(directory) or directory[-len(parts):] != parts:
-        return None, None
-    try:
-        data = Path(*directory[:-len(parts)], PROTOCOL_SOURCE).read_bytes()
-    except OSError:
-        return None, None
-    match = re.search(rb"^\s*def PROTOCOL_VERSION = (\d+);", data, re.M)
-    if corpus.sha256(data) != digest or not match:
-        return None, None
-    return int(match[1]), "source"
+    output, directory = Path(output), Path(exe).parent
+    if output.is_absolute():
+        candidates = (directory, *directory.parents)
+    else:
+        parts = output.parts
+        if not parts or len(parts) >= len(directory.parts) or directory.parts[-len(parts):] != parts:
+            return None, None
+        candidates = (directory.parents[len(parts) - 1],)
+    for candidate in candidates:
+        try:
+            data = (candidate / PROTOCOL_SOURCE).read_bytes()
+        except OSError:
+            continue
+        if corpus.sha256(data) == digest:
+            match = re.search(rb"^\s*def PROTOCOL_VERSION = (\d+);", data, re.M)
+            if match:
+                return int(match[1]), "source"
+    return None, None
 
 
 def binary_info(exe, smoke=False):
@@ -526,14 +532,22 @@ class ResourceSampler:
         return summary
 
 
-def logs(session, offset=0):
+def logs(session, offset=0, end=None):
     # pread does not change the file offset shared with the child writing stderr.
-    return os.pread(session.err.fileno(), os.fstat(session.err.fileno()).st_size - offset, offset).decode(errors="replace")
+    fd = session.err.fileno()
+    if end is None:
+        end = os.fstat(fd).st_size
+    return os.pread(fd, end - offset, offset).decode(errors="replace")
 
 
 def probes(text):
     return [{"process": role, "analysis_id": int(id), "metric": metric, "value": int(value)}
             for role, id, metric, value in re.findall(r"^BENCH (server|worker) (\d+) (\w+) (-?\d+)$", text, re.M)]
+
+
+def snapshot_generations(session, offset, end):
+    return [p["analysis_id"] for p in probes(logs(session, offset, end))
+            if (p["process"], p["metric"]) == ("server", "snapshot_bytes")]
 
 
 def discarded_analyses(trace):
@@ -754,11 +768,19 @@ class Block:
         start = time.perf_counter_ns()
         result = action()
         elapsed = (time.perf_counter_ns() - start) / 1e6
+        end = os.fstat(self.s.err.fileno()).st_size if scenario == "semantic_diagnostic" else None
         validate(result)  # Do not publish a fast sample for a failed/fallback answer.
-        self.row["samples"].append({"scenario": scenario, "iteration": iteration,
-                                    "warmup": iteration < self.args.warmups,
-                                    "version": self.version, "server_pid": self.s.proc.pid, "latency_ms": elapsed,
-                                    "probes": probes(logs(self.s, offset))})
+        recorded = probes(logs(self.s, offset))
+        if scenario == "syntax_diagnostic":
+            for index, probe in enumerate(recorded):
+                if (probe["process"], probe["metric"]) == ("server", "parser_diagnostics_us"):
+                    recorded = recorded[:index + 1]
+                    break
+        sample = {"scenario": scenario, "iteration": iteration, "warmup": iteration < self.args.warmups,
+                  "version": self.version, "server_pid": self.s.proc.pid, "latency_ms": elapsed, "probes": recorded}
+        if end is not None:
+            sample["_snapshot_generations"] = snapshot_generations(self.s, offset, end)
+        self.row["samples"].append(sample)
 
     def change(self, text):
         self.version += 1
@@ -1024,6 +1046,7 @@ class Block:
             elif kind == 3:
                 send_hint()
 
+        end = os.fstat(self.s.err.fileno()).st_size
         last_key_ns = key_times[-1]
         names = keywords_only = empty = empty_incomplete = 0
         names_latency_ms = []
@@ -1059,7 +1082,8 @@ class Block:
             "diagnostic_latency_ms": (diagnostic_ns - last_key_ns) / 1e6,
             "discarded_analyses": discarded_analyses(trace),
             "worker_replacements": len(re.findall(r"^virgil-lsp: replacing analysis worker ", trace, re.M)),
-            "request_ids": list(sent), "probes": probes(trace)})
+            "request_ids": list(sent), "probes": probes(trace),
+            "_snapshot_generations": snapshot_generations(self.s, offset, end)})
 
     def typing_burst(self, iteration):
         """Four edits 20 ms apart, cancelling the preceding completion each time.
@@ -1185,6 +1209,7 @@ class Block:
                                                           logged=worker_pids(record["stderr"]))
             self.row["processes"].append(record)
             self.s.shutdown()
+            record["stderr"] = logs(self.s)
             self.s.close()
             self.s = None
 
@@ -1414,7 +1439,7 @@ class Block:
                 self.finish_session()
         except BaseException:
             if self.s:
-                self.row["failure"] = {"transcript": self.s.transcript, "stderr": logs(self.s)}
+                self.row["failure"] = {"pid": self.s.proc.pid, "transcript": self.s.transcript, "stderr": logs(self.s)}
             raise
         finally:
             if self.sampler:
@@ -1425,22 +1450,33 @@ class Block:
 
 
 def record_complete_analyses(blocks):
-    probed_builds = {block["build"] for block in blocks for sample in block["samples"]
-                     for p in sample["probes"] if p["process"] == "server" and p["metric"] == "snapshot_complete"}
+    probed_builds, inconsistent, session_flags = set(), {}, []
     for block in blocks:
-        supported = block["build"] in probed_builds
+        build = block["build"]
+        traces = {record["pid"]: record["stderr"] for record in block["processes"]}
+        if "failure" in block:
+            failed = block["failure"]
+            traces[failed["pid"]] = failed["stderr"]
+        by_pid = {}
+        for pid, trace in traces.items():
+            server = [p for p in probes(trace) if p["process"] == "server"]
+            installed = collections.Counter(p["analysis_id"] for p in server if p["metric"] == "snapshot_bytes")
+            flags = [p for p in server if p["metric"] == "snapshot_complete"]
+            if flags:
+                probed_builds.add(build)
+            by_pid[pid] = {p["analysis_id"]: p["value"] for p in flags if p["value"] in (0, 1)}
+            if installed != collections.Counter(p["analysis_id"] for p in flags) or len(by_pid[pid]) != len(flags):
+                inconsistent.setdefault(build, (build, block["project"], pid, "inconsistent snapshot_complete probes"))
+        session_flags.append(by_pid)
+
+    for block, by_pid in zip(blocks, session_flags):
         for sample in block["samples"]:
-            count = None
-            if supported and sample["probes"]:
-                server = [p for p in sample["probes"] if p["process"] == "server"]
-                installed = collections.Counter(p["analysis_id"] for p in server if p["metric"] == "snapshot_bytes")
-                flags = [p for p in server if p["metric"] == "snapshot_complete"]
-                check(installed == collections.Counter(p["analysis_id"] for p in flags) and
-                      all(p["value"] in (0, 1) for p in flags),
-                      (sample["scenario"], block["build"], "inconsistent snapshot_complete probes"))
-                count = sum(p["value"] for p in flags)
             if sample["scenario"] in ("syntax_diagnostic", "semantic_diagnostic", "editor_session"):
-                sample["complete_analyses"] = count
+                generations = sample.pop("_snapshot_generations", ())
+                flags = by_pid.get(sample["server_pid"], {})
+                known = block["build"] in probed_builds and sample["probes"] and all(g in flags for g in generations)
+                sample["complete_analyses"] = sum(flags[g] for g in generations) if known else None
+    return next((problem for build, problem in inconsistent.items() if build in probed_builds), None)
 
 
 def summaries(blocks):
@@ -1567,23 +1603,26 @@ def main():
                                 "editor_hints": args.editor_hints, "key_ms": args.key_ms},
               "builds": [binary_info(p, args.smoke) for p in executables], "blocks": []}
     try:
-        for block in range(args.blocks):
-            order = list(range(len(executables)))
-            if block % 2:
-                order.reverse()
-            for project in args.project or pinned["projects"]:
-                for build in order:
-                    row = {"block": block, "build": build, "project": project, "samples": [], "processes": []}
-                    result["blocks"].append(row)
-                    protocol = (result["builds"][build].get("analysis_protocol") or {}).get("version")
-                    Block(executables[build], pinned["projects"][project], args, row, mover, protocol).run()
-                    print(f"block {block + 1}, build {build}, {project}: all semantic checks passed", file=sys.stderr)
+        try:
+            for block in range(args.blocks):
+                order = list(range(len(executables)))
+                if block % 2:
+                    order.reverse()
+                for project in args.project or pinned["projects"]:
+                    for build in order:
+                        row = {"block": block, "build": build, "project": project, "samples": [], "processes": []}
+                        result["blocks"].append(row)
+                        protocol = (result["builds"][build].get("analysis_protocol") or {}).get("version")
+                        Block(executables[build], pinned["projects"][project], args, row, mover, protocol).run()
+                        print(f"block {block + 1}, build {build}, {project}: all semantic checks passed", file=sys.stderr)
+        finally:
+            completeness_problem = record_complete_analyses(result["blocks"])
+        check(completeness_problem is None, completeness_problem)
         if mover:
             check(not mover.info["problems"], ("workers not kept on --worker-cpu", mover.info["problems"]))
         expected = {**pinned, "projects": {name: pinned["projects"][name] for name in checked_projects}}
         check(corpus.generate(checked_projects, pinned["virgil_source_revision"]) == expected,
               "benchmark mutated the corpus")
-        record_complete_analyses(result["blocks"])
         result["summary"] = summaries(result["blocks"])
         if args.require_probes:
             worker_metrics = {"parse_us", "verify_us", "collect_us", "query_us", "request_decode_us",
