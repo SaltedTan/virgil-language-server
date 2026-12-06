@@ -360,7 +360,7 @@ class AnalysisSourceMaps {
 	private def inputs = OrderedStringMap<Array<byte>>.new();
 	private def maps = OrderedStringMap<AnalysisCoordinates>.new();
 	// The parse's lines (see addLines). A null entry reserves a repeated path.
-	private def lineEnds = OrderedStringMap<AnalysisParsedLines>.new();
+	private def lineEnds = OrderedStringMap<Vector<int>>.new();
 
 	// A missing capture is empty source, as in AeneasAdapter.analyzeProgram.
 	def add(path: string, input: Array<byte>) {
@@ -374,7 +374,7 @@ class AnalysisSourceMaps {
 	// it, so that line {n} starts after the newline at {ends[n - 2]}, as in
 	// the replay map.
 	def addLines(path: string, input: Array<byte>, ends: Vector<int>) {
-		if (path != null && ends != null && inputs[path] == input) lineEnds.add(path, AnalysisParsedLines.new(ends));
+		if (path != null && ends != null && inputs[path] == input) lineEnds.add(path, ends);
 	}
 	// The replay map of {path}, or null if it has no source.
 	def map(path: string) -> AnalysisCoordinates {
@@ -420,55 +420,46 @@ class AnalysisSourceMaps {
 	}
 	// The offset of {line} and {column} in {path}'s {input}, as the replay map
 	// gives it, if the parse's newlines are known (addLines), the column is at
-	// most MAX_PLAIN_COLUMN, only plain bytes and tabs precede it on its line,
-	// and the line contains no block comment terminator. Otherwise returns -1.
-	// A plain byte is
-	// printable ASCII other than a quote or a comment's slash or star, so
-	// that the column advances one for each, and a tab advances it to the
-	// next tab stop, as in the map. A line that starts inside a block comment
-	// can reach the requested column before the scan sees the terminator,
-	// because a tab inside the comment occupies just one column. The compiler's
-	// tokens in the Aeneas sources, a constructor's "new" and an index
-	// operation's bracket, are almost all found this way, so that no map is
-	// built for them: maps of 143 of the 208 files took 8 ms, 8% of
-	// collecting their occurrences.
+	// most MAX_PLAIN_COLUMN, and only plain bytes and tabs precede it on its
+	// line. Otherwise returns -1. Plain bytes are printable ASCII other than
+	// quotes, slashes or stars. Each advances one column, and a tab advances
+	// to the next tab stop. A tab inside a block comment advances one column,
+	// so a tabbed walk also rejects a terminator before the furthest possible
+	// token offset. The compiler's tokens in the Aeneas sources, a constructor's
+	// "new" and an index operation's bracket, are almost all found this way,
+	// so that no map is built for them: maps of 143 of the 208 files took 8 ms,
+	// 8% of collecting their occurrences.
 	private def plainOffset(path: string, input: Array<byte>, line: int, column: int) -> int {
 		if (column > MAX_PLAIN_COLUMN) return -1;
-		var lines = lineEnds[path];
-		if (lines == null || line < 1 || line - 2 >= lines.ends.length) return -1;
-		var i = 0;
+		var ends = lineEnds[path];
+		if (ends == null || line < 1 || line - 2 >= ends.length) return -1;
+		var start = 0;
 		if (line > 1) {
-			var newline = lines.ends[line - 2];
+			var newline = ends[line - 2];
 			if (u32.view(newline) >= u32.view(input.length) || input[newline] != '\n') return -1;
-			i = newline + 1;
+			start = newline + 1;
 		}
+		var i = start, expandedTab = false;
 		for (c = 1; c != column; i++) {
 			if (c > column || i >= input.length) return -1;
 			var b = input[i];
-			if (b == '\t') c = 1 + ((c + 8) / 8) * 8;
-			else if (b < ' ' || b >= 127 || b == '\"' || b == '\'' || b == '/' || b == '*') return -1;
+			if (b == '\t') {
+				c = 1 + ((c + 8) / 8) * 8;
+				expandedTab = true;
+			} else if (b < ' ' || b >= 127 || b == '\"' || b == '\'' || b == '/' || b == '*') return -1;
 			else c++;
 		}
-		return if(i < input.length && !lines.hasBlockCommentEnd(input, line, i), i, -1);
+		if (i >= input.length) return -1;
+		if (expandedTab) {
+			var end = start + Ints.min(column - 1, input.length - start);
+			for (j = i; j + 1 < end && input[j] != '\n'; j++) {
+				if (input[j] == '*' && input[j + 1] == '/') return -1;
+			}
+		}
+		return i;
 	}
 	// The source of {path}, or null if it has none.
 	def input(path: string) -> Array<byte> {
 		return if(path != null, inputs[path]);
-	}
-}
-
-// Caches lines without a block comment terminator. A line with one builds a
-// replay map for the file, which every subsequent lookup uses.
-class AnalysisParsedLines(ends: Vector<int>) {
-	private var checked: Array<bool>;
-	def hasBlockCommentEnd(input: Array<byte>, line: int, start: int) -> bool {
-		if (checked != null && checked[line - 1]) return false;
-		// The fast scan has already ruled out stars before {start}.
-		for (i = start; i + 1 < input.length && input[i] != '\n'; i++) {
-			if (input[i] == '*' && input[i + 1] == '/') return true;
-		}
-		if (checked == null) checked = Array<bool>.new(ends.length + 1);
-		checked[line - 1] = true;
-		return false;
 	}
 }

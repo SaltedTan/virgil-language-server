@@ -718,7 +718,7 @@ def test_retrospective_binding_offsets(t: Tester) {
 // are not where the source has them.
 def test_manufactured_plain_lines(t: Tester) {
 	var path = "plain.v3";
-	var buf = StringBuilder.new().puts("class C {\n  new() { }\n\tnew() { }\n\t \t[x] /* x */ new() { }\n  /* a\n b */ new() { }\n")
+	var buf = StringBuilder.new().puts("class C {\n  new() { }\n\tnew() { } /* trailing */\n\t \t[x] /* x */ new() { }\n  /* a\n b */ new() { }\n")
 		.puts("  x = \"//\"; y = 'a'; z[0] = 1;\r\n  a.b[c] = d[e]; // f[g]\n  q = 1 * 2 / 3;\n  r = \"\xC3\xA9\"; s[0] = 1;\n");
 	var indent = 520;
 	for (i < indent) buf.putc(' ');
@@ -734,6 +734,10 @@ def test_manufactured_plain_lines(t: Tester) {
 	var nearby = Token.new(path, "new", 2, 3), cold = maps.range(nearby);
 	t.asserti(firstNew, cold.beginOffset);
 	t.asserti(firstNew + 3, cold.endOffset);
+	t.assertl(0L, OrderedStringMaps.added - before);
+	var tabbedNew = indexOf(text, "\tnew") + 1, tabbed = maps.range(Token.new(path, "new", 3, 9));
+	t.asserti(tabbedNew, tabbed.beginOffset);
+	t.asserti(tabbedNew + 3, tabbed.endOffset);
 	t.assertl(0L, OrderedStringMaps.added - before);
 	var token = Token.new(path, "[", lines, indent + 1), distant = maps.range(token);
 	t.assertl(1L, OrderedStringMaps.added - before);
