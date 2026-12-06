@@ -27,6 +27,9 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "test/protocol"))
+from worker import default_max_analyses  # noqa: E402
 
 
 def load(name):
@@ -39,9 +42,6 @@ def load(name):
 bench = load("bench-lsp")
 states = load("tolerance-corpus")
 sessions = load("tolerance-sessions")
-from worker import default_max_analyses
-
-ROOT = bench.ROOT
 
 CONTEXTS = ("first", "second", "third")
 WARMUPS, CYCLES = 2, 80
