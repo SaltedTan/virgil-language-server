@@ -15,6 +15,10 @@ component WorkerFraming {
 	def start() -> DataWriter {
 		return DataWriter.new().put_b32(0);
 	}
+	// {start}, with room for a frame of {bytes} bytes, header included.
+	def startSized(bytes: int) -> DataWriter {
+		return DataWriter.new().grow(bytes).put_b32(0);
+	}
 	// Fills in the header of a frame started by {start} and returns the frame.
 	def finish(w: DataWriter) -> Range<byte> {
 		var end = w.end();

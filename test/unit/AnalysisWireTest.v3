@@ -7,6 +7,7 @@ def X = [
 	T("AnalysisWire:orphan_alarm", test_orphan_alarm),
 	T("AnalysisWire:analyze_round_trip", test_analyze_round_trip),
 	T("AnalysisWire:analyze_frame_size", test_analyze_frame_size),
+	T("AnalysisWire:analyze_frame_capacity", test_analyze_frame_capacity),
 	T("AnalysisWire:analyze_target_round_trip", test_analyze_target_round_trip),
 	T("AnalysisWire:invalid_analyze_target", test_invalid_analyze_target),
 	T("AnalysisWire:select_files_round_trip", test_select_files_round_trip),
@@ -184,6 +185,31 @@ def test_analyze_frame_size(t: Tester) {
 		frame = AnalysisWire.encodeAnalyze(1, 0, 10000, [], "", sources, null, null);
 		t.assertl(long.view(frame.length), AnalysisWire.analyzeFrameSize(1, 0, 10000, [], "", sources, null, null));
 	}
+}
+
+def test_analyze_frame_capacity(t: Tester) {
+	var options = ["-lang:simple-bodies"], target = "x86-64-linux";
+	var source = AnalysisSource.new("a.v3", "class A { }\n");
+	var query = AnalysisScopeRequest.new(0, 0, AnalysisScopeKinds.VALUES, Array<byte>.new(255));
+	var cases: Array<(int, Array<AnalysisSource>, AnalysisScopeRequest, Array<int>, int)> = [
+		(AnalysisWire.WANT_SCOPE, [source], query, null, 317),
+		(AnalysisWire.WANT_OCCURRENCES | AnalysisWire.SELECT_FILES, [source, AnalysisSource.new("b.v3", "")], null, [1], 65)
+	];
+	for (c in cases) {
+		var flags = c.0, sources = c.1, scope = c.2, selection = c.3, payload = c.4;
+		var size = AnalysisWire.analyzeFrameSize(5, flags, 32, options, target, sources, scope, selection);
+		var writer = AnalysisWire.writeAnalyze(5, flags, 32, options, target, sources, scope, selection);
+		t.assertl(long.view(payload + WorkerFraming.HEADER_BYTES), size);
+		t.assertl(size, long.view(writer.data.length));
+		var frame = WorkerFraming.finish(writer);
+		t.asserti(payload, int.view(DataReaders.read_range_u32(frame[0 ... WorkerFraming.HEADER_BYTES])));
+		t.assertl(size, long.view(frame.length));
+	}
+	var maxFrame = WorkerFraming.MAX_PAYLOAD + WorkerFraming.HEADER_BYTES;
+	t.asserti(maxFrame - 1, AnalysisWire.analyzeFrameCapacity(maxFrame - 1));
+	t.asserti(maxFrame, AnalysisWire.analyzeFrameCapacity(maxFrame));
+	t.asserti(maxFrame, AnalysisWire.analyzeFrameCapacity(maxFrame + 1));
+	t.asserti(maxFrame, AnalysisWire.analyzeFrameCapacity(long.view(int.max) + 1));
 }
 
 // Version 18 ANALYZE frames from the wire layout in ADR-0004.

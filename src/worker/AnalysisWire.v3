@@ -100,23 +100,26 @@ component AnalysisWire {
 		var size = long.view(WorkerFraming.HEADER_BYTES) + 1
 			+ sleb32Size(id) + sleb32Size(flags) + sleb32Size(timeoutMs)
 			+ sleb32Size(options.length) + sleb32Size(targetLength) + sleb32Size(sources.length);
-		for (o in options) size += sleb32Size(o.length) + long.view(o.length);
+		for (o in options) size += analyzeStringSize(o);
 		size += long.view(targetLength);
 		for (s in sources) {
-			var pathLength = if(s.path == null, -1, s.path.length);
 			var inputLength = if(s.input == null, 0, s.input.length);
-			size += sleb32Size(pathLength) + long.view(if(pathLength < 0, 0, pathLength));
+			size += analyzeStringSize(s.path);
 			size += sleb32Size(inputLength) + long.view(inputLength);
 		}
 		if (scope != null) {
 			size += sleb32Size(scope.file) + sleb32Size(scope.offset) + sleb32Size(scope.kinds);
-			size += sleb32Size(scope.prefix.length) + long.view(scope.prefix.length);
+			size += analyzeStringSize(scope.prefix);
 		}
 		if (selection != null) {
 			size += sleb32Size(selection.length);
 			for (i in selection) size += sleb32Size(i);
 		}
 		return size;
+	}
+	private def analyzeStringSize(value: string) -> long {
+		if (value == null) return 1L;
+		return sleb32Size(value.length) + long.view(value.length);
 	}
 	private def sleb32Size(value: int) -> int {
 		var size = 1;
@@ -134,7 +137,12 @@ component AnalysisWire {
 	// see requestSelection.
 	def encodeAnalyze(id: int, flags: int, timeoutMs: int, options: Array<string>, target: string,
 			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> Range<byte> {
-		var w = WorkerFraming.start().putb(ANALYZE);
+		return WorkerFraming.finish(writeAnalyze(id, flags, timeoutMs, options, target, sources, scope, selection));
+	}
+	def writeAnalyze(id: int, flags: int, timeoutMs: int, options: Array<string>, target: string,
+			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> DataWriter {
+		var size = analyzeFrameSize(id, flags, timeoutMs, options, target, sources, scope, selection);
+		var w = WorkerFraming.startSized(analyzeFrameCapacity(size)).putb(ANALYZE);
 		w.put_sleb32(id).put_sleb32(flags).put_sleb32(timeoutMs).put_sleb32(options.length);
 		for (o in options) putString(w, o);
 		w.put_sleb32(target.length).puta(target);
@@ -142,7 +150,8 @@ component AnalysisWire {
 		for (s in sources) {
 			putString(w, s.path);
 			var input = if(s.input == null, Array<byte>.new(0), s.input);
-			w.put_sleb32(input.length).puta(input);
+			w.put_sleb32(input.length);
+			copyBytes(w.acquire(input.length), input);
 		}
 		if (scope != null) {
 			w.put_sleb32(scope.file).put_sleb32(scope.offset).put_sleb32(scope.kinds);
@@ -152,7 +161,18 @@ component AnalysisWire {
 			w.put_sleb32(selection.length);
 			for (i in selection) w.put_sleb32(i);
 		}
-		return WorkerFraming.finish(w);
+		return w;
+	}
+	def analyzeFrameCapacity(size: long) -> int {
+		return int.view(Longs.min(size, WorkerFraming.MAX_PAYLOAD + WorkerFraming.HEADER_BYTES));
+	}
+	// Copies {src} into {dst}, which has its length, eight bytes at a time.
+	// DataWriter.putr and Ranges.dup copy one byte at a time, which for a
+	// request's sources took a few milliseconds at each end of the pipe.
+	def copyBytes(dst: Range<byte>, src: Range<byte>) {
+		var end = src.length - (src.length & 7);
+		for (i = 0; i < end; i += 8) Ref<Layout_u64>.of(dst[i ..+ 8]).val = Ref<Layout_u64>.of(src[i ..+ 8]).val;
+		for (i = end; i < src.length; i++) dst[i] = src[i];
 	}
 	// The selection to send for {selection}, indexes into the distinct paths
 	// of {sources}: null if it is null or holds every distinct path, since a
@@ -1315,7 +1335,12 @@ class AnalysisWireReader {
 	}
 	def readBytes() -> Array<byte> {
 		var n = readCount(1, 1);
-		return if(r.ok, r.readN(n), []);
+		if (!r.ok) return [];
+		// readCount checked that n bytes remain.
+		var bytes = Array<byte>.new(n);
+		AnalysisWire.copyBytes(bytes, r.acquire(n));
+		r.skipN(n);
+		return bytes;
 	}
 	private def reserve(bytes: long) -> bool {
 		if (!r.ok) return false;
