@@ -157,7 +157,8 @@ component LspAnalysisCapture {
 	}
 
 	// Returns the inputs for canonical document URIs {keys}, or null and the
-	// reason they cannot be captured.
+	// reason they cannot be captured. The keys are looked up as they are,
+	// without normalizing them again.
 	def capture(store: DocumentStore, keys: Array<string>, project: bool) -> (LspAnalysisInputs, string) {
 		var captureStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
 		var readUs = 0L, hashUs = 0L;
@@ -174,7 +175,7 @@ component LspAnalysisCapture {
 			if (bytes > MAX_SOURCE_BYTES) return (null, "analysis sources exceed the analysis size budget");
 			var budget = int.view(MAX_SOURCE_BYTES - bytes);
 			// Capture is synchronous: this is the overlay readBounded uses.
-			var doc = store.overlay(keys[i]);
+			var doc = store.canonicalOverlay(keys[i]);
 			var readStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
 			var text = if(project && doc == null, ProjectFiles.load(path, budget), store.readBounded(keys[i], budget));
 			if (BenchProbe.enabled) readUs += BenchProbe.now() - readStart;
@@ -183,7 +184,7 @@ component LspAnalysisCapture {
 			sources[i] = AnalysisSource.new(path, text);
 			var v = versions[i] = AnalysisDocumentVersion.new(keys[i], if(doc != null, doc.version, 0), if(doc != null, doc.identity));
 			if (doc == null) {
-				v.disk = store.diskStamp(keys[i]);
+				v.disk = store.canonicalDiskStamp(keys[i]);
 				v.length = text.length;
 				var hashStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
 				var h = hash(text);
