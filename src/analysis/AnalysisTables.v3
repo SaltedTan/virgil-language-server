@@ -483,9 +483,18 @@ component AnalysisTables {
 	def hashPath(path: string) -> u64 {
 		return hashBytes(path, if(path != null, path.length), 0);
 	}
-	// hashPosition, given its path's hash {pathHash} from hashPath.
+	// hashPosition, given its path's hash {pathHash} from hashPath: the
+	// simple tabulation hash of the eight bytes of the position's word, from
+	// eight more tables like hashInt's, xored with the path's SipHash, which
+	// acts as a ninth character (see hashInt). A SipHash of the two words
+	// took 6% of collecting the Aeneas sources' occurrences.
 	def positionIn(pathHash: u64, line: int, column: int, tag: int) -> u64 {
-		return hashWords(pathHash, (u64.view(line) << 40) ^ (u64.view(u32.view(column)) << 8) ^ u64.view(tag));
+		var w = (u64.view(line) << 40) ^ (u64.view(u32.view(column)) << 8) ^ u64.view(tag), t = tables;
+		var h = t[1024 + int.view(w & 0xFF)] ^ t[1280 + int.view((w >> 8) & 0xFF)]
+			^ t[1536 + int.view((w >> 16) & 0xFF)] ^ t[1792 + int.view((w >> 24) & 0xFF)]
+			^ t[2048 + int.view((w >> 32) & 0xFF)] ^ t[2304 + int.view((w >> 40) & 0xFF)]
+			^ t[2560 + int.view((w >> 48) & 0xFF)] ^ t[2816 + int.view(w >> 56)];
+		return pathHash ^ h;
 	}
 	// Negative, zero, or positive as {a} is before, equal to, or after {b}
 	// in byte order.
@@ -506,9 +515,10 @@ component AnalysisTables {
 	var probes: long;
 	private var key0 = 0x0706050403020100ul;
 	private var key1 = 0x0F0E0D0C0B0A0908ul;
-	// hashInt's tables, filled from the key. The program is built with them
-	// filled from the fixed key, so they take no heap.
-	private def tables = fill(Array<u32>.new(1024));
+	// hashInt's four tables, then positionIn's eight, filled from the key.
+	// The program is built with them filled from the fixed key, so they take
+	// no heap.
+	private def tables = fill(Array<u32>.new(3072));
 	private def fill(t: Array<u32>) -> Array<u32> {
 		for (i < t.length) t[i] = u32.view(hashBytes(null, 0, u64.view(i)));
 		return t;
@@ -532,29 +542,6 @@ component AnalysisTables {
 			} else if (i >= 0) {
 				m = Ref<Layout_u64>.at(bytes, i).val;
 			}
-			v3 ^= m;
-			v0 += v1; v1 = (v1 << 13) | (v1 >> 51); v1 ^= v0; v0 = (v0 << 32) | (v0 >> 32);
-			v2 += v3; v3 = (v3 << 16) | (v3 >> 48); v3 ^= v2;
-			v0 += v3; v3 = (v3 << 21) | (v3 >> 43); v3 ^= v0;
-			v2 += v1; v1 = (v1 << 17) | (v1 >> 47); v1 ^= v2; v2 = (v2 << 32) | (v2 >> 32);
-			v0 ^= m;
-		}
-		v2 ^= 0xFF;
-		for (r < 3) {
-			v0 += v1; v1 = (v1 << 13) | (v1 >> 51); v1 ^= v0; v0 = (v0 << 32) | (v0 >> 32);
-			v2 += v3; v3 = (v3 << 16) | (v3 >> 48); v3 ^= v2;
-			v0 += v3; v3 = (v3 << 21) | (v3 >> 43); v3 ^= v0;
-			v2 += v1; v1 = (v1 << 17) | (v1 >> 47); v1 ^= v2; v2 = (v2 << 32) | (v2 >> 32);
-		}
-		return v0 ^ v1 ^ v2 ^ v3;
-	}
-	// SipHash-1-3 of the 16 little-endian bytes of {w0} and {w1}, as sipHash
-	// would hash them from an array, with the rounds written out as there.
-	private def hashWords(w0: u64, w1: u64) -> u64 {
-		var v0 = key0 ^ 0x736f6d6570736575ul, v1 = key1 ^ 0x646f72616e646f6dul;
-		var v2 = key0 ^ 0x6c7967656e657261ul, v3 = key1 ^ 0x7465646279746573ul;
-		for (b < 3) {
-			var m = if(b == 0, w0, if(b == 1, w1, 16ul << 56));
 			v3 ^= m;
 			v0 += v1; v1 = (v1 << 13) | (v1 >> 51); v1 ^= v0; v0 = (v0 << 32) | (v0 >> 32);
 			v2 += v3; v3 = (v3 << 16) | (v3 >> 48); v3 ^= v2;
