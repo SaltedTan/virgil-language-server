@@ -19,6 +19,17 @@ class AnalysisParseErrors extends ErrorGen {
 	var previousEnd: int;
 	var firstTokenEnd = -1;
 	private def positions = AnalysisPositionIndex<int>.new();
+	// Set while a file is parsed again from bytes that parsed without errors
+	// with the same language options (AnalysisParseReuse): the parse records
+	// no positions, since it reports no errors, and the skipper neither counts
+	// chains nor records coordinates at each skip. Any error, or a
+	// retrospective token without its record ({leanFailed}), makes the caller
+	// restore the state saved before the file ({save}) and parse it in full.
+	var lean: bool;
+	var leanFailed: bool;
+	private var savedErrors: List<Error>;
+	private var savedCounts: (int, int, int, int, int);
+	private var savedFlags: (bool, bool);
 
 	def startFile() {
 		parser = null;
@@ -36,9 +47,10 @@ class AnalysisParseErrors extends ErrorGen {
 		parser = p;
 		// Preserve token ends when a trailing line comment later reaches EOF
 		// with the same compiler column. Empty current-point errors use curPos.
-		recordPosition(p.curLine, p.curCol, p.curPos);
+		if (!lean) recordPosition(p.curLine, p.curCol, p.curPos);
 	}
 	def recordToken(token: Token, begin: int, end: int) {
+		if (lean) return;
 		var range = token.range();
 		recordPosition(range.beginLine, range.beginColumn, begin);
 		recordPosition(range.endLine, range.endColumn, end);
@@ -72,6 +84,24 @@ class AnalysisParseErrors extends ErrorGen {
 		stopped = true;
 		p.setPos(p.input.length, p.curLine, p.curCol);
 	}
+	// Saves what parsing a file can change, for {restore}.
+	def save() {
+		savedErrors = errors;
+		savedCounts = (numErrors, offsets.length, firstTokenEnd, tokenEnd, previousEnd);
+		savedFlags = (notTooMany, noErrors);
+	}
+	// Undoes a lean parse that failed, back to the last {save}.
+	def restore() {
+		errors = savedErrors;
+		numErrors = savedCounts.0;
+		offsets.length = savedCounts.1;
+		firstTokenEnd = savedCounts.2;
+		tokenEnd = savedCounts.3;
+		previousEnd = savedCounts.4;
+		notTooMany = savedFlags.0;
+		noErrors = savedFlags.1;
+		savedErrors = null;
+	}
 	// Orders coordinates by line, then column.
 	private def coordinate(line: int, column: int) -> long {
 		return (long.!(line) << 32) | u32.view(column);
@@ -101,12 +131,14 @@ class AnalysisParseSkipper(errors: AnalysisParseErrors, syntax: SymbolSyntaxInde
 		Parser.skipToNextToken(p);
 		errors.record(p);
 		if (syntax != null) syntax.start(p);
-		if (coordinates != null) coordinates.record(p);
+		var lean = errors.lean;
+		if (coordinates != null && !lean) coordinates.record(p);
 		if (!errors.stopped) {
 			// Every level of parser recursion consumes a token, and so skips.
+			// A lean parse's bytes did not reach the chain limit before.
 			if (stackBase - HostRuntime.stackMark() > stackLimit) {
 				errors.stop(p, "nesting too deep; parsing stopped here");
-			} else if (tokenEnd > tokenStart && chains.add(p.input, tokenStart, tokenEnd) > chainLimit) {
+			} else if (!lean && tokenEnd > tokenStart && chains.add(p.input, tokenStart, tokenEnd) > chainLimit) {
 				errors.stop(p, "expression too long; parsing stopped here");
 			}
 		}
@@ -268,10 +300,14 @@ component AnalysisRetrospectiveWork {
 // these tokens in the reverse order of their records, so the records form a
 // stack. The parser clears and reuses one instance for each file.
 class AnalysisRetrospectiveStarts {
-	// Each record's offset, line, and column, innermost last. Column 0 marks
-	// a token after a newline that the parser did not record as a line end,
-	// which ParserState.column reports, so tokenAt replays its line.
+	// Each record's offset, line, and column, innermost last, then the
+	// parser's live line and column there. Column 0 marks a token after a
+	// newline that the parser did not record as a line end, which
+	// ParserState.column reports, so tokenAt replays its line.
 	private var records: Array<int>;
+	// The live line and column of the record that {pop} last found, or zeros.
+	var liveLine: int;
+	var liveColumn: int;
 	private var length: int;
 	// Where the cursor's line starts, and its offset and column there.
 	private var lineStart = -1;
@@ -289,26 +325,32 @@ class AnalysisRetrospectiveStarts {
 			c = columnAt(p.input, if(count > 0, 1 + ends[count - 1], 0), start);
 		}
 		var n = length;
-		if (records == null) records = Array<int>.new(48);
-		else if (n + 3 > records.length) records = Arrays.grow(records, 2 * records.length);
+		if (records == null) records = Array<int>.new(80);
+		else if (n + RECORD > records.length) records = Arrays.grow(records, 2 * records.length);
 		records[n] = start;
 		records[n + 1] = count + 1;
 		records[n + 2] = c;
-		length = n + 3;
+		records[n + 3] = p.curLine;
+		records[n + 4] = p.curCol;
+		length = n + RECORD;
 		AnalysisRetrospectiveWork.records++;
 	}
 	// The line and column recorded for the token at {start}, or a column of
 	// 0 if there is none. Removes it and any record after it.
 	def pop(start: int) -> (int, int) {
 		var n = length;
-		while (n > 0 && records[n - 3] > start) n -= 3;
-		if (n == 0 || records[n - 3] != start) {
+		while (n > 0 && records[n - RECORD] > start) n -= RECORD;
+		if (n == 0 || records[n - RECORD] != start) {
 			length = n;
+			liveLine = liveColumn = 0;
 			return (0, 0);
 		}
-		length = n - 3;
-		return (records[n - 2], records[n - 1]);
+		length = n - RECORD;
+		liveLine = records[n - 2];
+		liveColumn = records[n - 1];
+		return (records[n - 4], records[n - 3]);
 	}
+	private def RECORD = 5;
 	// The column of {start} on the line starting at {lineStart}.
 	private def columnAt(input: Array<byte>, lineStart: int, start: int) -> int {
 		if (this.lineStart != lineStart || pos > start) {
@@ -345,7 +387,8 @@ class AnalysisParserState extends ParserState {
 
 	// Locates the token from its record, as ParserState.line and column would.
 	def tokenAt(start: int, end: int) -> Token {
-		var at = AnalysisParseErrors.!(ERROR).retrospective.pop(start);
+		var errors = AnalysisParseErrors.!(ERROR), retrospective = errors.retrospective;
+		var at = retrospective.pop(start), live = (retrospective.liveLine, retrospective.liveColumn);
 		if (start == curPos || at.1 == 0) {
 			if (start != curPos) AnalysisRetrospectiveWork.replays++;
 			at = (line(start), column(start));
@@ -354,8 +397,18 @@ class AnalysisParserState extends ParserState {
 		if (verify != null) verify(this, start, at.0, at.1);
 		var t: Token = AnalysisCapturedToken.new(fileName, Arrays.range(input, start, end), at.0, at.1, start);
 		if (coordinates != null) {
-			t = coordinates.token(t, start, end);
-			AnalysisParseErrors.!(ERROR).recordToken(t, start, end);
+			if (errors.lean) {
+				// The record holds the live coordinates that a full parse
+				// records at the skip that reaches {start}.
+				if (live.0 == 0) {
+					if (start == curPos) live = (curLine, curCol);
+					else errors.leanFailed = true;
+				}
+				t = coordinates.tokenWith(t, start, end, live.0, live.1);
+			} else {
+				t = coordinates.token(t, start, end);
+			}
+			errors.recordToken(t, start, end);
 		}
 		return t;
 	}

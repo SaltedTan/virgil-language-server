@@ -97,8 +97,10 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 		var stats = (request.flags & AnalysisWire.WANT_STATS) != 0;
 		// Only a completion's or a signature help's analysis keeps its program,
 		// for its query.
-		var analysis = if(request.scope() != null,
-			AeneasAdapter.analyzeForScope(request.sources, request.options, request.target, stats),
+		var query = request.scope();
+		var analysis = if(query != null,
+			AeneasAdapter.analyzeForScopeAt(request.sources, request.options, request.target, stats,
+				request.sources[query.file].path),
 			AeneasAdapter.analyzeProgram(request.sources, request.options, request.target, stats));
 		var t2 = if(BenchProbe.enabled, BenchProbe.now(), 0);
 		var files: Array<(string, Array<AnalysisOccurrence>)>, collectUs = -1;

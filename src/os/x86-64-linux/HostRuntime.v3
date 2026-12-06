@@ -52,4 +52,20 @@ component HostRuntime {
 	def allocatedBytes() -> long {
 		return GcStats.allocated_bytes + Semispace.fromSpaceAllocated();
 	}
+	// Whether {a} and {b} hold the same bytes, compared eight at a time.
+	// Nothing allocates in the loop, so neither array moves.
+	def sameBytes(a: Array<byte>, b: Array<byte>) -> bool {
+		if (a == b) return true;
+		if (a == null || b == null || a.length != b.length) return false;
+		var n = a.length, i = 0, pa = Pointer.atContents(a), pb = Pointer.atContents(b);
+		while (i + 8 <= n) {
+			if ((pa + i).load<u64>() != (pb + i).load<u64>()) return false;
+			i += 8;
+		}
+		while (i < n) {
+			if (a[i] != b[i]) return false;
+			i++;
+		}
+		return true;
+	}
 }

@@ -296,9 +296,21 @@ class AnalysisTokenCoordinates {
 	def record(p: ParserState) { positions.set(p.curPos, (p.curLine, p.curCol), true); }
 	def token(t: Token, begin: int, end: int) -> Token {
 		var p = positions.get(begin, (0, 0));
+		return tokenWith(t, begin, end, p.0, p.1);
+	}
+	// {token}, with the parser's live coordinates at {begin} given rather than
+	// recorded, as a lean parse does (AnalysisParseErrors.lean).
+	def tokenWith(t: Token, begin: int, end: int, line: int, column: int) -> Token {
+		var p = (line, column);
 		begins.set(key(p.0, p.1), (t.beginLine, t.beginColumn, begin), true);
 		ends.set(key(p.0, p.1 + end - begin), (t.beginLine, t.beginColumn + end - begin, end), true);
 		return AnalysisRetrospectiveToken.new(t, begin, p.0, p.1);
+	}
+	// Forgets what a failed lean parse captured, before the full parse.
+	def restart() {
+		positions.clear();
+		begins.clear();
+		ends.clear();
 	}
 	def diagnostic(d: AnalysisDiagnostic) -> AnalysisDiagnostic {
 		var point = d.beginLine == d.endLine && d.beginColumn == d.endColumn;

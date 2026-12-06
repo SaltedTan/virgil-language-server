@@ -1,0 +1,102 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Lean parsing of unchanged files, a prototype that is off by default: a
+// worker built with -redef-field=AnalysisParseReuse.DEFAULT=true, which
+// `make PARSE_REUSE=1` passes, turns it on.
+//
+// A whole-program parse records, for each file, the positions that its
+// diagnostics would need, counts its expression chains against the limit
+// that protects the verifier's recursion, records the parser's coordinates
+// at each skip for its retrospective tokens, and walks it for its
+// declarations' leading comments. A file whose exact bytes parsed without
+// errors with the same language options in this worker's previous parse
+// needs none of that again: parsing is deterministic, so it will parse
+// without errors to the same tree, and its comments are the same. Such a
+// file is parsed lean (AnalysisParseErrors.lean), and its comments are the
+// ones its last full parse recorded. A lean parse that reports an error is
+// undone and the file parsed in full, though no input is known to do that.
+//
+// The memo keeps each such file's path, bytes, and recorded comments, from
+// the last whole-program parse only; a file is compared with it byte for
+// byte.
+component AnalysisParseReuse {
+	def DEFAULT = false;
+	var enabled = DEFAULT;
+	private var memo: AnalysisParseMemo;
+
+	// The memo for a program parsed with language options {fingerprint}
+	// (AeneasAdapter.languageFingerprint), emptied if they changed, or null
+	// if lean parsing is off.
+	def begin(fingerprint: u64) -> AnalysisParseMemo {
+		if (!enabled) return null;
+		if (memo == null || memo.fingerprint != fingerprint) memo = AnalysisParseMemo.new(fingerprint);
+		memo.start();
+		return memo;
+	}
+	// How many files the last parse with lean parsing on parsed lean, for
+	// tests and probes.
+	def leanFiles() -> int {
+		return if(memo != null, memo.leanFiles, 0);
+	}
+	// Forgets every file, as a new worker has none.
+	def clear() {
+		memo = null;
+	}
+}
+
+// A file that parsed without errors: its bytes and what
+// AnalysisDeclarationComments recorded for it, or null if its parse recorded
+// no comments.
+class AnalysisParsedFile(input: Array<byte>, records: Array<int>) { }
+
+class AnalysisParseMemo(fingerprint: u64) {
+	// The last parse's files, by path; REPEATED for a path that it held more
+	// than once or that did not parse without errors.
+	private var last = OrderedStringMap<AnalysisParsedFile>.new();
+	// This parse's.
+	private var next: OrderedStringMap<AnalysisParsedFile>;
+	// For benchmark probes and tests: the files parsed lean, and the time
+	// spent finding them.
+	var leanFiles: int;
+	var lookupUs: int;
+
+	def start() {
+		next = OrderedStringMap<AnalysisParsedFile>.new();
+		leanFiles = 0;
+		lookupUs = 0;
+	}
+	// The last parse's record of {input} at {path} if it parsed without
+	// errors, and holds its comments if {comments} needs them; otherwise null.
+	def find(path: string, input: Array<byte>, comments: bool) -> AnalysisParsedFile {
+		var start = if(BenchProbe.enabled, BenchProbe.now(), 0);
+		var f = last[path];
+		if (f == REPEATED || (f != null && comments && f.records == null)) f = null;
+		if (f != null && !HostRuntime.sameBytes(f.input, input)) f = null;
+		if (BenchProbe.enabled) lookupUs += BenchProbe.now() - start;
+		return f;
+	}
+	// Records that {input} at {path} parsed without errors, with {records}
+	// from AnalysisDeclarationComments.recorded, or null.
+	def parsed(path: string, input: Array<byte>, records: Array<int>) {
+		keep(path, AnalysisParsedFile.new(input, records));
+	}
+	// Keeps {f}, which {find} returned and which parsed lean.
+	def kept(path: string, f: AnalysisParsedFile) {
+		leanFiles++;
+		keep(path, f);
+	}
+	// Records that the file at {path} did not parse without errors.
+	def failed(path: string) {
+		keep(path, REPEATED);
+	}
+	private def keep(path: string, f: AnalysisParsedFile) {
+		if (!next.add(path, f)) next[path] = REPEATED;
+	}
+	// Makes this parse's files the ones the next parse finds.
+	def finish() {
+		last = next;
+		next = null;
+	}
+}
+def REPEATED = AnalysisParsedFile.new(null, null);

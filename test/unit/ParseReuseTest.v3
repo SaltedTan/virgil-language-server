@@ -1,0 +1,343 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Lean parsing of unchanged files (AnalysisParseReuse): an analysis that
+// parses files lean must encode the same RESULT, byte for byte apart from its
+// parse and verification times, as one that parses every file in full.
+def T = UnitShards.register;
+def X = [
+	T("ParseReuse:fixtures", test_fixtures),
+	T("ParseReuse:changed_files", test_changed_files),
+	T("ParseReuse:retrospective_tokens", test_retrospective_tokens),
+	T("ParseReuse:parse_errors", test_parse_errors),
+	T("ParseReuse:comments_after_errors", test_comments_after_errors),
+	T("ParseReuse:carriage_returns", test_carriage_returns),
+	T("ParseReuse:error_limit", test_error_limit),
+	T("ParseReuse:language_options", test_language_options),
+	T("ParseReuse:repeated_paths", test_repeated_paths),
+	T("ParseReuse:failed_lean_parse", test_failed_lean_parse),
+	T("ParseReuse:scope_queries", test_scope_queries),
+	T("ParseReuse:same_bytes", test_same_bytes),
+	()
+];
+
+def F = "test/fixtures/analysis/";
+// Programs of the analysis fixtures, each of its own directory.
+def PROGRAMS = [
+	["two-file/main.v3", "two-file/shapes.v3"], ["call-sites/main.v3"], ["enum-parameter-fields/main.v3"],
+	["implementation/more.v3", "implementation/shapes.v3"], ["inlay-hints/main.v3"], ["match-cases/main.v3"],
+	["occurrence-coverage/main.v3"], ["type-definition/callees.v3", "type-definition/main.v3", "type-definition/shapes.v3"],
+	["type-error/main.v3"], ["unresolved/main.v3"]
+];
+// One program of several files that verifies.
+def FIXTURES = ["two-file/main.v3", "two-file/shapes.v3", "call-sites/main.v3", "match-cases/main.v3", "occurrence-coverage/main.v3"];
+
+// Variants, enums, layouts, packings, generic methods, simple bodies, index
+// methods, comments, and representation hints in one file.
+def SHAPES = lines([
+	"// A variant.",
+	"type Shape<T> #boxed {",
+	"\t// A case.",
+	"\tcase Circle(r: T) { def area() -> T => r; }",
+	"\tcase Square(s: T) #unboxed;",
+	"\tcase Empty;",
+	"\tdef name2() -> string { return \"shape\"; }",
+	"}",
+	"/* A data type. */",
+	"type Pair(a: int, b: int);",
+	"enum Color(rgb: int) { RED(0xff0000), GREEN(0x00ff00) }",
+	"layout L { +0 x: u32; +4 y: u8[4]; = 8; }",
+	"packing P(a: 4, b: 4): 8 = 0b_aaaa_bbbb;",
+	"class Box<T>(var v: T) {",
+	"\tdef [i: int] -> T => v;",
+	"\tdef [i: int] = x: T { v = x; }",
+	"\tdef map<R>(f: T -> R) -> Box<R> { return Box<R>.new(f(v)); }",
+	"}",
+	"// Top-level functions with type parameters, interleaved with classes.",
+	"def first<A, B>(a: A, b: B) -> A => a;",
+	"class Late<U> { def get(u: U) -> U => u; }",
+	"def second<C>(c: C) -> C { var b = Box<C>.new(c); return b[0]; }",
+	"component K {",
+	"\tdef x = Color.RED.rgb;",
+	"\tdef m(s: Shape<int>) -> int {",
+	"\t\tmatch (s) {",
+	"\t\t\tCircle(r) => return r;",
+	"\t\t\tSquare(s) => return s;",
+	"\t\t\t_ => return Pair(1, 2).a + first(3, \"x\");",
+	"\t\t}",
+	"\t}",
+	"}",
+	"export \"k_m\" = K.m;"
+]);
+def lines(list: Array<string>) -> string {
+	var buf = StringBuilder.new();
+	for (line in list) buf.puts(line).ln();
+	return buf.toString();
+}
+
+// The normalized RESULT of {a}, with every file's occurrences and an
+// optional scope answer: the frame without its length prefix and without the
+// parse and verification times, which differ from run to run.
+def resultOf(a: ProgramAnalysis, sources: Array<AnalysisSource>, scope: AnalysisScopeAnswer) -> Array<byte> {
+	return normalize(encode(a, sources, scope), false);
+}
+def encode(a: ProgramAnalysis, sources: Array<AnalysisSource>, scope: AnalysisScopeAnswer) -> Array<byte> {
+	var seen = OrderedStringMap<bool>.new(), files = Vector<(string, Array<AnalysisOccurrence>)>.new();
+	for (s in sources) if (seen.add(s.path, true)) files.put((s.path, a.occurrences(s.path)));
+	return AnalysisWire.encodeResultWithQuery(1, 1, 0, a, 0, -1, files.extract(), scope, null, null).extract();
+}
+// The frame without its length, its parse and verification times, and, if
+// {uids}, the count of IDs that the analysis used.
+def normalize(frame: Array<byte>, uids: bool) -> Array<byte> {
+	// Length, RESULT, ID, analysis count, UID counter, live heap, flags.
+	var at = 4 + 1 + 4 + 4 + 4 + 8 + 1;
+	var head = Arrays.range(frame, 4, at);
+	var p = skipLeb(frame, skipLeb(frame, at));
+	var out = Vector<byte>.new();
+	out.puta(head);
+	if (uids) {
+		// The collection time, then the IDs.
+		var q = skipLeb(frame, p);
+		out.putr(frame[p ..+ (q - p)]);
+		p = skipLeb(frame, q);
+	}
+	out.putr(frame[p ...]);
+	return out.extract();
+}
+def uidsUsed(frame: Array<byte>) -> int {
+	var p = skipLeb(frame, skipLeb(frame, skipLeb(frame, 4 + 1 + 4 + 4 + 4 + 8 + 1)));
+	return DataReader.new(frame).at(p).read_sleb32();
+}
+def skipLeb(frame: Array<byte>, at: int) -> int {
+	while ((frame[at] & 0x80) != 0) at++;
+	return at + 1;
+}
+def sources(texts: Array<(string, string)>) -> Array<AnalysisSource> {
+	var result = Array<AnalysisSource>.new(texts.length);
+	for (i < texts.length) result[i] = AnalysisSource.new(texts[i].0, texts[i].1);
+	return result;
+}
+// Restores the worker's setting and an empty memo for the tests that follow.
+def restore() {
+	AnalysisParseReuse.enabled = AnalysisParseReuse.DEFAULT;
+	AnalysisParseReuse.clear();
+}
+// Analyzes {program} in full, then with lean parsing on, starting from what
+// the analyses of {before} left, and checks that the results are equal and
+// that {lean} files parsed lean, or, if {lean} is negative, every file of a
+// program that parsed and all but one of one that did not.
+def same(t: Tester, before: Array<Array<AnalysisSource>>, program: Array<AnalysisSource>, options: Array<string>, lean: int) {
+	AnalysisParseReuse.clear();
+	AnalysisParseReuse.enabled = true;
+	for (b in before) AeneasAdapter.analyzeProgram(b, options, null, false);
+	var reused = AeneasAdapter.analyzeProgram(program, options, null, false);
+	var leanFiles = AnalysisParseReuse.leanFiles();
+	AnalysisParseReuse.enabled = false;
+	AnalysisParseReuse.clear();
+	var full = AeneasAdapter.analyzeProgram(program, options, null, false);
+	if (lean < 0) lean = if(full.parsed, program.length, program.length - 1);
+	restore();
+	t.asserti(lean, leanFiles);
+	sameBytes(t, resultOf(full, program, null), resultOf(reused, program, null));
+}
+def sameBytes(t: Tester, want: Array<byte>, got: Array<byte>) {
+	if (want.length != got.length) return t.fail2("the results differ in length: %d against %d", got.length, want.length);
+	for (i < want.length) {
+		if (want[i] != got[i]) return t.fail1("the results differ at byte %d", i);
+	}
+}
+def load(t: Tester, names: Array<string>) -> Array<AnalysisSource> {
+	var result = Array<AnalysisSource>.new(names.length);
+	for (i < names.length) {
+		var path = Strings.format2("%s%s", F, names[i]), input = System.fileLoad(path);
+		if (input == null) {
+			t.fail1("cannot read %s; run the unit tests from the repository root", path);
+			return null;
+		}
+		result[i] = AnalysisSource.new(path, input);
+	}
+	return result;
+}
+def replace(program: Array<AnalysisSource>, i: int, text: string) -> Array<AnalysisSource> {
+	var copy = Arrays.dup(program);
+	copy[i] = AnalysisSource.new(program[i].path, text);
+	return copy;
+}
+
+def test_fixtures(t: Tester) {
+	for (names in PROGRAMS) {
+		var program = load(t, names);
+		if (program == null) return;
+		same(t, [program], program, [], program.length);
+	}
+	var shapes = sources([("shapes.v3", SHAPES)]);
+	same(t, [shapes], shapes, ["-lang:open-types"], 1);
+}
+def test_changed_files(t: Tester) {
+	var program = load(t, FIXTURES);
+	if (program == null) return;
+	var edited = replace(program, 2, Strings.format1("%s\ndef added() -> int { return 1; }\n", program[2].input));
+	same(t, [program], edited, [], program.length - 1);
+	// A change of the bytes alone, the same length.
+	var input = Arrays.dup(program[0].input);
+	for (i < input.length) if (input[i] == ' ') { input[i] = '\t'; break; }
+	same(t, [program], replace(program, 0, input), [], program.length - 1);
+}
+// Retrospective tokens after a block comment with a tab, where the parser's
+// live columns and the compiler's columns differ, carry diagnostics.
+def test_retrospective_tokens(t: Tester) {
+	var texts = [
+		"component C {\n/*\t*/ def f() => C.[]; def x: int = \"s\";\n}\n",
+		"class C { def [] -> int { return 1; }\n/*\t*/ def f(c: C) -> int => c.[];\n}\n",
+		"class C { def [] = x: int {}\n/*\t*/ def f(c: C) -> int => c.[]=;\n}\n",
+		"component C {\n/*\t*/ def f() -> int => C.[](in);\n}\n",
+		"component C {\n\t/*\t\t*/ def f() => 0; /*\t*/\tdef g()\t=>\t1;\n}\n",
+		"component C {\n\tdef m() {\n\t\tvar f = fun () =>\n\t\t\tfun () => /*\t*/ fun () =>\n\t\t\t\tfun () => 0;\n\t}\n}\n",
+		"class A {\n\tdef [i: int] -> int { return i; }\n\tdef [i: int] = v: int { }\n}\ncomponent C {\n\t/*\t*/ def f(a: A) => a.[]; /*\t*/ def g(a: A) => a.[]=;\n}\n"
+	];
+	for (text in texts) {
+		var program = sources([("a.v3", text), ("b.v3", "def b = 1;")]);
+		same(t, [program], program, ["-lang:fun-exprs"], -1);
+	}
+}
+// A file with a syntax error is never parsed lean, nor is it recorded.
+def test_parse_errors(t: Tester) {
+	var program = load(t, FIXTURES);
+	if (program == null) return;
+	var broken = replace(program, 3, "component Broken { def f( { }\n");
+	same(t, [program], broken, [], program.length - 1);
+	same(t, [broken], broken, [], program.length - 1);
+	same(t, [broken, broken], broken, [], program.length - 1);
+}
+// After an error, files' comments are not recorded, so a file parsed then
+// needs a full parse once an earlier error is fixed, though not while the
+// error remains.
+def test_comments_after_errors(t: Tester) {
+	var good = ("good.v3", "// A documented component.\ncomponent Good {\n\t// A documented method.\n\tdef m() -> int { return 1; }\n}\n");
+	var broken = sources([("first.v3", "def x = ;\n"), good]);
+	var fixed = sources([("first.v3", "def x = 1;\n"), good]);
+	same(t, [broken], fixed, [], 0);
+	same(t, [fixed], fixed, [], 2);
+	same(t, [broken], broken, [], 1);
+}
+// A file with a carriage return, which the compiler accepts only in
+// comments, records its comments from a parse of its own, which uses IDs. A
+// lean parse skips that parse, and so uses fewer, the only difference.
+def test_carriage_returns(t: Tester) {
+	var program = sources([
+		("crlf.v3", "// A documented component.\r\nclass C<T> {\n\t// Its method.\r\n\tdef m<U>() -> int { return 1; } /* \r */\n}\n"),
+		("cr.v3", "/* Another.\r */\ncomponent D {\n\tdef n() => C<int>.new().m<int>(); // \r\n}\n")
+	]);
+	AnalysisParseReuse.clear();
+	AnalysisParseReuse.enabled = true;
+	AeneasAdapter.analyzeProgram(program, [], null, false);
+	var reused = encode(AeneasAdapter.analyzeProgram(program, [], null, false), program, null);
+	t.asserti(2, AnalysisParseReuse.leanFiles());
+	AnalysisParseReuse.enabled = false;
+	AnalysisParseReuse.clear();
+	var full = encode(AeneasAdapter.analyzeProgram(program, [], null, false), program, null);
+	restore();
+	sameBytes(t, normalize(full, true), normalize(reused, true));
+	t.assert(uidsUsed(reused) < uidsUsed(full), "a lean parse uses fewer IDs");
+}
+// Files past the error limit are not parsed at all.
+def test_error_limit(t: Tester) {
+	var texts = Vector<(string, string)>.new();
+	for (i < AeneasAdapter.PROGRAM_MAX_ERRORS + 3) {
+		texts.put((Strings.format1("e%d.v3", i), Strings.format1("def ok%d = 1;\ndef broken = ;\n", i)));
+	}
+	texts.put(("last.v3", "def last = 1;"));
+	var program = sources(texts.extract());
+	same(t, [program], program, [], 0);
+	var clean = Vector<(string, string)>.new();
+	for (s in program) clean.put((s.path, "def ok = 1;\n"));
+	same(t, [program], sources(clean.extract()), [], 0);
+}
+// A change of language options parses every file in full again.
+def test_language_options(t: Tester) {
+	var program = load(t, FIXTURES);
+	if (program == null) return;
+	AnalysisParseReuse.clear();
+	AnalysisParseReuse.enabled = true;
+	AeneasAdapter.analyzeProgram(program, [], null, false);
+	var reused = AeneasAdapter.analyzeProgram(program, ["-lang:open-types"], null, false);
+	t.asserti(0, AnalysisParseReuse.leanFiles());
+	reused = AeneasAdapter.analyzeProgram(program, ["-lang:open-types"], null, false);
+	t.asserti(program.length, AnalysisParseReuse.leanFiles());
+	AnalysisParseReuse.enabled = false;
+	AnalysisParseReuse.clear();
+	var full = AeneasAdapter.analyzeProgram(program, ["-lang:open-types"], null, false);
+	restore();
+	sameBytes(t, resultOf(full, program, null), resultOf(reused, program, null));
+}
+// A path that a program repeats is not recorded, since its bytes may differ.
+def test_repeated_paths(t: Tester) {
+	var twice = sources([("a.v3", "def a = 1;"), ("b.v3", "def b = a;"), ("a.v3", "def c = 2;")]);
+	same(t, [twice], twice, [], 1);
+	var once = sources([("a.v3", "def a = 1;"), ("b.v3", "def b = a;")]);
+	same(t, [twice], once, [], 1);
+}
+// A lean parse that reports an error is undone and the file parsed in full.
+// No input is known to do that, so the memo is told that broken bytes parsed.
+def test_failed_lean_parse(t: Tester) {
+	var broken = "component Broken {\n/*\t*/ def f() => C.[]; def g( { }\n";
+	var program = sources([("ok.v3", "def ok = 1;"), ("broken.v3", broken), ("after.v3", "def after = ok;")]);
+	AnalysisParseReuse.clear();
+	AnalysisParseReuse.enabled = true;
+	AeneasAdapter.analyzeProgram(program, [], null, false);
+	var memo = AnalysisParseReuse.begin(AeneasAdapter.languageFingerprintOf([]));
+	memo.parsed("ok.v3", program[0].input, null);
+	memo.parsed("broken.v3", program[1].input, null);
+	memo.parsed("after.v3", program[2].input, null);
+	memo.finish();
+	var reused = AeneasAdapter.analyzeProgram(program, [], null, false);
+	t.asserti(1, AnalysisParseReuse.leanFiles());
+	AnalysisParseReuse.enabled = false;
+	AnalysisParseReuse.clear();
+	var full = AeneasAdapter.analyzeProgram(program, [], null, false);
+	restore();
+	t.assert(full.diagnostics.length > 0, "the broken file reports errors");
+	sameBytes(t, resultOf(full, program, null), resultOf(reused, program, null));
+}
+// An analysis with a scope query keeps the query file's syntax index and may
+// parse the others lean; one that keeps every index parses none lean.
+def test_scope_queries(t: Tester) {
+	var program = load(t, FIXTURES);
+	if (program == null) return;
+	var query = program[0].path, offset = program[0].input.length / 2;
+	AnalysisParseReuse.clear();
+	AnalysisParseReuse.enabled = true;
+	AeneasAdapter.analyzeProgram(program, [], null, false);
+	var reused = AeneasAdapter.analyzeForScopeAt(program, [], null, false, query);
+	t.asserti(program.length - 1, AnalysisParseReuse.leanFiles());
+	var reusedScope = reused.scopeAt(query, offset, AnalysisScopeKinds.VALUES, "");
+	var all = AeneasAdapter.analyzeForScope(program, [], null, false);
+	t.asserti(0, AnalysisParseReuse.leanFiles());
+	AnalysisParseReuse.enabled = false;
+	AnalysisParseReuse.clear();
+	var full = AeneasAdapter.analyzeForScope(program, [], null, false);
+	var fullScope = full.scopeAt(query, offset, AnalysisScopeKinds.VALUES, "");
+	restore();
+	t.assert(fullScope != null, "the query has an answer");
+	sameBytes(t, resultOf(full, program, fullScope), resultOf(reused, program, reusedScope));
+	sameBytes(t, resultOf(full, program, null), resultOf(all, program, null));
+}
+// The memo's comparison, eight bytes at a time and then one by one.
+def test_same_bytes(t: Tester) {
+	t.assert(HostRuntime.sameBytes(null, null), "null equals null");
+	t.assert(!HostRuntime.sameBytes(null, []), "null differs from empty");
+	t.assert(!HostRuntime.sameBytes([], null), "empty differs from null");
+	for (n < 20) {
+		var a = Array<byte>.new(n);
+		for (i < n) a[i] = byte.view(31 * i + 7);
+		var b = Arrays.dup(a);
+		t.assert(HostRuntime.sameBytes(a, a), "an array equals itself");
+		t.assert(HostRuntime.sameBytes(a, b), "equal bytes are the same");
+		t.assert(!HostRuntime.sameBytes(a, Arrays.append(byte.view(0), b)), "a longer array differs");
+		for (i < n) {
+			b[i] ^= 0x80;
+			if (HostRuntime.sameBytes(a, b)) return t.fail2("a change at byte %d of %d is missed", i, n);
+			b[i] ^= 0x80;
+		}
+	}
+}
