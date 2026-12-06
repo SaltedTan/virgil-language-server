@@ -290,7 +290,9 @@ local function check()
   -- version; wait for an analysis of the open buffer, whose publication has
   -- its version, so that the server has the document open before the
   -- requests below. A request about a closed file waits for a complete
-  -- analysis, and gets the document-changed reply if the file opens meanwhile.
+  -- analysis. If the client opens it during the wait and it is still open
+  -- when the wait ends, the request gets its method's reply for a changed
+  -- document.
   wait_for("semantic diagnostics for words/Words.v3", function()
     local last = latest(words_uri)
     return last ~= nil and last.version ~= nil and #last.diagnostics > 0

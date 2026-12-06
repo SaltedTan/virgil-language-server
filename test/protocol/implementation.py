@@ -84,7 +84,9 @@ def query(s, path, text, needle, skip=0):
 def expect_worker_crash(s, request_id):
     reply = s.reply(request_id)
     assert reply['error']['code'] == -32803, reply
-    assert reply['error']['message'].startswith('the analysis worker crashed'), reply
+    message = reply['error']['message']
+    assert message.startswith('the analysis worker crashed'), reply
+    return message
 
 
 def substitutions(s):
@@ -201,13 +203,14 @@ def run(exe, root):
             {'id': crash_id, 'method': 'textDocument/implementation',
              'params': implementation_params(a, A, 'class Shape', 6)},
         )
-        expect_worker_crash(s, crash_id)
+        first_reason = expect_worker_crash(s, crash_id)
         deadline = time.monotonic() + 15
         while s.logs().count(crash_log) < expected_crashes and time.monotonic() < deadline:
             time.sleep(0.01)
         assert s.logs().count(crash_log) == expected_crashes, s.logs()
         latched_id = s.send('textDocument/implementation', implementation_params(a, A, 'class Square', 6))
-        expect_worker_crash(s, latched_id)
+        latched_reason = expect_worker_crash(s, latched_id)
+        assert latched_reason == first_reason, (first_reason, latched_reason)
         assert s.logs().count(crash_log) == expected_crashes, s.logs()
         change(s, b, added, 7)
         assert query(s, a, A, 'class Square', 6) == [location(b, added, 'class Hexagon', 'Hexagon')]
