@@ -64,6 +64,10 @@ class AnalysisTypeTargetEncoding(workerCount: int, declarations: AnalysisIndexMa
 	// Token occurrence count, typed occurrence count, and builtin count.
 	def counts = Array<(int, int, int)>.new(fileCount);
 	def compactCoordinates = Array<bool>.new(fileCount);
+	// The bytes of each file's sent occurrences, each its span and its
+	// target (see AnalysisWire.encodeOccurrences), so that the encoder's
+	// sizing pass need not visit them again.
+	def occurrenceBytes = Array<long>.new(fileCount);
 	// Writes each file's prepared records here: typed uses, builtin uses,
 	// overrides, hints, and calls.
 	def records = AnalysisRecordWriter.new();
@@ -98,7 +102,7 @@ class AnalysisTypeTargetEncoding(workerCount: int, declarations: AnalysisIndexMa
 	def prepareFile(f: int, sites: Array<AnalysisDeclaration>, occurrences: Array<AnalysisOccurrence>, builtins: Array<AnalysisBuiltinUse>) {
 		compactCoordinates[f] = true;
 		var changes = records, previousOffset = 0, changeCount = 0;
-		var si = 0, oi = 0, bi = 0, count = 0, typed = 0, builtinCount = 0;
+		var si = 0, oi = 0, bi = 0, count = 0, typed = 0, builtinCount = 0, bytes = 0L;
 		while (true) {
 			while (oi < occurrences.length && !occurrences[oi].range.isTokenSpan()) oi++;
 			while (bi < builtins.length && !builtins[bi].range.isTokenSpan()) bi++;
@@ -118,10 +122,12 @@ class AnalysisTypeTargetEncoding(workerCount: int, declarations: AnalysisIndexMa
 				decl = declaration(d);
 				sourceType = d.sourceType;
 			} else if (stream == 1) {
-				var o = occurrences[oi++];
+				var o = occurrences[oi++], r = o.range;
 				decl = declaration(o.declaration);
 				sourceType = o.sourceType;
-				if (o.range.beginLine > 65535 || o.range.beginColumn > 65535) compactCoordinates[f] = false;
+				if (r.beginLine > 65535 || r.beginColumn > 65535) compactCoordinates[f] = false;
+				bytes += slebBytes(r.beginLine) + slebBytes(r.beginColumn) + slebBytes(r.beginOffset)
+					+ slebBytes(r.endOffset - r.beginOffset) + slebBytes(if(o.isWrite(), ~decl, decl));
 				count++;
 				if (o.useType != null) typed++;
 			} else {
@@ -138,5 +144,15 @@ class AnalysisTypeTargetEncoding(workerCount: int, declarations: AnalysisIndexMa
 		overrides[f] = changes.take();
 		overrideCounts[f] = changeCount;
 		counts[f] = (count, typed, builtinCount);
+		occurrenceBytes[f] = bytes;
+	}
+	// The bytes of {value} as a signed LEB128 number.
+	private def slebBytes(value: int) -> int {
+		var n = 1;
+		while (value < -64 || value > 63) {
+			value = value >> 7;
+			n++;
+		}
+		return n;
 	}
 }

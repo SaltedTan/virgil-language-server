@@ -746,12 +746,20 @@ component AnalysisWire {
 				var f = files[i], counts = typeEncoding.counts[i];
 				w.put_sleb32(paths[f.0] - 1).put_sleb32(firstSite[i]).put_sleb32(sites[i].length);
 				w.put_sleb32(if(typeEncoding.compactCoordinates[i], -counts.0, counts.0));
-				for (o in f.1) {
-					var r = o.range;
-					if (!r.isTokenSpan()) continue;
-					putSpan(w, r);
-					var target = typeEncoding.declaration(o.declaration);
-					w.put_sleb32(if(o.isWrite(), ~target, target));
+				// The sizing pass takes these bytes from the type targets'
+				// preparation, which visited each occurrence already; visiting
+				// them again took 3 ms of the 55 ms that encoding the Aeneas
+				// sources' complete result took.
+				if (AnalysisResultSizer.?(w)) {
+					AnalysisResultSizer.!(w).bytes += typeEncoding.occurrenceBytes[i];
+				} else {
+					for (o in f.1) {
+						var r = o.range;
+						if (!r.isTokenSpan()) continue;
+						putSpan(w, r);
+						var target = typeEncoding.declaration(o.declaration);
+						w.put_sleb32(if(o.isWrite(), ~target, target));
+					}
 				}
 				w.put_sleb32(counts.1).putr(typeEncoding.typedUses[i]);
 				w.put_sleb32(counts.2).putr(typeEncoding.builtinUses[i]);
