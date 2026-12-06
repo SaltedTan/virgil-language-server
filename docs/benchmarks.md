@@ -262,9 +262,10 @@ every file is open, where the automatic analysis selects every file and is
 complete. The scenario runs in every block, after `semantic_diagnostic`, and its
 `latency_ms` is summarized and compared like the other latency scenarios'.
 The [reference baseline](#reference-baseline) table and the
-[resource checks](#resource-checks) don't list it yet. With partial
-analyses on, the resource checks would warn about its unreviewed worker
-transactions.
+[resource checks](#resource-checks) don't list it yet. Partial analyses are
+on by default since [#686](https://github.com/SaltedTan/virgil-language-server/pull/686),
+so until the policy lists the scenario, the resource checks warn about its
+unreviewed worker transactions.
 
 ### Error-result regression
 
