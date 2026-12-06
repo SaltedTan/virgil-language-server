@@ -821,6 +821,7 @@ def test_stale_other_file(t: Tester) {
 	var s = PrepareRenameTestSession.new("rename-multi", files(["Main.v3", "Other.v3"], [MAIN, OTHER]), t);
 	s.open("Main.v3", 1, MAIN);
 	s.settle();
+	t.assert(s.partial(s.server.projects.forDocument(s.uri("Main.v3")).active), "a current partial analysis with Other.v3 closed");
 	var use = at(MAIN, "return Widget", 7);
 	expectPreparedAt(t, s, "Main.v3", use.line, use.begin, span(MAIN, "return Widget", 7, 6), "Widget");
 	var otherUse = at(OTHER, "return Widget", 7);

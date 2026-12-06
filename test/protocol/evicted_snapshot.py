@@ -27,7 +27,8 @@ afterwards.
 
 Automatic analyses have no completion signal, so the script waits until the
 latest snapshot's generation (virgil-lsp/snapshot) has not changed for
-QUIET seconds (default 4, or the EVICTED_SNAPSHOT_QUIET environment variable).
+QUIET seconds (default 4). EVICTED_SNAPSHOT_QUIET can set a finite interval
+greater than the 2 second idle period.
 The open documents' analyses are partial, and each partial snapshot gets one
 idle completion 2 seconds after the change that scheduled it, so the quiet
 period follows those, including one that a request rearms by rebuilding an
@@ -145,6 +146,8 @@ def answered(replies):
 
 
 def main():
+    if not 2 < QUIET < float("inf"):
+        raise SystemExit("EVICTED_SNAPSHOT_QUIET must be a finite number of seconds greater than 2 (the idle period)")
     exe = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "build" / "virgil-lsp").resolve()
     work = Path(tempfile.mkdtemp(prefix="evicted-snapshot-"))
     s = None

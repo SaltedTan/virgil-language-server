@@ -59,9 +59,10 @@ refresh request arrives during the requests, since the compiler's tokens and
 hints after the edit are those the client already has, and no analysis runs
 afterwards.
 Automatic analyses have no completion signal, so it waits until the latest
-snapshot's generation hasn't changed for four seconds
-(`EVICTED_SNAPSHOT_QUIET` changes that); every receive has a deadline. The
-open documents' analyses are partial, and each partial snapshot gets one
+snapshot's generation hasn't changed for four seconds. `EVICTED_SNAPSHOT_QUIET`
+can set a finite interval greater than the two-second idle period. Every
+receive has a deadline. The open documents' analyses are partial, and each
+partial snapshot gets one
 [idle completion](../../docs/architecture.md#semantic-diagnostics) two seconds
 after the change that scheduled it, so the quiet period follows those
 completions, including one that a request rearms by rebuilding an evicted

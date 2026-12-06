@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 import worker
 
@@ -122,7 +123,16 @@ def run(exe, root):
         circle = location(b, B, 'class Circle', 'Circle')
         # In byte order of path and then by offset, after non-ASCII text, in
         # an open file and a closed one.
-        assert query(s, b, B, 's: Shape', 3) == [square, circle]
+        deadline = time.monotonic() + 15
+        snapshot = s.result(s.send('virgil-lsp/snapshot'))
+        while snapshot is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+            snapshot = s.result(s.send('virgil-lsp/snapshot'))
+        assert snapshot is not None and snapshot['complete'] is False, snapshot
+        found = query(s, b, B, 's: Shape', 3)
+        snapshot = s.result(s.send('virgil-lsp/snapshot'))
+        assert snapshot is not None and snapshot['complete'] is True, snapshot
+        assert found == [square, circle]
         retirement = 'after 1 analyses (limit 1)'
         retirements_before = s.logs().count(retirement)
         assert retirements_before >= 1, s.logs()
@@ -183,15 +193,21 @@ def run(exe, root):
         # again.
         crash = added + 'def x: i32 = 0i;\n'
         crash_id = 'crashing-edit'
+        crash_log = 'automatic analysis of project shapes failed: the analysis worker crashed'
+        expected_crashes = s.logs().count(crash_log) + 2
         s.send_together(
             {'method': 'textDocument/didChange', 'params': change_params(b, crash, 6)},
             {'id': crash_id, 'method': 'textDocument/implementation',
              'params': implementation_params(a, A, 'class Shape', 6)},
         )
         expect_worker_crash(s, crash_id)
+        deadline = time.monotonic() + 15
+        while s.logs().count(crash_log) < expected_crashes and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert s.logs().count(crash_log) == expected_crashes, s.logs()
         latched_id = s.send('textDocument/implementation', implementation_params(a, A, 'class Square', 6))
         expect_worker_crash(s, latched_id)
-        assert 'the analysis worker crashed' in s.logs(), s.logs()
+        assert s.logs().count(crash_log) == expected_crashes, s.logs()
         change(s, b, added, 7)
         assert query(s, a, A, 'class Square', 6) == [location(b, added, 'class Hexagon', 'Hexagon')]
         # A document in no project.
