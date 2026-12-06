@@ -52,7 +52,7 @@ REQUEST_S, RUN_S = 15, 30 * 60
 # The limits the soak checks, as the server sets them: AnalysisWorkerLimits,
 # ParseableTextCache.MAX_BYTES, WorkspaceProjects.MAX_SNAPSHOT_BYTES, and the
 # project input bounds of ProjectLimits and LspAnalysisCapture.
-# At the current default of 1,000, the full soak's roughly 380 analyses keep one
+# At the current default of 1,000, the full soak's about 670 analyses keep one
 # healthy worker. The supervisor and classifier tests exercise count retirement.
 MAX_ANALYSES, MAX_UID = 1000, 1 << 28
 TEXT_CACHE_BYTES = 4 * 1024 * 1024

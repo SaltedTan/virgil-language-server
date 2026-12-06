@@ -4591,7 +4591,7 @@ run's 30-minute deadline, so a server that stops reading ends the run with a
 deadline finding instead of hanging it. `--smoke` runs only cycles 39 and 40,
 without warmups or a build manifest; cycle 40 has every periodic action.
 
-At the current count limit of 1,000, the full soak's roughly 380 analyses
+At the current count limit of 1,000, the full soak's about 670 analyses
 measure one long-lived healthy worker without reaching count retirement.
 `AnalysisSupervisor:replaces_after_max_analyses` and the
 [soak classifier tests](../test/benchmarks/test_memory_soak.py) exercise count
