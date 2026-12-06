@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 import worker
 
@@ -63,14 +64,29 @@ def open_file(s, path, text):
         'uri': path.as_uri(), 'languageId': 'virgil', 'version': 1, 'text': text}}, request=False)
 
 
+def change_params(path, text, version):
+    return {'textDocument': {'uri': path.as_uri(), 'version': version},
+            'contentChanges': [{'text': text}]}
+
+
 def change(s, path, text, version):
-    s.send('textDocument/didChange', {'textDocument': {'uri': path.as_uri(), 'version': version},
-                                    'contentChanges': [{'text': text}]}, request=False)
+    s.send('textDocument/didChange', change_params(path, text, version), request=False)
+
+
+def implementation_params(path, text, needle, skip):
+    return {'textDocument': {'uri': path.as_uri()}, 'position': position(text, needle, skip)}
 
 
 def query(s, path, text, needle, skip=0):
-    return s.result(s.send('textDocument/implementation', {
-        'textDocument': {'uri': path.as_uri()}, 'position': position(text, needle, skip)}))
+    return s.result(s.send('textDocument/implementation', implementation_params(path, text, needle, skip)))
+
+
+def expect_worker_crash(s, request_id):
+    reply = s.reply(request_id)
+    assert reply['error']['code'] == -32803, reply
+    message = reply['error']['message']
+    assert message.startswith('the analysis worker crashed'), reply
+    return message
 
 
 def substitutions(s):
@@ -82,6 +98,15 @@ class Session(worker.Session):
     # A failed automatic analysis warns the client once.
     NOTIFICATIONS = ("textDocument/publishDiagnostics", "window/showMessage")
 
+    def send_together(self, *messages):
+        frames = []
+        for fields in messages:
+            msg = {'jsonrpc': '2.0', **fields}
+            self.transcript.append(('send', msg))
+            payload = json.dumps(msg, separators=(',', ':')).encode()
+            frames.append(f'Content-Length: {len(payload)}\r\n\r\n'.encode() + payload)
+        self.raw(b''.join(frames))
+
 
 def run(exe, root):
     a, b, c, extra, loose = (root / name for name in ('A.v3', 'B.v3', 'C.v3', 'Extra.v3', 'Loose.v3'))
@@ -89,9 +114,10 @@ def run(exe, root):
         path.write_text(text)
     (root / '.virgil-lsp.json').write_text(json.dumps({'version': 1, 'projects': [
         {'name': 'shapes', 'sources': ['A.v3', 'B.v3', 'C.v3']}]}))
-    # Retire every completed worker. A second, unrelated analysis launches
+    # Retire every completed worker. An unrelated analysis launches
     # and replaces another worker while the context keeps its first snapshot.
-    s = Session(exe, '--worker-max-analyses=1')
+    # Idle completion after 2 seconds of quiet could complete the snapshot before the first request does.
+    s = Session(exe, '--worker-max-analyses=1', '--idle-completion-ms=0')
     try:
         caps = s.result(s.send('initialize', {'rootUri': root.as_uri()}))['capabilities']
         assert caps['implementationProvider'] is True
@@ -100,10 +126,21 @@ def run(exe, root):
         circle = location(b, B, 'class Circle', 'Circle')
         # In byte order of path and then by offset, after non-ASCII text, in
         # an open file and a closed one.
-        assert query(s, b, B, 's: Shape', 3) == [square, circle]
-        assert 'after 1 analyses (limit 1)' in s.logs(), s.logs()
+        deadline = time.monotonic() + 15
+        snapshot = s.result(s.send('virgil-lsp/snapshot'))
+        while snapshot is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+            snapshot = s.result(s.send('virgil-lsp/snapshot'))
+        assert snapshot is not None and snapshot['complete'] is False, snapshot
+        found = query(s, b, B, 's: Shape', 3)
+        snapshot = s.result(s.send('virgil-lsp/snapshot'))
+        assert snapshot is not None and snapshot['complete'] is True, snapshot
+        assert found == [square, circle]
+        retirement = 'after 1 analyses (limit 1)'
+        retirements_before = s.logs().count(retirement)
+        assert retirements_before >= 1, s.logs()
         s.result(s.analyze([extra.as_uri()]))
-        assert s.logs().count('after 1 analyses (limit 1)') >= 2, s.logs()
+        assert s.logs().count(retirement) > retirements_before, s.logs()
         assert query(s, a, A, 'class Shape', 6) == [square, circle]
         areas = [location(a, A, 'def area() -> int { return 1', 'area'), location(b, B, 'def area() -> int { return 2', 'area')]
         assert query(s, b, B, 's.area()', 2) == areas
@@ -152,13 +189,29 @@ def run(exe, root):
         assert not substitutions(s)
         change(s, b, added, 5)
         assert query(s, a, A, 'class Square', 6) == [location(b, added, 'class Hexagon', 'Hexagon')]
-        # A failed analysis leaves the snapshot stale with nothing pending:
-        # null at once, until a later edit analyzes again.
+        # The edit's analysis would leave closed A.v3 and C.v3 out, so the
+        # request waits for a complete analysis, which crashes: the request
+        # fails with its reason. The failure is latched, so the next request
+        # fails at once with the same reason, until a later edit analyzes
+        # again.
         crash = added + 'def x: i32 = 0i;\n'
-        change(s, b, crash, 6)
-        assert query(s, a, A, 'class Shape', 6) is None
-        assert 'the analysis worker crashed' in s.logs(), s.logs()
-        assert query(s, a, A, 'class Square', 6) is None
+        crash_id = 'crashing-edit'
+        crash_log = 'automatic analysis of project shapes failed: the analysis worker crashed'
+        expected_crashes = s.logs().count(crash_log) + 2
+        s.send_together(
+            {'method': 'textDocument/didChange', 'params': change_params(b, crash, 6)},
+            {'id': crash_id, 'method': 'textDocument/implementation',
+             'params': implementation_params(a, A, 'class Shape', 6)},
+        )
+        first_reason = expect_worker_crash(s, crash_id)
+        deadline = time.monotonic() + 15
+        while s.logs().count(crash_log) < expected_crashes and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert s.logs().count(crash_log) == expected_crashes, s.logs()
+        latched_id = s.send('textDocument/implementation', implementation_params(a, A, 'class Square', 6))
+        latched_reason = expect_worker_crash(s, latched_id)
+        assert latched_reason == first_reason, (first_reason, latched_reason)
+        assert s.logs().count(crash_log) == expected_crashes, s.logs()
         change(s, b, added, 7)
         assert query(s, a, A, 'class Square', 6) == [location(b, added, 'class Hexagon', 'Hexagon')]
         # A document in no project.

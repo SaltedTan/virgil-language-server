@@ -4,8 +4,8 @@
 // workspace/symbol from the declaration sites in the complete snapshots that
 // loaded project contexts hold. A request first waits for a complete analysis
 // of each context whose snapshot is partial or that has an analysis waiting
-// or running while partial analyses are on, unless its completion failure
-// is latched (LspSemanticDiagnostics.whenComplete), and then replies once,
+// or running, unless its completion failure is latched
+// (LspSemanticDiagnostics.whenComplete), and then replies once,
 // from the snapshots the contexts hold then. It is answered at once when
 // there is no such context, and a project that has not been analyzed and has
 // no pending analysis contributes nothing. A file's symbols are returned
