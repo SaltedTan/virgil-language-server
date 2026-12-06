@@ -359,13 +359,13 @@ class AnalysisSourceMaps {
 	private def MAX_PLAIN_COLUMN = 512;
 	private def inputs = OrderedStringMap<Array<byte>>.new();
 	private def maps = OrderedStringMap<AnalysisCoordinates>.new();
-	// The offset of the newline that ends each line of a file but its last,
-	// as its parse recorded them (see addLines).
+	// The parse's newline offsets (see addLines). A null entry reserves a repeated path.
 	private def lineEnds = OrderedStringMap<Vector<int>>.new();
 
 	// A missing capture is empty source, as in AeneasAdapter.analyzeProgram.
 	def add(path: string, input: Array<byte>) {
-		if (path != null) inputs.add(path, if(input == null, Array<byte>.new(0), input));
+		if (path == null) return;
+		if (!inputs.add(path, if(input == null, Array<byte>.new(0), input))) lineEnds[path] = null;
 	}
 	// Records the offsets of the newlines of {path}, whose source is {input},
 	// that a parse without errors recorded ({ends}), if {input} is the source
