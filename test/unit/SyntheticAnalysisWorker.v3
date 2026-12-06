@@ -13,7 +13,10 @@
 // {SCOPE_MALFORMED} gets a scope answer that names a declaration twice, so
 // that a completion fails while the project's own analyses succeed, and one
 // whose sources spell {SCOPE_TOO_LARGE} gets a result over the query's
-// decoding budget but within a full analysis's. A request for one source at
+// decoding budget but within a full analysis's. A request that collects the
+// occurrences of a source that spells {COLLECTED_TOO_LARGE}, which a partial
+// analysis that doesn't select it doesn't, gets a result over the decoding
+// budget, as a complete analysis of a large project can. A request for one source at
 // a path that names a mode gets that mode's fixed result: "too-large" and
 // "query-too-large" are over those budgets.
 component SyntheticAnalysisWorker {
@@ -22,6 +25,7 @@ component SyntheticAnalysisWorker {
 	def SCOPE_CRASH = "scopeEndsHere";
 	def SCOPE_MALFORMED = "scopeMalformed";
 	def SCOPE_TOO_LARGE = "scopeTooLarge";
+	def COLLECTED_TOO_LARGE = "collectedTooLarge";
 
 	def run() -> int {
 		if (!send(AnalysisWire.encodeHello(BuildInfo.VERSION, BuildInfo.REVISION, 384L * 1024 * 1024))) return 1;
@@ -41,12 +45,15 @@ component SyntheticAnalysisWorker {
 			if (Strings.endsWith(mode, ".v3")) {
 				if (spells(request.sources, CRASH)) return 1;
 				if (request.scope() != null && spells(request.sources, SCOPE_CRASH)) return 1;
+				var result: Range<byte>;
 				if (spells(request.sources, TOO_LARGE)) {
 					mode = "too-large";
 				} else if (request.scope() != null && spells(request.sources, SCOPE_TOO_LARGE)) {
 					mode = "query-too-large";
+				} else if ((result = analyze(request)) == null) {
+					mode = "too-large";
 				} else {
-					if (!send(analyze(request))) return 1;
+					if (!send(result)) return 1;
 					continue;
 				}
 			} else if (request.sources.length != 1) {
@@ -79,13 +86,20 @@ component SyntheticAnalysisWorker {
 		}
 		return 0;
 	}
-	// The result of the real worker for {request}, without its statistics.
+	// The result of the real worker for {request}, without its statistics, or
+	// null if it collects the occurrences of a source that spells
+	// {COLLECTED_TOO_LARGE}.
 	private def analyze(request: AnalysisWorkerRequest) -> Range<byte> {
 		var analysis = if(request.scope() != null, AeneasAdapter.analyzeForScope(request.sources, request.options, request.target, false),
 			AeneasAdapter.analyzeProgram(request.sources, request.options, request.target, false));
 		var files: Array<(string, Array<AnalysisOccurrence>)>;
 		if ((request.flags & AnalysisWire.WANT_OCCURRENCES) != 0) {
 			files = request.occurrences(analysis);
+			for (f in files) {
+				for (s in request.sources) {
+					if (Strings.equal(s.path, f.0) && spells([s], COLLECTED_TOO_LARGE)) return null;
+				}
+			}
 		} else if (request.scope() != null) {
 			files = [];
 		}
