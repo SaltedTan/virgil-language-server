@@ -166,7 +166,7 @@ class ValidationTest(unittest.TestCase):
                     self.assertEqual([sample["complete_before"] for sample in row["samples"]
                                       if sample["scenario"] == "references_after_edit"], [True])
                 else:
-                    with self.assertRaisesRegex(AssertionError, "edit-to-request delay") as raised:
+                    with self.assertRaisesRegex(AssertionError, "restore-to-flush delay") as raised:
                         block.run()
                     scenario, iteration, _, delay, limit = raised.exception.args[0]
                     self.assertEqual((scenario, iteration, delay, limit), ("references_after_edit", 0, rejected_ms, 750))

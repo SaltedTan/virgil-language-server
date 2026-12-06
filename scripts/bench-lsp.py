@@ -1439,7 +1439,7 @@ class Block:
                 def check_send_deadline():
                     delay_ms = (time.monotonic() - restore_started) * 1000
                     check(delay_ms < REFERENCES_AFTER_EDIT_LIMIT_MS,
-                          ("references_after_edit", i, "edit-to-request delay reached its limit (ms)",
+                          ("references_after_edit", i, "restore-to-flush delay reached its limit (ms)",
                            round(delay_ms, 1), REFERENCES_AFTER_EDIT_LIMIT_MS))
 
                 self.measure("references_after_edit", i,

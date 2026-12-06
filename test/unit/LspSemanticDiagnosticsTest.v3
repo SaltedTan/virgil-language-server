@@ -2538,41 +2538,45 @@ def test_partial_idle_restarts(t: Tester) {
 	var s = PartialScheduler.new(t, PARTIAL_C), semantic = s.semantic;
 	semantic.idleCompletionMs = IDLE_MS;
 	s.open(t, "A.v3", PARTIAL_A);
-	semantic.schedule([s.context()], false);
+	var ctx = s.context();
+	semantic.schedule([ctx], false);
 	s.settle();
 	var before = s.generation(), text = PARTIAL_A;
-	var pause = 3 * IDLE_MS / 4, sinceEdit = IDLE_MS / 3;
-	var advanced = 0;
-	for (round < 4) {
-		// Edit three quarters into the idle period, then poll past its original deadline.
-		semantic.advance(pause - advanced);
-		semantic.onPoll();
+	for (round < 5) {
+		if (round < 4) {
+			// Edit three quarters into the idle period, then poll past its original deadline.
+			semantic.advance(Ints.max(0, semantic.pollTimeout() - IDLE_MS / 4));
+			semantic.onPoll();
+			t.assertz(false, s.supervisor.busy());
+			text = Strings.format1("%s\n", text);
+			s.change(t, "A.v3", round + 2, text);
+		} else {
+			// An event after the idle period has passed restarts it, although it
+			// changes no text, as a file event may not, and leaves the snapshot current.
+			semantic.advance(IDLE_MS);
+		}
+		var earliest = System.ticksMs();
+		semantic.schedule([ctx], true);
+		var latest = System.ticksMs();
 		t.assertz(false, s.supervisor.busy());
-		text = Strings.format1("%s\n", text);
-		s.change(t, "A.v3", round + 2, text);
-		semantic.schedule([s.context()], true);
 		var due = semantic.pollTimeout();
 		t.assert(due >= 0 && due <= semantic.DEBOUNCE_MS, "only the waiting analysis is due");
-		semantic.advance(semantic.DEBOUNCE_MS);
+		var advanced = semantic.DEBOUNCE_MS;
+		semantic.advance(advanced);
 		s.settle();
-		semantic.advance(sinceEdit - semantic.DEBOUNCE_MS);
-		advanced = sinceEdit;
+		var pastOriginal = Ints.max(0, IDLE_MS / 3 - (System.ticksMs() - latest) - advanced);
+		semantic.advance(pastOriginal);
+		advanced += pastOriginal;
 		semantic.onPoll();
 		t.assertz(false, s.supervisor.busy());
+		var minElapsed = System.ticksMs() - latest + advanced;
 		var remaining = semantic.pollTimeout();
-		t.assert(remaining > IDLE_MS / 2, Strings.format1("the idle period restarted at the edit: %d ms remain", remaining));
+		var maxElapsed = System.ticksMs() - earliest + advanced;
+		t.assert(remaining > 0 && remaining >= IDLE_MS - maxElapsed && remaining <= IDLE_MS - minElapsed,
+			Strings.format1("the idle period restarted at the scheduling event: %d ms remain", remaining));
 	}
-	// An event after the idle period has passed restarts it, although it
-	// changes no text, as a file event may not, and leaves the snapshot
-	// current: only its waiting analysis is due, after the debounce.
-	semantic.advance(IDLE_MS);
-	semantic.schedule([s.context()], true);
-	t.assertz(false, s.supervisor.busy());
-	var due = semantic.pollTimeout();
-	t.assert(due >= 0 && due <= semantic.DEBOUNCE_MS, "only the waiting analysis is due");
-	s.settle();
 	t.asserti(before + 5, s.generation());
-	var snapshot = s.context().snapshot;
+	var snapshot = ctx.snapshot;
 	t.assert(snapshot != null && !snapshot.complete, "no completion started");
 	s.close();
 }
