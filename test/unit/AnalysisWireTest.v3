@@ -6,6 +6,7 @@ def X = [
 	T("AnalysisWire:hello_round_trip", test_hello_round_trip),
 	T("AnalysisWire:orphan_alarm", test_orphan_alarm),
 	T("AnalysisWire:reader_ints", test_reader_ints),
+	T("AnalysisWire:use_ends", test_use_ends),
 	T("AnalysisWire:analyze_round_trip", test_analyze_round_trip),
 	T("AnalysisWire:analyze_frame_size", test_analyze_frame_size),
 	T("AnalysisWire:analyze_frame_capacity", test_analyze_frame_capacity),
@@ -157,6 +158,49 @@ def test_reader_ints(t: Tester) {
 			}
 		}
 	}
+}
+
+// AnalysisUseEnds finds the end of the sent use at an offset as a search of
+// the uses does, for offsets asked in order, as calls' callees mostly are,
+// and out of order: an occurrence first, skipping one that is not a token
+// span, then a builtin use, or -1.
+def test_use_ends(t: Tester) {
+	var decl = AnalysisDeclaration.new(AnalysisDeclKind.LOCAL, "x", AnalysisRange.new("p.v3", 1, 1, 1, 2, 0, 1));
+	var occurrences = Vector<AnalysisOccurrence>.new(), builtins = Vector<AnalysisBuiltinUse>.new();
+	for (offset = 0; offset < 10000; offset += 3) {
+		var length = 1 + offset % 4;
+		if (offset % 5 == 0) {
+			var span = AnalysisRange.new("p.v3", 1, 1, 2, 1, offset, offset + 9);
+			occurrences.put(AnalysisOccurrence.new(span, decl));
+			builtins.put(AnalysisBuiltinUse.new(span, "int"));
+		}
+		if (offset % 2 == 0) occurrences.put(AnalysisOccurrence.new(AnalysisRange.new("p.v3", 1, 1, 1, 1 + length, offset, offset + length), decl));
+		if (offset % 7 != 0 && (offset % 2 != 0 || offset % 5 == 0))
+			builtins.put(AnalysisBuiltinUse.new(AnalysisRange.new("p.v3", 1, 1, 1, 2 + length, offset, offset + length + 1), "int"));
+	}
+	var o = occurrences.extract(), b = builtins.extract();
+	var expected = fun (offset: int) -> int {
+		for (x in o) if (x.range.beginOffset == offset && x.range.isTokenSpan()) return x.range.endOffset;
+		for (x in b) if (x.range.beginOffset == offset && x.range.isTokenSpan()) return x.range.endOffset;
+		return -1;
+	};
+	var ends = AnalysisUseEnds.new(o, b), found = 0;
+	for (offset = -1; offset < 205; offset++) {
+		var e = expected(offset);
+		t.asserti(e, ends.end(offset));
+		if (e >= 0) found++;
+	}
+	t.assert(found > 50, "uses found");
+	for (k < 300) {
+		var offset = (k * 89) % 210 - 2;
+		t.asserti(expected(offset), ends.end(offset));
+	}
+	for (k < 10) {
+		var offset = 603 + k * 900;
+		for (at in [offset, 30, offset + 3, 15]) t.asserti(expected(at), ends.end(at));
+	}
+	t.asserti(-1, ends.end(10000));
+	t.asserti(-1, AnalysisUseEnds.new([], []).end(3));
 }
 
 def test_orphan_alarm(t: Tester) {
