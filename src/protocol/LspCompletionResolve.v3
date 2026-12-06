@@ -15,8 +15,9 @@
 class LspCompletionDeclarations(id: int, uri: string, config: ProjectRevision, definition: ProjectDefinition,
 		maxBytes: int) {
 	def files = Vector<AnalysisDocumentVersion>.new();
-	// The 64-bit FNV-1a hash of each file's analyzed text: the one its stamp
-	// recorded for a file closed then, or that of the open text analyzed.
+	// The XXH64 hash (LspAnalysisCapture.hash) of each file's analyzed text:
+	// the one its stamp recorded for a file closed then, or that of the open
+	// text analyzed.
 	def hashes = Vector<u64>.new();
 	def labels = Vector<string>.new();
 	def sources = Vector<int>.new();

@@ -666,7 +666,7 @@ class AnalysisSnapshot {
 // overlay version zero (all integer overlay versions, including negative, work).
 // The token carries no source bytes and prevents close/reopen version reuse.
 // A disk input also records the store's disk stamp, which a reported disk
-// change replaces, and the length and 64-bit FNV-1a hash of the bytes the
+// change replaces, and the length and 64-bit XXH64 hash of the bytes the
 // worker analyzed, which LspAnalysisCapture.analyzedText checks a re-read
 // against. An overlay input has length -1 and relies on its identity.
 class AnalysisDocumentVersion(uri: string, version: int, identity: DocumentVersionIdentity) {
