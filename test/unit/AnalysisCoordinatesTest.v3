@@ -726,24 +726,34 @@ def test_manufactured_plain_lines(t: Tester) {
 	for (i < text.length) if (text[i] == '\n') ends.put(i);
 	for (i < ends.length) wrong.put(if(i == 3, ends[i] - 1, ends[i]));
 	var lines = ends.length + 1;
+	var maps = AnalysisSourceMaps.new();
+	maps.add(path, text);
+	maps.addLines(path, text, ends);
+	var before = OrderedStringMaps.added, firstNew = indexOf(text, "new");
+	var nearby = Token.new(path, "new", 2, 3), cold = maps.range(nearby);
+	t.asserti(firstNew, cold.beginOffset);
+	t.asserti(firstNew + 3, cold.endOffset);
+	t.assertl(0L, OrderedStringMaps.added - before);
+	var token = Token.new(path, "[", lines, indent + 1), distant = maps.range(token);
+	t.assertl(1L, OrderedStringMaps.added - before);
+	t.asserti(bracket, distant.beginOffset);
+	t.asserti(map.offset(lines, indent + 1, false), distant.beginOffset);
+	t.asserti(bracket + 1, distant.endOffset);
+	var replay = maps.map(path);
+	t.asserti(bracket, maps.range(token).beginOffset);
+	var warm = maps.range(nearby);
+	t.asserti(firstNew, warm.beginOffset);
+	t.asserti(firstNew + 3, warm.endOffset);
+	t.assertl(1L, OrderedStringMaps.added - before);
+	t.assert(replay == maps.map(path), "repeated lookup reuses the replay map");
 	for (variant < 3) {
-		var maps = AnalysisSourceMaps.new();
-		maps.add(path, text);
-		if (variant == 0) maps.addLines(path, text, ends);
-		if (variant == 1) maps.addLines(path, text, wrong);
-		var token = Token.new(path, "[", lines, indent + 1), before = OrderedStringMaps.added;
-		var distant = maps.range(token);
-		t.assertl(1L, OrderedStringMaps.added - before);
-		t.asserti(bracket, distant.beginOffset);
-		t.asserti(map.offset(lines, indent + 1, false), distant.beginOffset);
-		t.asserti(bracket + 1, distant.endOffset);
-		var replay = maps.map(path);
-		t.asserti(bracket, maps.range(token).beginOffset);
-		t.assertl(1L, OrderedStringMaps.added - before);
-		t.assert(replay == maps.map(path), "repeated lookup reuses the replay map");
 		for (line = 0; line <= lines + 1; line++) {
 			for (column = 0; column < 40; column++) {
-				t.asserti(map.offset(line, column, false), maps.range(Token.new(path, "[", line, column)).beginOffset);
+				var fresh = AnalysisSourceMaps.new();
+				fresh.add(path, text);
+				if (variant == 0) fresh.addLines(path, text, ends);
+				if (variant == 1) fresh.addLines(path, text, wrong);
+				t.asserti(map.offset(line, column, false), fresh.range(Token.new(path, "[", line, column)).beginOffset);
 			}
 		}
 	}

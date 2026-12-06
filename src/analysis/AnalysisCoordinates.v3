@@ -406,8 +406,12 @@ class AnalysisSourceMaps {
 			var path = token.fileName, input = if(path != null, inputs[path]);
 			if (input != null) {
 				var length = if(image.length > 0 && image[0] == '[', 1, image.length);
-				begin = plainOffset(path, input, line, column);
-				if (begin < 0) begin = map(path).offset(line, column, false);
+				var replay = maps[path];
+				if (replay != null) begin = replay.offset(line, column, false);
+				else {
+					begin = plainOffset(path, input, line, column);
+					if (begin < 0) begin = map(path).offset(line, column, false);
+				}
 				end = begin;
 				while (end - begin < length && end < input.length && input[end] == image[end - begin]) end++;
 			}
