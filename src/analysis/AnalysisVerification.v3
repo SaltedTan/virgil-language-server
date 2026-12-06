@@ -21,7 +21,7 @@
 // AnalysisVerifyScope supplies them:
 // - a match case that names a read-only field with a literal initializer
 //   uses the literal's value, which checking the initializer converts to the
-//   field's declared type (checkLiteralFields);
+//   field's declared type (checkInitializers);
 // - the answer's details show every candidate's type, and the display creates
 //   no types after verification (see AnalysisTypeCache), so every field
 //   declared without a type and every "=>" method of a skipped compound gets
@@ -88,7 +88,6 @@ class AnalysisVerifyScope(v: Verifier, queryPath: string) {
 				v.typeCheckVstCompound(d);
 				continue;
 			}
-			checkLiteralFields(d);
 			inferSignatures(d);
 		}
 	}
@@ -110,49 +109,38 @@ class AnalysisVerifyScope(v: Verifier, queryPath: string) {
 		tc.enterMethod(m, VarEnvironment.new());
 		tc.typeCheckBody(m.func.body);
 	}
-	// Checks the literal initializers of {d}'s read-only fields with declared
-	// types, as typeCheckNew would have: a match case naming such a field
-	// uses the converted value (TypeChecker.TryRepresentationChangeOfLiteral).
-	private def checkLiteralFields(d: VstCompound) {
-		var tc: TypeChecker;
-		for (l = d.members; l != null; l = l.tail) {
-			match (l.head) {
-				x: VstField => if (x.writability == Writability.READ_ONLY && x.tref != null && x.vtype != null && Literal.?(x.init)) {
-					if (tc == null) {
-						tc = TypeChecker.new(v.ERROR, d.verifier.file);
-						tc.enterCompound(d, false, VarEnvironment.new());
-					}
-					tc.typeCheckExpr(x.init, x.vtype, "field initialization");
-				}
-				_ => ;
-			}
-		}
-	}
 	// Gives each of {d}'s fields declared without a type, and each of its
 	// "=>" methods, its type, as typeCheckVstCompound would.
 	private def inferSignatures(d: VstCompound) {
 		for (l = d.members; l != null; l = l.tail) {
 			match (l.head) {
-				x: VstNew => inferFields(d, x);
+				x: VstNew => checkInitializers(d, x);
 				x: VstMethod => inferMethod(x);
 			}
 		}
 	}
-	private def inferFields(d: VstCompound, constructor: VstNew) {
+	private def checkInitializers(d: VstCompound, constructor: VstNew) {
 		var tc: TypeChecker, env: MethodEnv;
 		for (l = d.members; l != null; l = l.tail) {
 			match (l.head) {
-				x: VstField => if (x.tref == null && x.vtype == null && x.init != null) {
+				x: VstField => {
+					var infer = x.tref == null && x.vtype == null && x.init != null;
+					var literal = x.tref != null && x.vtype != null && x.writability == Writability.READ_ONLY && Literal.?(x.init);
+					if (!infer && !literal) continue;
 					if (tc == null) {
 						tc = TypeChecker.new(v.ERROR, d.verifier.file);
 						var vars = VarEnvironment.new();
 						env = if(VstComponent.?(d), tc.enterMethod(constructor, vars), tc.enterCompound(d, true, vars));
 					}
-					x.initEnv = env;
 					env.initField = x;
 					env.initOrder = x.initOrder;
-					x.vtype = tc.inferClosedType(x.init);
-					x.initEnv = null;
+					if (infer) {
+						x.initEnv = env;
+						x.vtype = tc.inferClosedType(x.init);
+						x.initEnv = null;
+					} else {
+						tc.typeCheckExpr(x.init, x.vtype, "field initialization");
+					}
 				}
 			}
 		}

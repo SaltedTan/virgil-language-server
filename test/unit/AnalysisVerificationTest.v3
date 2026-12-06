@@ -14,6 +14,7 @@ def X = [
 	T("AnalysisVerification:skipped_body_errors", test_skipped_body_errors),
 	T("AnalysisVerification:override_of_inferred_method", test_override_of_inferred_method),
 	T("AnalysisVerification:literal_constant_case", test_literal_constant_case),
+	T("AnalysisVerification:literal_conversion_order", test_literal_conversion_order),
 	T("AnalysisVerification:open_occurrences_match", test_open_occurrences_match),
 	T("AnalysisVerification:query_member_details", test_query_member_details),
 	T("AnalysisVerification:error_limit_elsewhere", test_error_limit_elsewhere),
@@ -144,6 +145,28 @@ def test_literal_constant_case(t: Tester) {
 	var expected = diagnostics(complete(files), OPEN);
 	t.assert(has(expected, "duplicate value"), "-1 repeats K.X");
 	assertSame(t, "open file diagnostics", expected, diagnostics(checking(files), OPEN));
+}
+def test_literal_conversion_order(t: Tester) {
+	var constant = "\tdef X: i8 = 0xFF;\n";
+	var prefix = "def main() {\n\tvar local = 1;\n\tvar copy = ";
+	var text = Arrays.concat(prefix, "local;\n}\n");
+	for (fixture in [("field before the literal", "\tdef f = ", constant),
+			("method before the constructor", Arrays.concat(constant, "\tdef f() => "), "\tnew() { }\n")]) {
+		var closed = StringBuilder.new().puts("component K {\n").puts(fixture.1).puts("fun (b: i8) {\n");
+		for (i < 16) closed.puts("\t\tmatch (b) { K.X => ; -1 => ; }\n");
+		closed.puts("\t};\n").puts(fixture.2).puts("}\n");
+		var files = [(CLOSED, closed.toString()), (OPEN, text)];
+		var all = complete(files), some = checking(files);
+		assertSame(t, "full diagnostics", "", diagnostics(all, null));
+		assertSame(t, "open file diagnostics", diagnostics(all, OPEN), diagnostics(some, OPEN));
+		var expected = all.scopeAt(OPEN, prefix.length, AnalysisScopeKinds.VALUES, "");
+		var got = some.scopeAt(OPEN, prefix.length, AnalysisScopeKinds.VALUES, "");
+		if (expected == null) return t.fail("expected a scope answer after full verification");
+		var locals = Arrays.filter(expected.declarations, fun (d: AnalysisDeclaration) => Strings.equal(d.name, "local"));
+		if (locals.length != 1) return t.fail("expected local in scope");
+		t.assert_string("var local: int", locals[0].signature);
+		sameFrame(t, fixture.0, encode(all, [], expected, null, null), encode(some, [], got, null, null));
+	}
 }
 // Each occurrence with its declaration's signature and its use type.
 def occurrences(a: ProgramAnalysis, path: string) -> string {
