@@ -169,6 +169,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	// (LspSemanticDiagnostics.whenAnalyzed). Without it, a missing or stale
 	// snapshot is answered through the method's failure policy at once.
 	var whenAnalyzed: (ProjectContext, LspSnapshotWaiters, bool) -> LspSnapshotWaiters;
+	var semanticDiagnostics: LspSemanticDiagnostics;
 	// Every waiting request in arrival order, after some answered ones, which
 	// {compact} removes.
 	private var arrivals = Vector<LspSnapshotRequest>.new();
@@ -337,25 +338,26 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			return null;
 		}
 		var refusal = if(documentRefusal != null, documentRefusal(key));
+		var overlay = store.canonicalOverlay(key);
+		// A partial analysis selects only open documents.
+		var needsComplete = everyFile || overlay == null;
+		// Preserve the early refusal without refreshing the project when
+		// partial analyses are off. With them on, a latched failure takes priority.
+		var ctx = if(refusal == null || (needsComplete && semanticDiagnostics != null && semanticDiagnostics.partialAnalyses),
+			projects.forDocument(key).active);
+		var ready = ctx != null && ctx.snapshot != null && answers(ctx, ctx.snapshot, key, everyFile);
+		if (needsComplete && ctx != null && ctx.completionFailure != null && !ready) {
+			reply(deliver, request.id, requestFailed(ctx.completionFailure));
+			return null;
+		}
 		if (refusal != null) {
 			reply(deliver, request.id, reject(failure, refusal));
 			return null;
 		}
-		var overlay = store.overlay(key);
 		if (documentFailure != null) failure = documentFailure(key, if(overlay != null, overlay.identity), _);
-		// A partial analysis selects only open documents.
-		var needsComplete = everyFile || overlay == null;
-		var ctx = projects.forDocument(key).active;
-		if (ctx == null || whenAnalyzed == null || (ctx.snapshot != null && answers(ctx, ctx.snapshot, key, everyFile))) {
+		if (ctx == null || whenAnalyzed == null || ready) {
 			reply(deliver, request.id, locate(lookup, failure, ctx, key, line, character, anchor,
 				partialRefusal, everyFile, needsComplete));
-			return null;
-		}
-		// After any refusal about the request's own document, a request
-		// needing completeness gets the latched reason before the shared
-		// resolver's other refusals.
-		if (needsComplete && ctx.completionFailure != null) {
-			reply(deliver, request.id, requestFailed(ctx.completionFailure));
 			return null;
 		}
 		// Join the waiters of the analysis this request waits for.
@@ -409,7 +411,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			if (r.answered) continue;
 			var doc = store.overlay(r.uri);
 			var refusal = if(doc != null && r.documentRefusal != null, r.documentRefusal(r.uri));
-			if (refusal != null) {
+			if (refusal != null && waiters.failure == null) {
 				finish(r, reject(r.failure, refusal));
 				continue;
 			}
@@ -420,9 +422,9 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 				finish(r, reject(r.failure, if(r.failure != null, "the document changed while the rename request waited", "the document changed")));
 				continue;
 			}
-			// The run's failure follows refusals about the request's own
-			// document and precedes the shared resolver's other refusals.
-			if (r.needsComplete && waiters.failure != null) {
+			// A changed document keeps its usual reply. Every other waiter
+			// gets the run's failure before any resolver refusal.
+			if (waiters.failure != null) {
 				finish(r, requestFailed(waiters.failure));
 				continue;
 			}
@@ -545,8 +547,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		return if(found.0, found.1,
 			reject(failure, "there is no renameable name at this position (an operator, literal, comment, or whitespace)"));
 	}
-	// RequestFailed with {reason}, whatever the method's failure policy, for a
-	// request that needed a complete analysis.
+	// RequestFailed with {reason}, whatever the method's failure policy.
 	private def requestFailed(reason: string) -> JsonRpcReply {
 		return JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED, reason));
 	}

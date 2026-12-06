@@ -166,6 +166,7 @@ class LspServer {
 		semanticDiagnostics.warn = projectWarning;
 		semanticDiagnostics.info = analysisInfo;
 		semanticDiagnostics.compareOpen = analyzedOwners;
+		snapshotRequests.semanticDiagnostics = semanticDiagnostics;
 		snapshotRequests.whenAnalyzed = semanticDiagnostics.whenAnalyzed;
 		rename.scheduler = semanticDiagnostics;
 		completion.scheduler = semanticDiagnostics;

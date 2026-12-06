@@ -292,24 +292,22 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		}
 	}
 	// Starts an analysis of {ctx}, partial if partial analyses are on unless
-	// it must be {complete}. Failure to form a source URI or capture the
-	// inputs follows the ordinary failure path because a partial analysis
-	// would fail the same way. After capture, returns the reason if a
-	// completion ({completes}) failed to start, or null.
+	// it must be {complete}. Returns the reason if a completion
+	// ({completes}) failed to start, or null.
 	private def start(ctx: ProjectContext, complete: bool) -> string {
 		// A replaced configuration's context has a current successor.
 		if (!ctx.config.current || ctx.sources.length == 0) return null;
+		var open = if(partialAnalyses, openSources(ctx.sources));
+		var selection = if(!complete, open), completion = completes(open, selection);
 		var keys = Array<string>.new(ctx.sources.length);
 		for (i < keys.length) {
 			keys[i] = ctx.sources[i].uri;
-			if (keys[i] == null) return failed(ctx, Strings.format1("cannot form a document URI for %s", ctx.sources[i].path), false);
+			if (keys[i] == null) return failed(ctx, Strings.format1("cannot form a document URI for %s", ctx.sources[i].path), completion);
 		}
 		var prepareStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
 		var captured = LspAnalysisCapture.capture(store, keys, true);
-		if (captured.1 != null) return failed(ctx, captured.1, false);
+		if (captured.1 != null) return failed(ctx, captured.1, completion);
 		var inputs = captured.0;
-		var open = if(partialAnalyses, openSources(inputs));
-		var selection = if(!complete, open), completion = completes(open, selection);
 		if (parser != null) {
 			var reason = inputs.substitute(store, ctx, projects.parseableText, parser);
 			if (reason != null) return failed(ctx, reason, completion);
@@ -331,39 +329,20 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// path), is a completion: a complete analysis of a context whose open
 	// documents cover fewer than its distinct paths. Only a completion's
 	// failure can be latched and schedule a partial recovery (ADR-0021,
-	// section 7). Requests that waited for it and needed completeness can
-	// receive the reason (section 4).
+	// section 7), and its waiters can receive the reason (section 4).
 	private def completes(open: Array<int>, selection: Array<int>) -> bool {
 		return open != null && selection == null;
 	}
-	// The selection of a partial analysis of {inputs}: the indexes, in
-	// increasing order, into the distinct paths of its sources
-	// (AnalysisWire.distinctPaths) of the sources whose documents were open
-	// when they were captured, which have an overlay identity; or null if
-	// that is every distinct path, so that the analysis is complete.
-	private def openSources(inputs: LspAnalysisInputs) -> Array<int> {
-		var sources = inputs.sources, index = OrderedStringMap<int>.new(), distinct = 0;
-		var of = Array<int>.new(sources.length);
-		for (i < sources.length) {
-			var path = sources[i].path;
-			if (path == null) {
-				of[i] = -1;
-			} else if (index.add(path, distinct)) {
-				of[i] = distinct++;
-			} else {
-				of[i] = index[path];
-			}
+	// Indexes of open documents in distinct source order (AnalysisWire.distinctPaths).
+	// Capture uses the path of each canonical URI. A source without a URI
+	// counts as a closed path, even though capture cannot read it.
+	private def openSources(sources: Array<ProjectSource>) -> Array<int> {
+		var distinct = OrderedStringSet.new(), selection = Vector<int>.new();
+		for (s in sources) {
+			if (!distinct.add(if(s.uri != null, s.uri, s.path))) continue;
+			if (store.canonicalOverlay(s.uri) != null) selection.put(distinct.length - 1);
 		}
-		var open = Array<bool>.new(distinct), count = 0;
-		for (i < sources.length) {
-			if (of[i] < 0 || inputs.versions[i].identity == null || open[of[i]]) continue;
-			open[of[i]] = true;
-			count++;
-		}
-		if (count == distinct) return null;
-		var selection = Array<int>.new(count), k = 0;
-		for (j < distinct) if (open[j]) selection[k++] = j;
-		return selection;
+		return if(selection.length < distinct.length, selection.extract());
 	}
 	private def startJob() {
 		var j = jobs[0];
