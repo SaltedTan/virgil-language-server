@@ -45,6 +45,20 @@ def default_timeout_ms(exe):
     return int(limits[0])
 
 
+def default_max_analyses(exe):
+    try:
+        out = subprocess.run([str(exe), "--help"], capture_output=True, timeout=30, check=True).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"cannot read the worker count limit from {exe} --help: {error}") from error
+    limits = re.findall(
+        rb"^[ \t]*Replace the analysis worker after n analyses \(default ([1-9][0-9]{0,9})\)\.[ \t\r]*$",
+        out, re.M,
+    )
+    if len(limits) != 1:
+        raise ValueError(f"cannot find a single --worker-max-analyses default in {exe} --help")
+    return int(limits[0])
+
+
 class Session:
     # The notifications a session accepts from the server.
     NOTIFICATIONS = ("textDocument/publishDiagnostics",)
