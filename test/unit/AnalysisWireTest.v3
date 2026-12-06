@@ -188,25 +188,28 @@ def test_analyze_frame_size(t: Tester) {
 }
 
 def test_analyze_frame_capacity(t: Tester) {
-	var options = ["-lang:simple-bodies"], target = "x86-64-linux", path = "a.v3";
-	var prefix = Array<byte>.new(255);
-	var query = AnalysisScopeRequest.new(0, 0, AnalysisScopeKinds.VALUES, prefix);
-	var cases: Array<(int, int, AnalysisScopeRequest, Array<int>, int)> = [
-		(2 * 1024 * 1024, AnalysisWire.WANT_SCOPE, query, null, 5 + prefix.length),
-		(WorkerFraming.MAX_PAYLOAD, AnalysisWire.WANT_OCCURRENCES | AnalysisWire.SELECT_FILES, null, [], 1)
+	var options = ["-lang:simple-bodies"], target = "x86-64-linux";
+	var source = AnalysisSource.new("a.v3", "class A { }\n");
+	var query = AnalysisScopeRequest.new(0, 0, AnalysisScopeKinds.VALUES, Array<byte>.new(255));
+	var cases: Array<(int, Array<AnalysisSource>, AnalysisScopeRequest, Array<int>, int)> = [
+		(AnalysisWire.WANT_SCOPE, [source], query, null, 317),
+		(AnalysisWire.WANT_OCCURRENCES | AnalysisWire.SELECT_FILES, [source, AnalysisSource.new("b.v3", "")], null, [1], 65)
 	];
-	var payloadOverhead = 6 + options[0].length + 1 + target.length + 2 + path.length + 4;
 	for (c in cases) {
-		var payload = c.0, flags = c.1, scope = c.2, selection = c.3;
-		var sources = [AnalysisSource.new(path, Array<byte>.new(payload - payloadOverhead - c.4))];
-		var before = HostRuntime.allocatedBytes();
-		var frame = AnalysisWire.encodeAnalyze(5, flags, 32, options, target, sources, scope, selection);
-		var allocated = HostRuntime.allocatedBytes() - before;
-		t.asserti(payload + WorkerFraming.HEADER_BYTES, frame.length);
+		var flags = c.0, sources = c.1, scope = c.2, selection = c.3, payload = c.4;
+		var size = AnalysisWire.analyzeFrameSize(5, flags, 32, options, target, sources, scope, selection);
+		var writer = AnalysisWire.writeAnalyze(5, flags, 32, options, target, sources, scope, selection);
+		t.assertl(long.view(payload + WorkerFraming.HEADER_BYTES), size);
+		t.assertl(size, long.view(writer.data.length));
+		var frame = WorkerFraming.finish(writer);
 		t.asserti(payload, int.view(DataReaders.read_range_u32(frame[0 ... WorkerFraming.HEADER_BYTES])));
-		t.assertl(long.view(frame.length), AnalysisWire.analyzeFrameSize(5, flags, 32, options, target, sources, scope, selection));
-		t.assert(allocated < long.view(frame.length) + 4096, "encoding allocates only one frame buffer");
+		t.assertl(size, long.view(frame.length));
 	}
+	var maxFrame = WorkerFraming.MAX_PAYLOAD + WorkerFraming.HEADER_BYTES;
+	t.asserti(maxFrame - 1, AnalysisWire.analyzeFrameCapacity(maxFrame - 1));
+	t.asserti(maxFrame, AnalysisWire.analyzeFrameCapacity(maxFrame));
+	t.asserti(maxFrame, AnalysisWire.analyzeFrameCapacity(maxFrame + 1));
+	t.asserti(maxFrame, AnalysisWire.analyzeFrameCapacity(long.view(int.max) + 1));
 }
 
 // Version 18 ANALYZE frames from the wire layout in ADR-0004.

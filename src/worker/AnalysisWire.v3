@@ -137,9 +137,12 @@ component AnalysisWire {
 	// see requestSelection.
 	def encodeAnalyze(id: int, flags: int, timeoutMs: int, options: Array<string>, target: string,
 			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> Range<byte> {
+		return WorkerFraming.finish(writeAnalyze(id, flags, timeoutMs, options, target, sources, scope, selection));
+	}
+	def writeAnalyze(id: int, flags: int, timeoutMs: int, options: Array<string>, target: string,
+			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> DataWriter {
 		var size = analyzeFrameSize(id, flags, timeoutMs, options, target, sources, scope, selection);
-		var capacity = int.view(Longs.min(size, WorkerFraming.MAX_PAYLOAD + WorkerFraming.HEADER_BYTES));
-		var w = WorkerFraming.startSized(capacity).putb(ANALYZE);
+		var w = WorkerFraming.startSized(analyzeFrameCapacity(size)).putb(ANALYZE);
 		w.put_sleb32(id).put_sleb32(flags).put_sleb32(timeoutMs).put_sleb32(options.length);
 		for (o in options) putString(w, o);
 		w.put_sleb32(target.length).puta(target);
@@ -158,7 +161,10 @@ component AnalysisWire {
 			w.put_sleb32(selection.length);
 			for (i in selection) w.put_sleb32(i);
 		}
-		return WorkerFraming.finish(w);
+		return w;
+	}
+	def analyzeFrameCapacity(size: long) -> int {
+		return int.view(Longs.min(size, WorkerFraming.MAX_PAYLOAD + WorkerFraming.HEADER_BYTES));
 	}
 	// Copies {src} into {dst}, which has its length, eight bytes at a time.
 	// DataWriter.putr and Ranges.dup copy one byte at a time, which for a
