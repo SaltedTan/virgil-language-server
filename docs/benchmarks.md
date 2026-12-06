@@ -251,11 +251,19 @@ beside each `snapshot_bytes` in the session trace.
 Each operation starts with a restore, which edits the query document, waits for
 the edit's automatic analysis with a definition request, and inspects the
 snapshot. After the restore, the benchmark sends a second, untimed
-`virgil-lsp/snapshot` request, then times `references` at once, before the idle
-completion of ADR-0021's section 5 could run. The run fails if 750 ms or more
-pass from the start of the restore until the client flushes the timed request,
-including the second snapshot inspection. This leaves a margin before the
-1,000 ms idle period that the edit starts. The sample's `complete_before` field
+`virgil-lsp/snapshot` request, then times `references` at once, aiming to send it
+before the idle completion of ADR-0021's section 5 can start. A restore that
+takes 900 ms or more, from its start to the second snapshot inspection's reply,
+is discarded and repeated, at most three attempts in all, and the sample's
+`late_restores` field counts the discarded ones. The run fails if all three are
+late, or if 900 ms or more pass from the start of the sample's restore until
+the client flushes the timed request. This leaves a 100 ms margin before the
+1,000 ms idle period that the edit starts. A server descheduled for longer
+than the margin could still start an idle completion before it reads the
+request, and the sample would not show it. In one run on the `macos-15` runner
+of the [benchmark workflow](../.github/workflows/benchmarks.yml), Aeneas
+`semantic_diagnostic` samples took 475 to 789 ms, and a restore reached
+830.9 ms. The sample's `complete_before` field
 records whether the second reply reported a complete snapshot. As in the
 navigation inspection, a missing member counts as complete only on a build
 known to predate version 19.
