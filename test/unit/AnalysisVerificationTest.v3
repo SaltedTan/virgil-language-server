@@ -19,6 +19,7 @@ def X = [
 	T("AnalysisVerification:query_member_details", test_query_member_details),
 	T("AnalysisVerification:error_limit_elsewhere", test_error_limit_elsewhere),
 	T("AnalysisVerification:steps", test_steps),
+	T("AnalysisVerification:enum_case_arguments", test_enum_case_arguments),
 	T("AnalysisVerification:open_variant_tags", test_open_variant_tags),
 	T("AnalysisVerification:steps_with_errors", test_steps_with_errors),
 	T("AnalysisVerification:steps_for_target", test_steps_for_target),
@@ -497,6 +498,27 @@ def test_steps(t: Tester) {
 	assertSame(t, "diagnostics", "", diagnostics(r.0, null));
 	t.assertz(true, r.0.verified);
 	assertAnswers(t, r.1);
+}
+def test_enum_case_arguments(t: Tester) {
+	var prefix = "component U { def add(a: int, b: int) -> int { return a + b; } }\nenum E(v: int) { A(U.add";
+	var files = [
+		(OPEN, Arrays.concat(prefix, "(1, 2)) }\n")),
+		(CLOSED, "enum Broken(v: int) { BAD(\"text\") }\n")
+	];
+	var all = complete(files), some = checking(files);
+	var expected = all.callAt(OPEN, prefix.length), got = some.callAt(OPEN, prefix.length);
+	for (pair in [(all, expected), (some, got)]) {
+		if (pair.1 == null) return t.fail("missing call in enum case argument");
+		var call = AnalysisCallCursor.new(DataReader.new(pair.1.record), 1);
+		call.absolute = true;
+		if (!call.next() || call.signature <= 0) return t.fail("missing signature for enum case argument call");
+		t.assert_string("def add(a: int, b: int) -> int", pair.0.callSignature(call.signature - 1).label);
+	}
+	var errors = diagnostics(all, CLOSED);
+	t.asserti(1, all.diagnostics.length);
+	t.assert(has(errors, "in case declaration"), "the wrong-typed sibling enum argument must be diagnosed");
+	assertSame(t, "enum case diagnostics", diagnostics(all, null), diagnostics(some, null));
+	sameFrame(t, "call in enum case argument", encode(all, [], null, null, expected), encode(some, [], null, null, got));
 }
 def test_open_variant_tags(t: Tester) {
 	var prefix = "def use(v: V) {\n\tvar tagValue = v.tag;\n\tvar copy = ";
