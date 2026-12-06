@@ -28,10 +28,10 @@ component AnalysisParseReuse {
 	// The memo for a program parsed with language options {fingerprint}
 	// (AeneasAdapter.languageFingerprint), emptied if they changed, or null
 	// if lean parsing is off.
-	def begin(fingerprint: u64) -> AnalysisParseMemo {
+	def begin(fingerprint: u64, paths: Array<string>) -> AnalysisParseMemo {
 		if (!enabled) return null;
 		if (memo == null || memo.fingerprint != fingerprint) memo = AnalysisParseMemo.new(fingerprint);
-		memo.start();
+		memo.start(paths);
 		return memo;
 	}
 	// How many files the last parse with lean parsing on parsed lean, for
@@ -61,8 +61,9 @@ class AnalysisParseMemo(fingerprint: u64) {
 	var leanFiles: int;
 	var lookupUs: int;
 
-	def start() {
+	def start(paths: Array<string>) {
 		next = OrderedStringMap<AnalysisParsedFile>.new();
+		for (path in paths) if (!next.add(path, null)) next[path] = REPEATED;
 		leanFiles = 0;
 		lookupUs = 0;
 	}
@@ -70,7 +71,7 @@ class AnalysisParseMemo(fingerprint: u64) {
 	// errors, and holds its comments if {comments} needs them; otherwise null.
 	def find(path: string, input: Array<byte>, comments: bool) -> AnalysisParsedFile {
 		var start = if(BenchProbe.enabled, BenchProbe.now(), 0);
-		var f = last[path];
+		var f = if(next[path] != REPEATED, last[path]);
 		if (f == REPEATED || (f != null && comments && f.records == null)) f = null;
 		if (f != null && !HostRuntime.sameBytes(f.input, input)) f = null;
 		if (BenchProbe.enabled) lookupUs += BenchProbe.now() - start;
@@ -79,19 +80,16 @@ class AnalysisParseMemo(fingerprint: u64) {
 	// Records that {input} at {path} parsed without errors, with {records}
 	// from AnalysisDeclarationComments.recorded, or null.
 	def parsed(path: string, input: Array<byte>, records: Array<int>) {
-		keep(path, AnalysisParsedFile.new(input, records));
+		if (next[path] != REPEATED) next[path] = AnalysisParsedFile.new(input, records);
 	}
 	// Keeps {f}, which {find} returned and which parsed lean.
 	def kept(path: string, f: AnalysisParsedFile) {
 		leanFiles++;
-		keep(path, f);
+		next[path] = f;
 	}
 	// Records that the file at {path} did not parse without errors.
 	def failed(path: string) {
-		keep(path, REPEATED);
-	}
-	private def keep(path: string, f: AnalysisParsedFile) {
-		if (!next.add(path, f)) next[path] = REPEATED;
+		next[path] = REPEATED;
 	}
 	// Makes this parse's files the ones the next parse finds.
 	def finish() {

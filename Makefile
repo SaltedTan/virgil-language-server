@@ -97,7 +97,8 @@ ifeq ($(BENCH),1)
 BENCH_FIELDS = BenchProbe.enabled=true,GcStats.enabled=true
 endif
 ifeq ($(PARSE_REUSE),0)
-BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))AnalysisParseReuse.DEFAULT=false
+PARSE_FIELDS := AnalysisParseReuse.DEFAULT=false
+BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))$(PARSE_FIELDS)
 endif
 ifneq ($(BENCH_FIELDS),)
 BENCH_FLAGS = -redef-field=$(BENCH_FIELDS)
@@ -220,7 +221,7 @@ RUN_SUITES = python3 test/suites.py $(if $(SUITE_JOBS),--jobs=$(SUITE_JOBS)) \
 all: $(BUILD)/virgil-lsp $(BUILD)/virgil-lsp-worker
 
 $(BUILD)/benchmark-build.json: $(BUILD)/virgil-lsp $(BUILD)/virgil-lsp-worker
-	python3 scripts/bench-build-info.py $(BUILD) $(WORKER_HEAP) $(BENCH) $(V3C_TARGET) $(V3C_FLAGS) -- \
+	python3 scripts/bench-build-info.py $(BUILD) $(WORKER_HEAP) $(BENCH) $(PARSE_REUSE) $(V3C_TARGET) $(V3C_FLAGS) $(BENCH_FLAGS) -- \
 	  $(SERVER_LIB) $(BUILDINFO) $(AENEAS_SRC) $(VIRGIL_LIBS)
 
 # One command builds the opt-in probes and runs all corpus/scenario blocks.
@@ -255,7 +256,7 @@ $(BUILD)/virgil-lsp-worker: buildinfo src/worker/WorkerMain.v3 $(SERVER_LIB) $(J
 # normal worker's sources, heap and build info so the server accepts its hello.
 $(BUILD)/stall/virgil-lsp-worker: buildinfo src/worker/WorkerMain.v3 $(SERVER_LIB) $(JVM_DEPS)
 	@mkdir -p $(BUILD)/stall
-	$(V3C) $(V3C_FLAGS) $(BENCH_FLAGS) -redef-field=WorkerStall.enabled=true \
+	$(V3C) $(V3C_FLAGS) -redef-field=$(if $(PARSE_FIELDS),$(PARSE_FIELDS)$(comma))WorkerStall.enabled=true \
 	  -heap-size=$(WORKER_HEAP) -output=$(BUILD)/stall -program-name=virgil-lsp-worker \
 	  src/worker/WorkerMain.v3 $(SERVER_LIB) $(BUILDINFO) $(AENEAS_SRC) $(VIRGIL_LIBS)
 

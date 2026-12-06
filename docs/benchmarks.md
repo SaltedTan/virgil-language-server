@@ -886,6 +886,9 @@ collection after sending took slightly less time, and each analysis allocated
 prototype on and off, apart from parse and verification times. The only
 difference known is the count of IDs an analysis used, for a file with a
 carriage return, whose comments a full parse records from a parse of its own.
+The worker's cumulative count of IDs (`uidNext`), which its UID retirement
+limit reads, grows by the same smaller amount, so the worker reaches that
+limit slightly later.
 `make test` also passed with `PARSE_REUSE=1`. A scratch probe compared 102,272
 pairs of encoded RESULTs, the full analysis first: 1,600 steps of random
 edits, option and membership changes, and scope queries on the Aeneas corpus,

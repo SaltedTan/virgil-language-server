@@ -935,24 +935,31 @@ component AeneasAdapter {
 		prog.vst = VstModule.new();
 		var files = Vector<VstFile>.new().grow(prog.files.length);
 		if (syntax == null) comments.reserve(prog.inputs);
-		var memo = if(AnalysisParseReuse.enabled, AnalysisParseReuse.begin(languageFingerprint()));
+		var memo = if(AnalysisParseReuse.enabled, AnalysisParseReuse.begin(languageFingerprint(), prog.files));
 		var keepsAll = syntax != null && queryPath == null;
 		for (i = 0; i < prog.files.length && errors.notTooMany; i++) {
 			var input = prog.inputs[i], path = prog.files[i];
 			var record = errors.numErrors == 0 && input.length <= DeclarationComments.MAX_INPUT;
-			var start = if(BenchProbe.enabled, BenchProbe.now(), 0);
 			var capture = coordinates.capture(path);
 			var parsed = if(memo != null && !keepsAll && !(syntax != null && Strings.equal(path, queryPath)),
 				memo.find(path, input, record));
+			var before = errors.numErrors;
+			var start = if(BenchProbe.enabled && parsed != null, BenchProbe.now(), 0);
 			var file = if(parsed != null, parseLean(path, input, errors, prog.typeCache, capture));
-			if (file != null) {
+			var lean = file != null;
+			var index: SymbolSyntaxIndex;
+			if (!lean) {
+				index = if(syntax != null, SymbolSyntaxIndex.new(), if(record, comments.reuse()));
+				if (syntax != null) syntax.add(path, index);
+				if (BenchProbe.enabled && parsed == null) start = BenchProbe.now();
+				file = AnalysisSingleFileParser.parse(path, input, errors, index, prog.typeCache, capture);
+			}
+			files.put(file);
+			if (BenchProbe.enabled) BenchProbe.parsedFile(i, input.length, BenchProbe.now() - start);
+			if (lean) {
 				memo.kept(path, parsed);
 				if (record) comments.attach(path, parsed.records);
 			} else {
-				var index = if(syntax != null, SymbolSyntaxIndex.new(), if(record, comments.reuse()));
-				if (syntax != null) syntax.add(path, index);
-				var before = errors.numErrors;
-				file = AnalysisSingleFileParser.parse(path, input, errors, index, prog.typeCache, capture);
 				if (record && errors.numErrors == 0) comments.add(path, input, file, index);
 				if (memo != null) {
 					// Only a file whose own errors would all have been counted.
@@ -963,8 +970,6 @@ component AeneasAdapter {
 					}
 				}
 			}
-			files.put(file);
-			if (BenchProbe.enabled) BenchProbe.parsedFile(i, input.length, BenchProbe.now() - start);
 		}
 		if (memo != null) {
 			memo.finish();

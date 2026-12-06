@@ -61,6 +61,7 @@ component HostRuntime {
 	// own start. The stack grows down, so {base - stackMark()} is the frames
 	// used since {base} was taken, times STACK_SCALE.
 	def stackBase() -> long {
+		stackCalls = 0;
 		stackDepth = frameDepth();
 		return -stackDepth * STACK_SCALE;
 	}

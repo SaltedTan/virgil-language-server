@@ -276,27 +276,39 @@ def test_repeated_paths(t: Tester) {
 	same(t, [twice], twice, [], 1);
 	var once = sources([("a.v3", "def a = 1;"), ("b.v3", "def b = a;")]);
 	same(t, [twice], once, [], 1);
+	same(t, [once], twice, [], 1);
+	var cutoff = Vector<AnalysisSource>.new();
+	cutoff.put(once[0]);
+	for (i < AeneasAdapter.PROGRAM_MAX_ERRORS) {
+		cutoff.put(AnalysisSource.new(Strings.format1("broken%d.v3", i), "def broken = ;"));
+	}
+	cutoff.put(once[0]);
+	var skipped = cutoff.extract();
+	same(t, [once], skipped, [], 0);
+	same(t, [skipped], once, [], 0);
 }
 // A lean parse that reports an error is undone and the file parsed in full.
 // No input is known to do that, so the memo is told that broken bytes parsed.
 def test_failed_lean_parse(t: Tester) {
-	var broken = "component Broken {\n/*\t*/ def f() => C.[]; def g( { }\n";
+	var prefix = "component Broken {\n/*\t*/ def f() => C.[](";
+	var broken = StringBuilder.new().puts(prefix).puts("in);\n}\n").toString();
 	var program = sources([("ok.v3", "def ok = 1;"), ("broken.v3", broken), ("after.v3", "def after = ok;")]);
 	AnalysisParseReuse.clear();
 	AnalysisParseReuse.enabled = true;
-	AeneasAdapter.analyzeProgram(program, [], null, false);
-	var memo = AnalysisParseReuse.begin(AeneasAdapter.languageFingerprintOf([]));
-	memo.parsed("ok.v3", program[0].input, null);
-	memo.parsed("broken.v3", program[1].input, null);
-	memo.parsed("after.v3", program[2].input, null);
+	var memo = AnalysisParseReuse.begin(AeneasAdapter.languageFingerprintOf([]), ["ok.v3", "broken.v3", "after.v3"]);
+	for (s in program) memo.parsed(s.path, s.input, []);
 	memo.finish();
 	var reused = AeneasAdapter.analyzeProgram(program, [], null, false);
-	t.asserti(1, AnalysisParseReuse.leanFiles());
+	t.asserti(2, AnalysisParseReuse.leanFiles());
 	AnalysisParseReuse.enabled = false;
 	AnalysisParseReuse.clear();
 	var full = AeneasAdapter.analyzeProgram(program, [], null, false);
 	restore();
-	t.assert(full.diagnostics.length > 0, "the broken file reports errors");
+	if (reused.diagnostics.length == 0) return t.fail("the broken file must report a diagnostic");
+	var d = reused.diagnostics[0];
+	t.assert_string("keyword \"in\" cannot be used as identifier", d.message);
+	t.asserti(prefix.length, d.beginOffset);
+	t.asserti(prefix.length + 2, d.endOffset);
 	sameBytes(t, resultOf(full, program, null), resultOf(reused, program, null));
 }
 // An analysis with a scope query keeps the query file's syntax index and may
