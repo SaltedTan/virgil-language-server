@@ -171,7 +171,7 @@ The server doesn't retry by itself: the next open, edit, save, close, or change 
 
 The worker has a fixed heap of 384 MB. A program that needs more makes it run out of memory: the worker writes `!HeapOverflow: insufficient space after GC` and a stack trace to the log, and exits with status 255, so the server reports `analysis worker <pid> crashed during an analysis; it ended with exit status 255`, and the analysis fails as a crash. Analyzing the same program again usually fails the same way. Reduce the program's source set, for example by splitting it into smaller projects ([Supported program size](known-limitations.md#supported-program-size)).
 
-The server also replaces a healthy worker after 100 analyses, or sooner when its live heap or its counter of compiler IDs reaches a limit, and logs that as information, such as `virgil-lsp: replacing analysis worker <pid> after 100 analyses (limit 100)`. That is routine and loses nothing ([restart policy](decisions/0004-analysis-worker-process.md#restart-policy)).
+The server also replaces a healthy worker after 1,000 analyses, or sooner when its live heap or its counter of compiler IDs reaches a limit, and logs that as information, such as `virgil-lsp: replacing analysis worker <pid> after 1000 analyses (limit 1000)`. That is routine and loses nothing ([restart policy](decisions/0004-analysis-worker-process.md#restart-policy)).
 
 ## Changes on disk aren't noticed
 

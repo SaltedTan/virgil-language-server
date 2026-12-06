@@ -25,6 +25,8 @@ soak = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(soak)
 
 HEAP = 402653184
+# The worker's count limit, as the server sets it.
+LIMIT = soak.MAX_ANALYSES
 
 
 def started(pid, heap=HEAP):
@@ -80,22 +82,44 @@ class ScheduleTest(unittest.TestCase):
 
 
 class RetirementTest(unittest.TestCase):
-    def classify(self, text):
-        workers = soak.Workers()
+    def classify(self, text, limit=LIMIT):
+        workers = soak.Workers(limit)
         # Feeding in arbitrary whole-line pieces must not change the result.
         lines = text.splitlines(keepends=True)
         for i in range(0, len(lines), 3):
             workers.feed("".join(lines[i:i + 3]))
         return workers
 
+    def test_classifies_retirement_using_the_selected_servers_help(self):
+        cases = (
+            (b"    Replace the analysis worker after n analyses (default 100).\n", 100),
+            (b"    Replace the analysis worker after n analyses (default 1000).\n", 1000),
+        )
+        for help_text, count in cases:
+            with self.subTest(count=count), patch("worker.subprocess.run", return_value=Mock(stdout=help_text)) as run:
+                limit = soak.default_max_analyses("selected-virgil-lsp")
+                self.assertEqual(run.call_args.args[0], ["selected-virgil-lsp", "--help"])
+                self.assertEqual(limit, count)
+                text = started(10) + analyses(1, count)
+                text += f"virgil-lsp: replacing analysis worker 10 after {count} analyses (limit {count})\n"
+                workers = self.classify(text, limit)
+                self.assertEqual(workers.findings, [])
+                self.assertEqual(workers.summary()["reasons"], {"count": 1})
+
+    def test_help_without_a_count_limit_is_an_error(self):
+        help_text = b"    Kill an analysis worker after n ms (default 10000).\n"
+        with patch("worker.subprocess.run", return_value=Mock(stdout=help_text)):
+            with self.assertRaisesRegex(ValueError, r"--worker-max-analyses default in selected-virgil-lsp --help"):
+                soak.default_max_analyses("selected-virgil-lsp")
+
     def test_count_retirement(self):
-        text = started(10) + "".join(analysis(n) for n in range(1, 101))
-        text += "virgil-lsp: replacing analysis worker 10 after 100 analyses (limit 100)\n"
+        text = started(10) + "".join(analysis(n) for n in range(1, LIMIT + 1))
+        text += f"virgil-lsp: replacing analysis worker 10 after {LIMIT} analyses (limit {LIMIT})\n"
         text += started(11) + analysis(1)
         workers = self.classify(text)
         self.assertEqual(workers.findings, [])
         self.assertEqual(workers.summary()["reasons"], {"count": 1, "live at end": 1})
-        self.assertEqual(workers.workers[0]["analyses"], 100)
+        self.assertEqual(workers.workers[0]["analyses"], LIMIT)
 
     def test_uid_and_heap_eighth_retirements(self):
         text = started(10) + analyses(1, 2) + analysis(3, uid=1 << 28)
@@ -107,20 +131,20 @@ class RetirementTest(unittest.TestCase):
         self.assertEqual([w["ended"]["reason"] for w in workers.workers], ["uid", "live"])
 
     def test_count_takes_precedence_over_live(self):
-        text = started(10) + analyses(1, 99) + analysis(100, live=HEAP)
+        text = started(10) + analyses(1, LIMIT - 1) + analysis(LIMIT, live=HEAP)
         text += f"virgil-lsp: replacing analysis worker 10 because its live heap reached {HEAP} bytes (limit {HEAP // 8})\n"
         workers = self.classify(text)
         self.assertEqual([f["detail"] for f in workers.findings], ["misclassified retirement"])
         self.assertEqual(workers.findings[0]["predicted"], "count")
 
     def test_missed_retirement_and_wrong_live_limit(self):
-        workers = self.classify(started(10) + analyses(1, 100) + analysis(101, limit=HEAP // 4))
+        workers = self.classify(started(10) + analyses(1, LIMIT) + analysis(LIMIT + 1, limit=HEAP // 4))
         self.assertEqual([f["detail"] for f in workers.findings],
                          ["a limit was reached without retirement", "live limit is not an eighth of the heap"])
         # The last one may yet retire in the next piece of the trace, until it ends.
         workers.end()
         self.assertEqual(len(workers.findings), 3)
-        workers = self.classify(started(10) + analyses(1, 100) + started(11))
+        workers = self.classify(started(10) + analyses(1, LIMIT) + started(11))
         self.assertIn("a limit was reached without retirement", [f["detail"] for f in workers.findings])
 
     def test_counter_must_match_observed_completions(self):
@@ -148,7 +172,7 @@ class RetirementTest(unittest.TestCase):
 
     def test_failure_and_unknown_worker(self):
         text = started(10) + "virgil-lsp: analysis worker 10 crashed during an analysis; it ended with signal 9\n"
-        text += "virgil-lsp: replacing analysis worker 99 after 100 analyses (limit 100)\n"
+        text += f"virgil-lsp: replacing analysis worker 99 after {LIMIT} analyses (limit {LIMIT})\n"
         workers = self.classify(text)
         self.assertEqual(workers.workers[0]["ended"]["reason"], "failed")
         self.assertEqual([f["detail"] for f in workers.findings],
@@ -373,7 +397,8 @@ class ObservationTest(unittest.TestCase):
     def test_capture_records_final_masks_and_rejects_bad_placement(self):
         summary = {"processes": [], "passes": 1, "failed_passes": 0, "unobserved_workers": 0}
 
-        def init(run, exe, project, queries, result, deadline, mover):
+        def init(run, exe, project, queries, result, deadline, mover, max_analyses):
+            self.assertEqual(max_analyses, 100)
             run.s = Mock(proc=Mock(pid=5), transcript=[], err=Mock(closed=True))
             run.s.shutdown.side_effect = shutdown_error
             run.result, run.findings = result, result["findings"]
@@ -398,7 +423,12 @@ class ObservationTest(unittest.TestCase):
                 output = "-" if output_name == "-" else Path(temp) / output_name
                 shutdown_error = soak.Deadline("the whole-run deadline passed") if shutdown_fails else None
                 project = {"base": Path(temp), "config": {}}
-                with worker_capture(soak.bench, "bench-memory-soak.py", output, mask, used, "--work-dir", temp), \
+                exe = stand_in(temp, """import sys
+assert sys.argv[1:] == ["--help"]
+print("    Replace the analysis worker after n analyses (default 100).")
+""")
+                with worker_capture(soak.bench, "bench-memory-soak.py", output, mask, used,
+                                    "--exe", str(exe), "--work-dir", temp), \
                         patch.object(soak.states, "Corpus", return_value=Mock(inputs={})), \
                         patch.object(soak.sessions, "pressure_project", return_value=(project, None, [], 0)), \
                         patch.object(soak, "input_bounds", return_value={}), patch.object(soak, "bounds", return_value=bounds), \
@@ -422,6 +452,8 @@ class ObservationTest(unittest.TestCase):
                 else:
                     path = output.with_suffix(".json.failure.json") if shutdown_fails else output
                     capture = json.loads(path.read_text())
+                self.assertEqual(capture["configuration"]["server_options"], [])
+                self.assertEqual(capture["configuration"]["limits"]["max_analyses"], 100)
                 self.assertEqual(capture["final_resources"][1]["cpus_allowed"], [mask])
                 self.assertEqual(capture["worker_cpu"]["moved_at_end"], 1)
                 self.assertEqual(capture["worker_cpu"]["moves"][0]["cpu_before_move_ns"], used)

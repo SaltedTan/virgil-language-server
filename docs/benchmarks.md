@@ -194,8 +194,8 @@ restore's analysis. There is no sleep or snapshot-polling timing barrier. Empty
 clearing notifications and diagnostics from other versions never finish a timed
 publication. The count retirement limit is raised for each block to keep reused
 analyses in one worker; process command lines record the override. The separate
-[memory soak](#memory-soak) covers default worker retirement; members and broader
-cursor distributions need separate benchmarks. The
+[memory soak](#memory-soak) measures long-session memory with the server's worker
+limits. Members and broader cursor distributions need separate benchmarks. The
 [typing-burst scenario](#cancelled-completion-typing-burst) covers a fixed burst
 of cancelled completions. See [Editor session](#editor-session) for the typing
 replay.
@@ -4712,7 +4712,7 @@ kept under
 ## Memory soak
 
 [`scripts/bench-memory-soak.py`](../scripts/bench-memory-soak.py) qualifies
-long-session memory with the default worker limits (100 analyses, 2^28 UIDs,
+long-session memory with the default worker limits (1,000 analyses, 2^28 UIDs,
 and a live heap of an eighth of the worker's heap) and the shared budgets for
 retained snapshots (32 MiB) and parseable text (4 MiB), for
 [#343](https://github.com/SaltedTan/virgil-language-server/issues/343). It
@@ -4741,6 +4741,7 @@ python3 test/benchmarks/test_memory_soak.py
 
 `--worker-cpu 14` runs the workers on their own CPU, as in the reference
 environment; see [Run](#run). A worker found on another CPU is a finding.
+The soak reads the count limit from the selected server's `--help`.
 
 The fixture is three complete copies of the pinned Aeneas sources and the
 tolerance observer, `first`, `second`, and `third`, as three projects of one
@@ -4748,9 +4749,9 @@ configuration. Each copy fits the project input bound on its own (207 files and
 about 3.1 MB as analysis capture counts them in the measured run below, under
 1,024 files and 4 MiB), and each offers the parseable-text cache about 3.21 MB,
 so that any two exceed its 4 MiB. Both charges include paths, so their exact
-values depend on the work directory and context name. One server lifetime with
-no worker options runs two warmup cycles, kept apart, and then 80 measured
-cycles. Each cycle changes a numbered comment
+values depend on the work directory and context name. One server lifetime runs
+two warmup cycles, kept apart, and then 80 measured cycles. Each cycle changes
+a numbered comment
 at the end of each context's open observer in turn and waits until that
 context's analysis completes: a definition of `stable` in the observer and of
 `StringBuilder` in `aeneas/src/util/Paths.v3` must equal the context's first
@@ -4769,6 +4770,12 @@ Each reply wait and non-blocking write has a 15-second deadline, capped by the
 run's 30-minute deadline, so a server that stops reading ends the run with a
 deadline finding instead of hanging it. `--smoke` runs only cycles 39 and 40,
 without warmups or a build manifest; cycle 40 has every periodic action.
+
+At the current count limit of 1,000, the full soak's about 670 analyses
+measure one long-lived healthy worker without reaching count retirement.
+`AnalysisSupervisor:replaces_after_max_analyses` and the
+[soak classifier tests](../test/benchmarks/test_memory_soak.py) exercise count
+retirement.
 
 At every step the driver records the server's and worker's current RSS and
 high-water mark, the worker's PID, each admission's charges and outcome, each
