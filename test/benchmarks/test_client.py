@@ -111,20 +111,32 @@ class ValidationTest(unittest.TestCase):
 
     def test_references_after_edit_rejects_late_requests(self):
         args, (exe,) = bench.parse_args(["--smoke", "--cpu", "none"])
-        for restore_seconds, snapshot_seconds, rejected_ms in (
-                (1.25, 0, None), (2.25, 0, 2250.0), (1.25, 0.125, 1500.0)):
+        for restore_seconds, snapshot_seconds, send_seconds, rejected_ms in (
+                (1.25, 0, 0, None),
+                (2.25, 0, 0, 2250.0),
+                (1.25, 0.125, 0, 1500.0),
+                (1.49, 0, 0.03, 1520.0)):
             row = {"build": 0, "project": "small", "samples": [], "processes": []}
             block = bench.Block(exe, self.project, args, row)
             now = 0.0
-            references_after_edit = []
+            references_sent = []
+            references_awaited = []
 
-            def request(method, params=None):
+            def send(method, params=None, request=True):
+                nonlocal now
+                if request and method == "textDocument/references" and block.version > 1:
+                    now += send_seconds
+                    references_sent.append(params)
+                return method
+
+            def result(method, timeout):
                 nonlocal now
                 if method == "textDocument/definition" and block.version > 1:
                     now += restore_seconds
                 if method == "textDocument/references":
                     if block.version > 1:
-                        references_after_edit.append(params)
+                        references_awaited.append(method)
+                        now += 2.25
                     return list(map(bench.location, self.project["references"]))
                 if method == "textDocument/hover":
                     return {"contents": {"kind": "plaintext", "value": self.project["hover_prefix"]},
@@ -138,18 +150,19 @@ class ValidationTest(unittest.TestCase):
                     now += snapshot_seconds
                 return {"complete": True}
 
-            with self.subTest(restore_seconds=restore_seconds, snapshot_seconds=snapshot_seconds), \
+            with self.subTest(restore_seconds=restore_seconds, snapshot_seconds=snapshot_seconds,
+                              send_seconds=send_seconds), \
                     tempfile.TemporaryFile(dir=ROOT) as log, \
-                    mock.patch.object(bench, "Session", return_value=mock.Mock(err=log, proc=mock.Mock(pid=25))), \
+                    mock.patch.object(bench, "Session", return_value=mock.Mock(
+                        err=log, proc=mock.Mock(pid=25), send=send, result=result)), \
                     mock.patch.object(bench, "resources", return_value={}), \
                     mock.patch.object(bench.time, "monotonic", side_effect=lambda: now), \
                     mock.patch.multiple(block, initialize=mock.DEFAULT, analysis=mock.DEFAULT, definition=mock.DEFAULT,
                                         validate_rename=mock.DEFAULT, validate_completion=mock.DEFAULT,
-                                        validate_diagnostic=mock.DEFAULT, diagnostic=mock.DEFAULT,
-                                        request=request, snapshot=snapshot):
+                                        validate_diagnostic=mock.DEFAULT, diagnostic=mock.DEFAULT, snapshot=snapshot):
                 if rejected_ms is None:
                     block.run()
-                    self.assertEqual(len(references_after_edit), 1)
+                    self.assertEqual(references_awaited, ["textDocument/references"])
                     self.assertEqual([sample["complete_before"] for sample in row["samples"]
                                       if sample["scenario"] == "references_after_edit"], [True])
                 else:
@@ -157,8 +170,9 @@ class ValidationTest(unittest.TestCase):
                         block.run()
                     scenario, iteration, _, delay, limit = raised.exception.args[0]
                     self.assertEqual((scenario, iteration, delay, limit), ("references_after_edit", 0, rejected_ms, 1500))
-                    self.assertEqual(references_after_edit, [])
+                    self.assertEqual(references_awaited, [])
                     self.assertFalse(any(sample["scenario"] == "references_after_edit" for sample in row["samples"]))
+                self.assertEqual(len(references_sent), 1)
 
     def test_completion_rejects_fast_keyword_fallback_and_wrong_detail(self):
         item = {"label": self.project["completion_label"], "kind": 6,
@@ -943,7 +957,7 @@ class ResourceTest(unittest.TestCase):
                 observe(250)
             return {"complete": restores <= diagnostic_restores, "generation": 1}
 
-        def request(method, params=None):
+        def result(method, timeout):
             nonlocal rss, hwm
             if method == "textDocument/references":
                 iteration = restores - diagnostic_restores - 1
@@ -966,13 +980,14 @@ class ResourceTest(unittest.TestCase):
                 hwm = max(hwm, rss)
 
         with tempfile.TemporaryFile(dir=ROOT) as log, \
-                mock.patch.object(bench, "Session", return_value=mock.Mock(err=log, proc=mock.Mock(pid=25))), \
+                mock.patch.object(bench, "Session", return_value=mock.Mock(
+                    err=log, proc=mock.Mock(pid=25), send=lambda method, *args, **kwargs: method, result=result)), \
                 mock.patch.object(bench, "process_tree", side_effect=lambda pid: {26: ("worker", rss, hwm)}), \
                 mock.patch.object(bench.ResourceSampler, "start", autospec=True, side_effect=lambda sampler: sampler), \
                 mock.patch.multiple(block, initialize=mock.DEFAULT, analysis=mock.DEFAULT, definition=mock.DEFAULT,
                                     validate_rename=mock.DEFAULT, validate_completion=mock.DEFAULT,
-                                    validate_diagnostic=mock.DEFAULT, restore=restore, request=request,
-                                    diagnostic=diagnostic, snapshot=snapshot):
+                                    validate_diagnostic=mock.DEFAULT, restore=restore, diagnostic=diagnostic,
+                                    snapshot=snapshot):
             block.run()
 
         summary = {(entry["scenario"], entry["metric"]): entry["max"] for entry in bench.summaries([row])}

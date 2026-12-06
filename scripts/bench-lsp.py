@@ -735,8 +735,11 @@ class Block:
         check(result["generation"] == self.analysis_generation + 1, result)
         self.analysis_generation = result["generation"]
 
-    def request(self, method, params=None):
-        return self.s.result(self.s.send(method, params), timeout=60)
+    def request(self, method, params=None, *, after_send=None):
+        request_id = self.s.send(method, params)
+        if after_send is not None:
+            after_send()
+        return self.s.result(request_id, timeout=60)
 
     def snapshot(self, result=None, diagnostics=None, complete=False):
         """The current project snapshot, checked; with {complete}, it must be complete."""
@@ -1432,12 +1435,16 @@ class Block:
                 restore_started = time.monotonic()
                 self.restore()
                 complete = self.snapshot_complete(self.snapshot())
-                delay_ms = (time.monotonic() - restore_started) * 1000
-                check(delay_ms < REFERENCES_AFTER_EDIT_LIMIT_MS,
-                      ("references_after_edit", i, "edit-to-request delay reached its limit (ms)",
-                       round(delay_ms, 1), REFERENCES_AFTER_EDIT_LIMIT_MS))
+
+                def check_send_deadline():
+                    delay_ms = (time.monotonic() - restore_started) * 1000
+                    check(delay_ms < REFERENCES_AFTER_EDIT_LIMIT_MS,
+                          ("references_after_edit", i, "edit-to-request delay reached its limit (ms)",
+                           round(delay_ms, 1), REFERENCES_AFTER_EDIT_LIMIT_MS))
+
                 self.measure("references_after_edit", i,
-                             lambda: self.request("textDocument/references", {**self.query, **references}),
+                             lambda: self.request("textDocument/references", {**self.query, **references},
+                                                  after_send=check_send_deadline),
                              self.validate_references)
                 self.row["samples"][-1]["complete_before"] = complete
             self.restore()
