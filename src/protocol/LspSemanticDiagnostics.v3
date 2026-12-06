@@ -133,6 +133,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	def waitingCount() -> int {
 		return waiting.length;
 	}
+	def idleCount() -> int {
+		return idle.length;
+	}
 	// The poll timeout: the supervisor's deadline, or the next due context or
 	// idle completion.
 	def pollTimeout() -> int {
@@ -338,7 +341,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		enqueue(projects.loadedContexts(), false);
 	}
 	private def startNext() {
-		while (!closed && !supervisor.busy()) {
+		while (!closed) {
+			pruneIdle(null);
+			if (supervisor.busy()) return;
 			var now = System.ticksMs(), next: LspSemanticWait;
 			for (i < waiting.length) {
 				var w = waiting[i];
@@ -353,7 +358,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				// and due contexts as they were.
 				var ctx = nextIdle(now);
 				if (ctx == null) return;
-				removeIdle(ctx);
+				pruneIdle(ctx);
 				start(ctx, true);
 				continue;
 			}
@@ -378,41 +383,43 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	private def idleReady(ctx: ProjectContext) -> bool {
 		var s = ctx.snapshot;
 		if (!ctx.config.current || s == null || s.complete || ctx.completionFailure != null) return false;
-		if (running != null && running.context == ctx) return false;
-		for (i < waiting.length) { if (waiting[i].context == ctx) return false; }
-		return LspAnalysisCapture.current(store, ctx, s);
+		return !pending(ctx) && LspAnalysisCapture.current(store, ctx, s);
 	}
 	// The milliseconds until {ctx}'s idle period has passed, or 0.
 	private def idleRemaining(ctx: ProjectContext, now: int) -> int {
-		return Ints.max(0, ctx.scheduledMs + idleCompletionMs - now);
+		var elapsed = now - ctx.scheduledMs;
+		return if(elapsed < 0, 0, Ints.max(0, idleCompletionMs - elapsed));
 	}
 	// The first context, in loadedContexts() order, of those in {idle} that
 	// are ready (idleReady) and whose idle period has passed, or null, and
-	// null whenever idle completion is off (idleCompletionMs is 0). Drops the
-	// contexts that no longer hold a partial snapshot: only another automatic
-	// analysis can give them one, and adds them again.
+	// null whenever idle completion is off (idleCompletionMs is 0).
 	private def nextIdle(now: int) -> ProjectContext {
 		if (idleCompletionMs <= 0) return null;
-		var k = 0, first: ProjectContext;
+		var first: ProjectContext;
 		for (i < idle.length) {
 			var ctx = idle[i];
-			if (!ctx.config.current || ctx.snapshot == null || ctx.snapshot.complete) continue;
-			idle[k++] = ctx;
-			if (first == null && idleRemaining(ctx, now) == 0 && idleReady(ctx)) first = ctx;
+			if (idleRemaining(ctx, now) == 0 && idleReady(ctx)) {
+				first = ctx;
+				break;
+			}
 		}
-		idle.length = k;
-		if (first == null || k == 1) return first;
+		if (first == null || idle.length == 1) return first;
 		for (ctx in projects.loadedContexts()) {
 			if (ctx == first) return first;
 			if (idleRemaining(ctx, now) > 0 || !idleReady(ctx)) continue;
 			for (i < idle.length) { if (idle[i] == ctx) return ctx; }
 		}
-		return first;
+		return null;
 	}
-	private def removeIdle(ctx: ProjectContext) {
-		var k = 0;
-		for (i < idle.length) if (idle[i] != ctx) idle[k++] = idle[i];
-		idle.length = k;
+	private def pruneIdle(removed: ProjectContext) {
+		var kept = 0;
+		for (i < idle.length) {
+			var ctx = idle[i];
+			if (ctx == removed || !ctx.config.current || ctx.snapshot == null || ctx.snapshot.complete) continue;
+			idle[kept++] = ctx;
+		}
+		for (i = kept; i < idle.length; i++) idle[i] = null;
+		idle.length = kept;
 	}
 	// Starts an analysis of {ctx}, partial if partial analyses are on unless
 	// it must be {complete}. Failure to form a source URI or capture the
@@ -514,8 +521,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				snapshot.recordProject(ctx);
 				ctx.snapshot = snapshot;
 				// Each partial snapshot can start one idle completion.
-				if (!snapshot.complete) {
-					removeIdle(ctx);
+				if (idleCompletionMs > 0 && ctx.config.current && !snapshot.complete) {
+					pruneIdle(ctx);
 					idle.put(ctx);
 				}
 				if (BenchProbe.enabled) {

@@ -2374,7 +2374,7 @@ def test_long_symbol_query_reconciles_configuration(t: Tester) {
 // with advance rather than sleeping, and call onPoll without polling where a
 // poll would wait for the idle period.
 def IDLE_MS = 2000;
-def PARTIAL_A_ERROR = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return missing; }\n}\n";
+def PARTIAL_A_ERROR = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return Extra.more(); }\n}\n";
 // After an edit's partial analysis, the context's idle period counts from the
 // edit, so nothing starts until 2,000 ms after it. Then one complete analysis
 // runs, publishes nothing new, and is not repeated however long the server
@@ -2589,6 +2589,7 @@ def test_partial_idle_off(t: Tester) {
 	s.settle();
 	var before = s.generation(), snapshot = s.context().snapshot;
 	t.assert(snapshot != null && !snapshot.complete, "the snapshot is partial");
+	t.asserti(0, semantic.idleCount());
 	t.asserti(-1, semantic.pollTimeout());
 	semantic.advance(10 * IDLE_MS);
 	t.asserti(-1, semantic.pollTimeout());
@@ -2599,6 +2600,19 @@ def test_partial_idle_off(t: Tester) {
 	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "a request still gets a complete analysis");
 	s.settle();
 	t.assert(s.generation() == before + 1 && s.context().snapshot.complete, "the request's complete analysis");
+	var retired = s.context();
+	semantic.idleCompletionMs = IDLE_MS;
+	semantic.schedule([retired], false);
+	s.settle();
+	t.asserti(1, semantic.idleCount());
+	semantic.idleCompletionMs = 0;
+	s.open(t, ".virgil-lsp.json", "{\"version\":1,\"projects\":[{\"name\":\"replacement\",\"sources\":[\"A.v3\",\"B.v3\",\"C.v3\"]}]}");
+	var current = s.context();
+	t.assert(current != null && current != retired && !retired.config.current, "the configuration was replaced");
+	semantic.schedule([current], false);
+	s.settle();
+	t.assert(current.snapshot != null && !current.snapshot.complete, "the replacement has a partial snapshot");
+	t.asserti(0, semantic.idleCount());
 	s.close();
 }
 // A latched completion failure, a request's or an idle completion's, keeps
@@ -2607,6 +2621,8 @@ def test_partial_idle_off(t: Tester) {
 def test_partial_idle_latched(t: Tester) {
 	var s = CompletionFailureSession.new(t), scheduler = s.server.rename.scheduler;
 	s.server.idleCompletion(IDLE_MS);
+	s.edit(PARTIAL_A);
+	s.settle();
 	var before = s.analyses();
 	t.assert(scheduler.pollTimeout() > 0, "the open document's partial snapshot can be completed");
 	var references = s.references();
@@ -2643,6 +2659,8 @@ def test_partial_idle_latched(t: Tester) {
 def test_partial_idle_stale(t: Tester) {
 	var s = CompletionFailureSession.new(t), scheduler = s.server.rename.scheduler;
 	s.server.idleCompletion(IDLE_MS);
+	s.edit(PARTIAL_A);
+	s.settle();
 	var before = s.analyses();
 	s.edit(Strings.format2("%s// %s\n", PARTIAL_A, SyntheticAnalysisWorker.COLLECTED_TOO_LARGE));
 	s.settle();
@@ -2659,29 +2677,39 @@ def test_partial_idle_stale(t: Tester) {
 // diagnostics are discarded as stale, and the edit's analysis leaves the
 // edited sources' snapshot and diagnostics, and a new idle period.
 def test_partial_idle_edit_waits(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C), semantic = s.semantic;
+	var c = "component Extra { def more() -> bool { return false; } }\n";
+	var s = PartialScheduler.new(t, c), semantic = s.semantic;
 	semantic.idleCompletionMs = IDLE_MS;
-	s.open(t, "A.v3", PARTIAL_A);
-	semantic.schedule([s.context()], false);
+	s.open(t, "A.v3", PARTIAL_A_ERROR);
+	s.open(t, "C.v3", c);
+	var ctx = s.context();
+	semantic.schedule([ctx], false);
 	s.settle();
-	var before = s.generation();
-	var clean = published(s.messages.extract(), s.uri("A.v3"));
-	t.assert(clean == null || clean.length == 0, "A.v3 has no errors");
+	var partial = ctx.snapshot;
+	t.assert(partial != null && !partial.complete, "the initial snapshot is partial");
+	var old = published(s.messages.extract(), s.uri("A.v3"));
+	t.assert(old != null && old.length == 1 && contains(rendered(old[0]), "TypeError"), "A.v3 reports the return type error");
 	semantic.advance(IDLE_MS);
 	semantic.onPoll();
 	t.assertz(true, s.supervisor.busy());
-	s.change(t, "A.v3", 2, PARTIAL_A_ERROR);
-	semantic.schedule([s.context()], true);
+	t.assert(s.store.changeVersion(s.uri("A.v3"), 2) == null, "restamping A.v3 would make a stale publication visible");
+	s.change(t, "C.v3", 2, "component Extra { def more() -> int { return 1; } }\n");
+	semantic.schedule([ctx], false);
 	t.asserti(1, semantic.waitingCount());
+	while (s.supervisor.busy() && s.supervisor.snapshot == partial) s.poll();
+	var stale = ctx.snapshot;
+	t.assert(stale != null && stale.complete && stale.generation == partial.generation + 1, "the successful idle completion was installed");
+	t.assert(stale != null && !LspAnalysisCapture.current(s.store, ctx, stale), "the installed snapshot predates the edit");
+	t.asserti(0, count(s.messages.extract(), "textDocument/publishDiagnostics"));
 	s.settle();
-	t.asserti(before + 2, s.generation());
-	var snapshot = s.context().snapshot;
+	t.asserti(partial.generation + 2, s.generation());
+	var snapshot = ctx.snapshot;
 	t.assert(snapshot != null && !snapshot.complete, "the edit's analysis is partial");
-	t.assert(snapshot != null && LspAnalysisCapture.current(s.store, s.context(), snapshot), "it analyzed the edit");
+	t.assert(snapshot != null && LspAnalysisCapture.current(s.store, ctx, snapshot), "it analyzed the edit");
 	var messages = s.messages.extract();
 	t.asserti(1, count(messages, "textDocument/publishDiagnostics"));
 	var diagnostics = published(messages, s.uri("A.v3"));
-	t.assert(diagnostics != null && diagnostics.length > 0, "the edited source's error is published");
+	t.assert(diagnostics != null && diagnostics.length == 0, "the edit clears the old diagnostic");
 	t.assert(semantic.pollTimeout() > 0, "the edit's partial snapshot can be completed");
 	s.close();
 }
@@ -2697,7 +2725,7 @@ def test_partial_idle_evicted(t: Tester) {
 	var before = s.generation();
 	ctx.snapshot = null;
 	ctx.evicted = true;
-	semantic.advance(IDLE_MS);
+	for (i < 2) semantic.advance(15 * 24 * 60 * 60 * 1000);
 	t.asserti(-1, semantic.pollTimeout());
 	semantic.onPoll();
 	t.assertz(false, semantic.busy());
@@ -2740,24 +2768,38 @@ def test_partial_idle_answers_references(t: Tester) {
 	t.assert(s.snapshot() == complete, "without another analysis");
 	s.close();
 }
-// Completing unchanged projects publishes no diagnostics and asks for no
-// token or hint refresh, although the open documents' tokens and hints link
-// to the shared file, which the partial snapshots leave out.
+// Completing an unchanged project publishes no diagnostics and asks for no
+// token or hint refresh, although a type hint links into an unselected file.
 def test_partial_idle_sends_nothing_new(t: Tester) {
-	var s = idleSession(t), names = ["server/Program.v3", "client/Program.v3"];
-	for (name in names) {
-		t.assert(tokenData(s.result(s.tokens(name))) > 0, "the client has the document's tokens");
-		t.assert(JsonValue.JArray.?(s.result(s.hints(name))), "the client has the document's hints");
+	var s = EvictionSession.new("evicted-refresh", false), name = "client/Use.v3", target = "client/Program.v3";
+	s.server.partialAnalyses(true);
+	s.server.idleCompletion(IDLE_MS);
+	s.open(name);
+	s.change(name, 2, "component Use { def total() -> int { var shape = Shape.new(); return 0; } }\n");
+	s.settle();
+	var ctx = s.context(name), partial = ctx.snapshot;
+	t.assert(partial != null && !partial.complete && partial.fileIndex(DocumentUri.filePath(s.uri(target))) == null,
+		"the declaration is in an unselected file");
+	t.assert(tokenData(s.result(s.tokens(name))) > 0, "the client has the document's tokens");
+	var hints = s.result(s.hints(name)), items = expectPartialArray(t, hints, 1);
+	for (hint in items) {
+		t.assert(field(hint, "kind") == JsonValue.Int(1), "the hint shows the inferred type");
+		for (part in expectPartialArray(t, field(hint, "label"), 1)) {
+			var location = field(part, "location");
+			if (JsonValue.JObject.?(location)) expectPartialLocations(t, JsonValue.JArray([location]), [(s.uri(target), 14, 6, 11)]);
+			else t.fail("the inferred type links to its declaration");
+		}
 	}
 	s.acknowledge();
-	var publications = s.publications, tokens = s.tokenRefreshes, hints = s.hintRefreshes;
+	var publications = s.publications, tokens = s.tokenRefreshes, refreshes = s.hintRefreshes;
 	t.assert(publications > 0, "the partial analyses published diagnostics");
 	s.server.rename.scheduler.advance(IDLE_MS);
 	s.settle();
-	for (name in names) t.assertz(true, s.context(name).snapshot.complete);
+	t.assertz(true, ctx.snapshot.complete);
 	t.asserti(publications, s.publications);
 	t.asserti(tokens, s.tokenRefreshes);
-	t.asserti(hints, s.hintRefreshes);
+	t.asserti(refreshes, s.hintRefreshes);
+	t.assert_string(rendered(hints), rendered(s.result(s.hints(name))));
 	s.server.close();
 }
 // Idle completion and workspace/symbol: a request that arrives while a
