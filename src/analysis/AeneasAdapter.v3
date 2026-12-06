@@ -803,12 +803,19 @@ component AeneasAdapter {
 	// Never initializes, runs reachability, or generates code.
 	// {collectStats} enables the expensive process-wide type-cache counts.
 	def analyzeProgram(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool) -> ProgramAnalysis {
-		return analyze(sources, options, target, collectStats, false);
+		return analyze(sources, options, target, collectStats, false, null);
 	}
 	// Analyzes a program as {analyzeProgram} does, keeping it for scope
 	// queries (AnalysisScopedProgram).
 	def analyzeForScope(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool) -> ProgramAnalysis {
-		return analyze(sources, options, target, collectStats, true);
+		return analyze(sources, options, target, collectStats, true, null);
+	}
+	// {analyzeForScope}, for a query in the file at {queryPath} only, whose
+	// syntax index is the only one kept, so that other files can parse lean
+	// (AnalysisParseReuse).
+	def analyzeForScopeAt(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool,
+			queryPath: string) -> ProgramAnalysis {
+		return analyze(sources, options, target, collectStats, true, queryPath);
 	}
 	// Whether Aeneas registers the target that configures {target}'s
 	// programs. AnalysisTargets:registered checks every supported target.
@@ -853,7 +860,7 @@ component AeneasAdapter {
 		return null;
 	}
 	private def analyze(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget,
-			collectStats: bool, scoped: bool) -> ProgramAnalysis {
+			collectStats: bool, scoped: bool, queryPath: string) -> ProgramAnalysis {
 		var configured = compilerFor(target);
 		var activeTarget = if(configured.target != null, target);
 		AnalysisTypeCache.prepare();
@@ -881,7 +888,7 @@ component AeneasAdapter {
 		var coordinates = AnalysisSourceCoordinates.new(sources);
 		var syntax = if(scoped, OrderedStringMap<SymbolSyntaxIndex>.new());
 		var comments = AnalysisDeclarationComments.new();
-		var parseErrors = parseProgram(prog, coordinates, syntax, comments);
+		var parseErrors = parseProgram(prog, coordinates, syntax, comments, queryPath);
 		comments.release();
 		var parsed = prog.ERROR.noErrors;
 		var t1 = System.ticksUs();
@@ -918,23 +925,54 @@ component AeneasAdapter {
 	// query keeps each file's index in {syntax}; another records each file's
 	// spans in the one index that {comments} reuses, and none for a file
 	// whose comments it does not record.
+	// With lean parsing on (AnalysisParseReuse), a file that parsed without
+	// errors from the same bytes last time parses lean, unless an analysis
+	// with a scope query keeps its syntax index: every file's if {queryPath}
+	// is null, or else only the query file's.
 	private def parseProgram(prog: Program, coordinates: AnalysisSourceCoordinates, syntax: OrderedStringMap<SymbolSyntaxIndex>,
-			comments: AnalysisDeclarationComments) -> AnalysisParseErrors {
+			comments: AnalysisDeclarationComments, queryPath: string) -> AnalysisParseErrors {
 		var errors = AnalysisParseErrors.new(prog.ERROR.maxErrors);
 		prog.vst = VstModule.new();
 		var files = Vector<VstFile>.new().grow(prog.files.length);
 		if (syntax == null) comments.reserve(prog.inputs);
+		var memo = if(AnalysisParseReuse.enabled, AnalysisParseReuse.begin(languageFingerprint(), prog.files));
+		var keepsAll = syntax != null && queryPath == null;
 		for (i = 0; i < prog.files.length && errors.notTooMany; i++) {
-			var input = prog.inputs[i];
+			var input = prog.inputs[i], path = prog.files[i];
 			var record = errors.numErrors == 0 && input.length <= DeclarationComments.MAX_INPUT;
-			var index = if(syntax != null, SymbolSyntaxIndex.new(), if(record, comments.reuse()));
-			if (syntax != null) syntax.add(prog.files[i], index);
-			var start = if(BenchProbe.enabled, BenchProbe.now(), 0);
-			var file = AnalysisSingleFileParser.parse(prog.files[i], input, errors, index,
-				prog.typeCache, coordinates.capture(prog.files[i]));
+			var parsed = if(memo != null && !keepsAll && !(syntax != null && Strings.equal(path, queryPath)),
+				memo.find(path, input, record));
+			var before = errors.numErrors;
+			var start = if(BenchProbe.enabled && parsed != null, BenchProbe.now(), 0);
+			var capture = if(parsed != null, coordinates.capture(path));
+			var file = if(parsed != null, parseLean(path, input, errors, prog.typeCache, capture));
+			var lean = file != null;
+			var index: SymbolSyntaxIndex;
+			if (!lean) {
+				index = if(syntax != null, SymbolSyntaxIndex.new(), if(record, comments.reuse()));
+				if (syntax != null) syntax.add(path, index);
+				if (parsed == null) {
+					if (BenchProbe.enabled) start = BenchProbe.now();
+					capture = coordinates.capture(path);
+				}
+				file = AnalysisSingleFileParser.parse(path, input, errors, index, prog.typeCache, capture);
+			}
 			files.put(file);
 			if (BenchProbe.enabled) BenchProbe.parsedFile(i, input.length, BenchProbe.now() - start);
-			if (record && errors.numErrors == 0) comments.add(prog.files[i], input, file, index);
+			if (lean) {
+				memo.kept(path, parsed);
+				if (record) comments.attach(path, parsed.records);
+			} else {
+				if (record && errors.numErrors == 0) comments.add(path, input, file, index);
+				// Only a file whose own errors would all have been counted.
+				if (memo != null && errors.numErrors == before && before < errors.maxErrors && !errors.stopped) {
+					memo.parsed(path, input, if(record, comments.recorded(path)));
+				}
+			}
+		}
+		if (memo != null) {
+			memo.finish();
+			if (BenchProbe.enabled) BenchProbe.parsedLean(memo.leanFiles, memo.lookupUs);
 		}
 		prog.vst.files = files.extract();
 		prog.ERROR.copy(errors);
@@ -948,8 +986,34 @@ component AeneasAdapter {
 		}
 		return errors;
 	}
+	// Parses {input}, which parsed without errors with the same language
+	// options last time, lean (AnalysisParseErrors.lean), or returns null,
+	// with {errors} and {capture} as they were, if that parse reported an
+	// error.
+	private def parseLean(path: string, input: Array<byte>, errors: AnalysisParseErrors, typeCache: TypeCache,
+			capture: AnalysisTokenCoordinates) -> VstFile {
+		errors.save();
+		errors.lean = true;
+		errors.leanFailed = false;
+		var before = errors.numErrors;
+		var file = AnalysisSingleFileParser.parse(path, input, errors, null, typeCache, capture);
+		errors.lean = false;
+		if (errors.numErrors == before && !errors.stopped && !errors.leanFailed) return file;
+		errors.restore();
+		capture.restart();
+		return null;
+	}
+	// The fingerprint of language options {options}, as {languageFingerprint}
+	// gives it while they are in effect.
+	def languageFingerprintOf(options: Array<string>) -> u64 {
+		setLanguageOptions(options);
+		var bits = languageFingerprint();
+		resetLanguageOptions();
+		return bits;
+	}
 	// The language options in effect, one bit each in declaration order, for
-	// benchmark probes that compare one program's parse with the next.
+	// benchmark probes that compare one program's parse with the next, and
+	// for lean parsing (AnalysisParseReuse).
 	private def languageFingerprint() -> u64 {
 		var bits = 0ul;
 		for (l = CLOptions.langOpt.list; l != null; l = l.tail) {

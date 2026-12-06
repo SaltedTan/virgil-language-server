@@ -9,16 +9,15 @@ import re
 import subprocess
 import sys
 
-# Usage: build heap bench target [v3c flags...] -- sources...
-build, heap, bench, target, *rest = sys.argv[1:]
+# Usage: build heap bench parse_reuse target [v3c flags...] -- sources...
+build, heap, bench, parse_reuse, target, *rest = sys.argv[1:]
 split = rest.index("--")
 v3c_flags, sources = rest[:split], rest[split + 1:]
 compiler = subprocess.check_output(["scripts/v3c.sh", "-print-compiler"], text=True).strip()
-flags = ["-redef-field=BenchProbe.enabled=true,GcStats.enabled=true"] if bench == "1" else []
 commands = {}
 for exe, entry, extra in (("virgil-lsp", "src/main.v3", []),
                            ("virgil-lsp-worker", "src/worker/WorkerMain.v3", ["-heap-size=" + heap])):
-    commands[exe] = ["scripts/v3c.sh", *v3c_flags, *flags, *extra, "-output=" + build, "-program-name=" + exe, entry, *sources]
+    commands[exe] = ["scripts/v3c.sh", *v3c_flags, *extra, "-output=" + build, "-program-name=" + exe, entry, *sources]
 # The worker protocol version compiled in. scripts/bench-lsp.py reads it to
 # tell a build whose snapshots are all complete (before version 19) from one
 # that can retain partial snapshots (ADR-0021, section 8).
@@ -28,6 +27,7 @@ if not protocol:
 info = {"schema": 1,
         "server_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "git_status": subprocess.check_output(["git", "status", "--short"], text=True).strip(), "benchmark_probes": bench == "1", "target": target, "worker_heap": heap,
+        "parse_reuse": parse_reuse != "0",
         "analysis_protocol_version": int(protocol[1]),
         "server_heap": "runtime default (200 MiB at the pinned revision)",
         "compiler": {"path": str(Path(compiler).resolve()),

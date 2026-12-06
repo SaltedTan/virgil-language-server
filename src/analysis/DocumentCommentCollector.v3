@@ -329,6 +329,17 @@ class AnalysisDeclarationComments {
 		found[at + 4] = bottom;
 	}
 
+	// What {add} or {parse} kept for {path}: its records, NO_RECORDS, or null
+	// if neither ran for it. AnalysisParseReuse keeps it for {attach}.
+	def recorded(path: string) -> Array<int> {
+		return if(path != null, files[path]);
+	}
+	// Keeps {kept}, what {recorded} gave for a file of the same path, bytes,
+	// and language options, as {add} would record it again, unless the path
+	// already has records.
+	def attach(path: string, kept: Array<int>) {
+		if (!files.has(path)) files[path] = kept;
+	}
 	// The records of {path}, or null if it has none.
 	def records(path: string) -> Array<int> {
 		if (path == null) return null;

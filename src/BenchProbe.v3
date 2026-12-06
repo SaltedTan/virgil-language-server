@@ -40,6 +40,14 @@ component BenchProbe {
 	def parsedFile(i: int, bytes: int, us: int) {
 		if (enabled && parseWork != null) parseWork.parsed(i, bytes, us);
 	}
+	// The program's parse parsed {files} lean, and spent {us} finding them
+	// (AnalysisParseReuse).
+	def parsedLean(files: int, us: int) {
+		if (enabled && parseWork != null) {
+			parseWork.leanFiles = files;
+			parseWork.leanLookupUs = us;
+		}
+	}
 	// Reports the last program's parse work as analysis {id}'s.
 	def reportParse(id: int) {
 		if (!enabled || parseWork == null) return;
@@ -52,6 +60,10 @@ component BenchProbe {
 		worker(id, "parse_changed_bytes", w.changedBytes);
 		worker(id, "parse_changed_us", w.changedUs);
 		worker(id, "parse_unvisited_files", w.unvisited());
+		if (w.leanFiles >= 0) {
+			worker(id, "parse_lean_files", w.leanFiles);
+			worker(id, "parse_lean_lookup_us", w.leanLookupUs);
+		}
 	}
 	private def sample(process: string, id: int, name: string, value: long) {
 		end = 0;
@@ -97,6 +109,10 @@ class BenchParseWork {
 	var changedFiles: long;
 	var changedBytes: long;
 	var changedUs: long;
+	// Files parsed lean and the time spent finding them, or -1 with lean
+	// parsing off (AnalysisParseReuse).
+	var leanFiles: long = -1;
+	var leanLookupUs: long;
 
 	def classify(newPaths: Array<string>, inputs: Array<Array<byte>>, newOptions: u64) {
 		var count = newPaths.length;
