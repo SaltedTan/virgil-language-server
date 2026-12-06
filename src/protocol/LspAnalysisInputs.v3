@@ -3,7 +3,7 @@
 
 // The sources of one stdio submission, captured together with their
 // provenance, which a project snapshot or a temporary query keeps. Disk inputs'
-// stamps also record their length and a 64-bit FNV-1a hash, so text read again to
+// stamps also record their length and a 64-bit XXH64 hash, so text read again to
 // convert ranges can be checked against what the worker analyzed (see
 // {LspAnalysisCapture.analyzedText}). Submitters drop {sources} after handling
 // the result; only project analyses update the last-parseable text cache.
@@ -201,12 +201,61 @@ component LspAnalysisCapture {
 		}
 		return (inputs, null);
 	}
-	// 64-bit FNV-1a.
+	// XXH64 with seed 0, from the xxHash specification
+	// (https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md). It
+	// reads eight little-endian bytes at a time, as AnalysisTables.sipHash
+	// does, and its four lanes don't wait on each other; a byte-at-a-time
+	// hash waits for a multiplication per byte, which for the Aeneas
+	// sources was about 5 ms of each capture. The rounds are written out.
 	def hash(text: Array<byte>) -> u64 {
-		var h = 0xcbf29ce484222325ul;
-		for (b in text) h = (h ^ b) * 0x100000001b3ul;
-		return h;
+		var n = text.length, i = 0, h: u64;
+		if (n >= 32) {
+			var v1 = P1 + P2, v2 = P2, v3 = 0ul, v4 = 0ul - P1;
+			for (end = n - 32; i <= end; i += 32) {
+				v1 += Ref<Layout_u64>.at(text, i).val * P2; v1 = ((v1 << 31) | (v1 >> 33)) * P1;
+				v2 += Ref<Layout_u64>.at(text, i + 8).val * P2; v2 = ((v2 << 31) | (v2 >> 33)) * P1;
+				v3 += Ref<Layout_u64>.at(text, i + 16).val * P2; v3 = ((v3 << 31) | (v3 >> 33)) * P1;
+				v4 += Ref<Layout_u64>.at(text, i + 24).val * P2; v4 = ((v4 << 31) | (v4 >> 33)) * P1;
+			}
+			h = ((v1 << 1) | (v1 >> 63)) + ((v2 << 7) | (v2 >> 57)) + ((v3 << 12) | (v3 >> 52)) + ((v4 << 18) | (v4 >> 46));
+			h = mergeLane(h, v1);
+			h = mergeLane(h, v2);
+			h = mergeLane(h, v3);
+			h = mergeLane(h, v4);
+		} else {
+			h = P5;
+		}
+		h += u64.view(n);
+		while (i + 8 <= n) {
+			var k = Ref<Layout_u64>.at(text, i).val * P2;
+			h ^= ((k << 31) | (k >> 33)) * P1;
+			h = ((h << 27) | (h >> 37)) * P1 + P4;
+			i += 8;
+		}
+		if (i + 4 <= n) {
+			h ^= u64.view(Ref<Layout_u32>.at(text, i).val) * P1;
+			h = ((h << 23) | (h >> 41)) * P2 + P3;
+			i += 4;
+		}
+		while (i < n) {
+			h ^= u64.view(text[i++]) * P5;
+			h = ((h << 11) | (h >> 53)) * P1;
+		}
+		h ^= h >> 33;
+		h *= P2;
+		h ^= h >> 29;
+		h *= P3;
+		return h ^ (h >> 32);
 	}
+	private def mergeLane(h: u64, v: u64) -> u64 {
+		var k = v * P2;
+		return (h ^ (((k << 31) | (k >> 33)) * P1)) * P1 + P4;
+	}
+	private def P1 = 0x9E3779B185EBCA87ul;
+	private def P2 = 0xC2B2AE3D27D4EB4Ful;
+	private def P3 = 0x165667B19E3779F9ul;
+	private def P4 = 0x85EBCA77C2B2AE63ul;
+	private def P5 = 0x27D4EB2F165667C5ul;
 	// The text that produced source {i} of {snapshot} (see
 	// AnalysisSnapshot.documentIndex), or null if it is not available: the
 	// overlay (or retained effective bytes for a substitution) if the analyzed

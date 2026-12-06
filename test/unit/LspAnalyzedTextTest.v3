@@ -196,9 +196,20 @@ def test_disk_files(t: Tester) {
 	s.server.close();
 }
 def test_hash_and_empty_retained_source(t: Tester) {
-	t.assert(LspAnalysisCapture.hash("") == 0xcbf29ce484222325ul, "FNV-1a empty vector");
-	t.assert(LspAnalysisCapture.hash("a") == 0xaf63dc4c8601ec8cul, "FNV-1a a vector");
-	t.assert(LspAnalysisCapture.hash("hello") == 0xa430d84680aabd0bul, "FNV-1a hello vector");
+	t.assert(LspAnalysisCapture.hash("xxhash") == 0x32dd38952c4bc720ul, "XXH64 xxhash vector");
+	// Prefixes of the text that reach each part of XXH64: the lanes of 32
+	// bytes, then words of eight, a word of four, and single bytes.
+	var text = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ";
+	var vectors: Array<(int, u64)> = [
+		(0, 0xef46db3751d8e999ul), (1, 0x5b4d6af247a3cf7bul), (3, 0x4108f90b5de14d15ul),
+		(4, 0xcdf13a49d263200ful), (7, 0xc6fce9d72e310949ul), (8, 0xd07b38a78a153b0bul),
+		(12, 0xb2ed38017844f789ul), (31, 0x3f8d95ab32c127d9ul), (32, 0xe2bbc9136629a4eeul),
+		(33, 0x6d92fe2ebab7db31ul), (63, 0xdfaec775b4e0369ful), (64, 0xf38b75aac47f6e3aul),
+		(100, 0x748b482c10d9fb2aul)
+	];
+	for (v in vectors) {
+		t.assert(LspAnalysisCapture.hash(Arrays.range(text, 0, v.0)) == v.1, Strings.format1("XXH64 vector of %d bytes", v.0));
+	}
 	var s = AnalyzedTextSession.new(t);
 	s.write(t, "C.v3", "");
 	var snapshot = s.analyze(t);
