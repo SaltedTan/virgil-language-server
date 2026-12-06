@@ -39,11 +39,11 @@ class LspCompletionDeclarations(id: int, uri: string, config: ProjectRevision, d
 // the hash of its declaring file's analyzed text, the 4 bytes of its name's
 // offset in that text, and its label's bytes, folded to a non-negative
 // 31-bit integer, since a JsonValue integer has 32 bits. It depends on no
-// URI, process, or time, so a list's data is the same in every server. Two
-// items whose fingerprints are equal read their comments from the same bytes
-// at the same offset, unless their files' 64-bit hashes or the 31-bit
-// fingerprints collide, about one chance in two billion for two different
-// declarations.
+// URI, process, or time, so a list's data is the same in every server of the
+// same version. Two items whose fingerprints are equal read their comments
+// from the same bytes at the same offset, unless their files' 64-bit hashes
+// or the 31-bit fingerprints collide, about one chance in two billion for two
+// different declarations.
 component LspItemFingerprint {
 	def of(hash: u64, offset: int, label: string) -> int {
 		var h = 0xcbf29ce484222325ul, o = u32.view(offset);
