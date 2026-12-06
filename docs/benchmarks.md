@@ -563,11 +563,11 @@ formatter writes only to stderr, performs no heap allocation, and does not turn
 on verbose GC. It changes neither LSP messages nor the worker wire format.
 Keep benchmark builds in their own directory.
 
-`PARSE_REUSE=1`, also for a separate build directory, turns on the lean-parse
-prototype (`AnalysisParseReuse`), which is off in every other build: a file
-whose exact bytes parsed without errors with the same language options in the
-worker's previous whole-program parse is parsed again without the adapter's
-per-token bookkeeping. [Lean parsing of unchanged files](#lean-parsing-of-unchanged-files-2026-12-06)
+`PARSE_REUSE=0`, also for a separate build directory, turns off lean parsing
+(`AnalysisParseReuse`), which is on in every other build: a file whose exact
+bytes parsed without errors with the same language options in the worker's
+previous whole-program parse is parsed again without the adapter's per-token
+bookkeeping. [Lean parsing of unchanged files](#lean-parsing-of-unchanged-files-2026-12-06)
 has its design and measurements.
 
 Each sample retains individual `BENCH` records with process role and analysis
@@ -596,7 +596,7 @@ phase clocks use the existing `System.ticksUs` wall clock. Interpret phases as:
 | worker `result_bytes`, server `worker_heap_bytes` | Encoded RESULT frame bytes and the worker's actual reserved heap from HELLO. |
 | worker `parse_unchanged_files`, `_bytes`, `_us`; `parse_changed_files`, `_bytes`, `_us` | A whole-program parse's files, their bytes, and the sum of their parse times, split by whether the previous analysis in the same worker parsed the same path and bytes with the same language options. Every file parsed by a fresh worker's first analysis is changed, and so is a file the previous analysis skipped at the error limit. Each file's time is the difference of two `System.ticksUs` calls around its parse, within `parse_us`. |
 | worker `parse_unvisited_files`, `parse_classify_us` | Files the parse didn't reach because of the error limit, and the time to hash the paths and bytes and classify them, which runs before `parse_us` starts, within `adapter_us`. |
-| worker `parse_lean_files`, `parse_lean_lookup_us` | Only in a build with the lean-parse prototype on (`PARSE_REUSE=1`, below): the files the parse parsed lean, and the time spent finding each file in the previous parse's record and comparing its bytes, within `parse_us`. |
+| worker `parse_lean_files`, `parse_lean_lookup_us` | Only in a build with lean parsing on, which `PARSE_REUSE=0` (above) turns off: the files the parse parsed lean, and the time spent finding each file in the previous parse's record and comparing its bytes, within `parse_us`. |
 | server `substitution_us`, `substituted_files` | Method-body fallback and current-text repair for a project submission, after `capture_us`, and how many files they substituted. |
 | server `prepare_us` | Capture through any substitution and snapshot admission, to the worker request, for automatic and explicit analyses, including explicit URI lists. |
 | server `complete_us` | An automatic analysis's completion after `roundtrip_us`: recording document versions, updating the last-parseable text cache, and publishing diagnostics. |
@@ -822,7 +822,9 @@ with the same language options in the worker's previous whole-program parse
 reports no errors and has the same comments, so `AnalysisParseReuse` parses it
 lean, skipping that bookkeeping, and attaches the comments its last full parse
 recorded. A lean parse that reports an error is undone and the file parsed in
-full. The prototype is off unless a build passes `PARSE_REUSE=1`.
+full. It was a prototype, on only in a build with `PARSE_REUSE=1`, when the
+measurements below were made; it is now [on by default](#lean-parsing-on-by-default),
+and `PARSE_REUSE=0` turns it off.
 
 Pinned to hardware thread 12 under the benchmark lock, a scratch probe parsed
 each program 21 times in each mode, after a warm-up; medians in milliseconds,
