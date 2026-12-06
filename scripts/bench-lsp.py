@@ -440,6 +440,7 @@ class ResourceSampler:
     def sample(self):
         """Take one pass; return whether the set of live PIDs changed."""
         with self.lock:
+            phase_name = self.phase
             start = time.perf_counter() if self.worker_cpu is not None else None
             rows = self.read()
             now = round(self.clock() - self.started, 6)
@@ -461,7 +462,7 @@ class ResourceSampler:
                 record["max_rss_bytes"] = max(record["max_rss_bytes"], rss)
                 if hwm is not None:
                     record["hwm_bytes"] = max(record["hwm_bytes"] or 0, hwm)
-                phase = record["phases"].setdefault(self.phase, {"samples": 0, "max_rss_bytes": rss, "hwm_bytes": None})
+                phase = record["phases"].setdefault(phase_name, {"samples": 0, "max_rss_bytes": rss, "hwm_bytes": None})
                 phase["samples"] += 1
                 phase["max_rss_bytes"] = max(phase["max_rss_bytes"], rss)
                 if hwm is not None:
@@ -567,6 +568,7 @@ def location(site):
     return {"uri": (ROOT / site["path"]).as_uri(), "range": site["range"]}
 
 
+REFERENCES_AFTER_EDIT_LIMIT_MS = 1500
 FIRST_SEMANTIC_ORDERS = ("config_first", "source_first")
 
 # --parse-work (#359): one unique anchor in each project's query file and two
@@ -733,8 +735,11 @@ class Block:
         check(result["generation"] == self.analysis_generation + 1, result)
         self.analysis_generation = result["generation"]
 
-    def request(self, method, params=None):
-        return self.s.result(self.s.send(method, params), timeout=60)
+    def request(self, method, params=None, *, after_send=None):
+        request_id = self.s.send(method, params)
+        if after_send is not None:
+            after_send()
+        return self.s.result(request_id, timeout=60)
 
     def snapshot(self, result=None, diagnostics=None, complete=False):
         """The current project snapshot, checked; with {complete}, it must be complete."""
@@ -764,11 +769,16 @@ class Block:
             self.sampler.mark("warmup" if iteration < self.args.warmups else scenario)
 
     def measure(self, scenario, iteration, action, validate):
-        self.mark(scenario, iteration)
-        offset = os.fstat(self.s.err.fileno()).st_size
-        start = time.perf_counter_ns()
-        result = action()
-        elapsed = (time.perf_counter_ns() - start) / 1e6
+        try:
+            self.mark(scenario, iteration)
+            offset = os.fstat(self.s.err.fileno()).st_size
+            start = time.perf_counter_ns()
+            result = action()
+            elapsed = (time.perf_counter_ns() - start) / 1e6
+        finally:
+            if scenario == "references_after_edit" and self.sampler:
+                self.sampler.sample()
+                self.sampler.mark("session")
         end = (os.fstat(self.s.err.fileno()).st_size
                if scenario in ("syntax_diagnostic", "semantic_diagnostic") else None)
         validate(result)  # Do not publish a fast sample for a failed/fallback answer.
@@ -1415,6 +1425,28 @@ class Block:
                     self.restore()  # A definition reply drains the restore's analysis without sleeps.
                     self.measure(kind + "_diagnostic", i, lambda: self.diagnostic(kind),
                                  lambda r: self.validate_diagnostic(kind, r))
+            if self.sampler:
+                self.sampler.sample()
+                self.sampler.mark("session")
+            for i in range(count):
+                # The restore's definition waits for the edit's automatic analysis,
+                # which a build with partial analyses makes partial; references then
+                # needs a complete one (ADR-0021, section 8).
+                restore_started = time.monotonic()
+                self.restore()
+                complete = self.snapshot_complete(self.snapshot())
+
+                def check_send_deadline():
+                    delay_ms = (time.monotonic() - restore_started) * 1000
+                    check(delay_ms < REFERENCES_AFTER_EDIT_LIMIT_MS,
+                          ("references_after_edit", i, "edit-to-request delay reached its limit (ms)",
+                           round(delay_ms, 1), REFERENCES_AFTER_EDIT_LIMIT_MS))
+
+                self.measure("references_after_edit", i,
+                             lambda: self.request("textDocument/references", {**self.query, **references},
+                                                  after_send=check_send_deadline),
+                             self.validate_references)
+                self.row["samples"][-1]["complete_before"] = complete
             self.restore()
             if self.args.error_result and self.row["project"] == "aeneas":
                 # Reproduce #240's diagnostic-bearing RESULT growth cliff.
@@ -1680,6 +1712,17 @@ def main():
                                   ("missing/duplicate transaction probes", block["build"], block["project"], scenario, role, measured[role]))
                         check(probed or not set(measured["worker"]) & set(PARSE_WORK_METRICS), (scenario, "partial parse-work probes"))
                         check("worker_start_us" not in measured["server"], (scenario, "unexpected worker replacement/start"))
+                    elif scenario == "references_after_edit" and not sample["complete_before"]:
+                        # The restore left a partial snapshot: exactly one automatic
+                        # analysis transaction, and a complete one.
+                        required = {"worker": worker_metrics,
+                                    "server": server_metrics | {"capture_us", "snapshot_bytes", "snapshot_complete"}}
+                        for role in ("worker", "server"):
+                            check(all(measured[role].count(metric) == 1 for metric in required[role]),
+                                  ("missing/duplicate transaction probes", block["build"], block["project"], scenario, role, measured[role]))
+                        flags = [p["value"] for p in sample["probes"] if p["metric"] == "snapshot_complete"]
+                        check(flags == [1], (scenario, block["build"], "the analysis wasn't complete", flags))
+                        check("worker_start_us" not in measured["server"], (scenario, "unexpected worker replacement/start"))
                     elif scenario in ("fresh_analysis", "reused_analysis", "completion_miss", "rename", "semantic_diagnostic", "error_analysis", "refresh_analysis"):
                         for role, required in (("worker", worker_metrics), ("server", server_metrics)):
                             check(all(measured[role].count(metric) == 1 for metric in required),
@@ -1689,6 +1732,8 @@ def main():
                         started = "worker_start_us" in measured["server"]
                         check(started == (scenario == "fresh_analysis"), (scenario, "unexpected worker replacement/start"))
                     else:
+                        # Also references_after_edit after a complete snapshot: a build
+                        # without partial analyses, or one whose analysis selected every file.
                         # An edit's synchronous parser diagnostics are the server's own parse.
                         measured["server"] = [m for m in measured["server"] if m != "parser_diagnostics_us"]
                         check(not any(measured.values()), (scenario, "unexpected analysis on cached/syntax path", dict(measured)))

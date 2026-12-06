@@ -186,6 +186,7 @@ severity, URI, and edited version.
 | `completion_hit` | Immediately repeat the identical completion at the same position and version. |
 | `syntax_diagnostic` | Full-text `didChange` appending `def benchBroken = ;` to a nonempty `publishDiagnostics` for that version. Only the edited file's parser runs on this path. |
 | `semantic_diagnostic` | Full-text `didChange` appending an unresolved global to its nonempty diagnostic publication, including the 200 ms debounce and the project's automatic analysis. With partial analyses ([ADR-0021](decisions/0021-partial-analysis-snapshots.md)), that analysis collects occurrences for the open query document only. |
+| `references_after_edit` | After the restore, which edits the query document and waits for that edit's automatic analysis, `references` at once, to its decoded reply. With partial analyses, the request waits for one complete analysis; see [Complete snapshots](#complete-snapshots). |
 
 Before each error edit, an untimed restore sends the original text, awaits a
 successful definition reply, and checks its version. That reply drains the
@@ -245,6 +246,32 @@ builds that emit only `snapshot_bytes`, and summaries leave a null out. Generic
 probe summaries omit `snapshot_complete`. A build that emits it must emit it
 beside each `snapshot_bytes` in the session trace.
 `--require-probes` still checks the other probes on older builds.
+
+`references_after_edit` measures the first every-file request after an edit.
+Each operation starts with a restore, which edits the query document, waits for
+the edit's automatic analysis with a definition request, and inspects the
+snapshot. After the restore, the benchmark sends a second, untimed
+`virgil-lsp/snapshot` request, then times `references` at once, before the idle
+completion of ADR-0021's section 5 could run. The run fails if 1,500 ms or more
+pass from the start of the restore until the client flushes the timed request,
+including the second snapshot inspection. This leaves a margin before the
+2,000 ms idle period that the edit starts. The sample's `complete_before` field
+records whether the second reply reported a complete snapshot. As in the
+navigation inspection, a missing member counts as complete only on a build
+known to predate version 19.
+With `--require-probes`, a sample whose snapshot was partial must
+show exactly one worker transaction, an automatic
+analysis whose `snapshot_complete` is 1, with no worker start. A sample whose
+snapshot was complete must show no transaction. This covers a build that
+predates version 19, a build with partial analyses off, and a project whose
+every file is open, where the automatic analysis selects every file and is
+complete. The scenario runs in every block, after `semantic_diagnostic`, and its
+`latency_ms` is summarized and compared like the other latency scenarios'.
+The [reference baseline](#reference-baseline) table and the
+[resource checks](#resource-checks) don't list it yet. Partial analyses are
+on by default since [#686](https://github.com/SaltedTan/virgil-language-server/pull/686),
+so until the policy lists the scenario, the resource checks warn about its
+unreviewed worker transactions.
 
 ### Error-result regression
 
@@ -598,9 +625,11 @@ starting a process, about 33 µs per pass on the reference host, and that time
 falls inside any timed interval that a pass overlaps. Each observed PID keeps its
 own largest sampled RSS (`max_rss_bytes`) and OS high-water mark (`hwm_bytes`,
 Linux `VmHWM`), overall and for each phase, also after a worker is replaced.
-Phases are scenario names, and warmups share the `warmup` phase. The high-water
-mark covers the process's life up to the phase's last sample. The summary rows
-`server.max_rss_bytes`, `worker.max_rss_bytes`, `server.hwm_bytes`, and
+Phases are scenario names, and warmups share the `warmup` phase.
+For `references_after_edit`, the sampler takes a reading at each reply under
+the active phase, then returns to `session` for restores and error-result setup.
+The high-water mark covers the process's life up to the phase's last sample.
+The summary rows `server.max_rss_bytes`, `worker.max_rss_bytes`, `server.hwm_bytes`, and
 `worker.hwm_bytes` hold one value per PID and measured phase, so the
 error-result workload has its own `error_analysis` rows.
 

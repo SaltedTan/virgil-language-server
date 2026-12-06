@@ -109,6 +109,71 @@ class ValidationTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.block.definition(result)
 
+    def test_references_after_edit_rejects_late_requests(self):
+        args, (exe,) = bench.parse_args(["--smoke", "--cpu", "none"])
+        for restore_seconds, snapshot_seconds, send_seconds, rejected_ms in (
+                (1.25, 0, 0, None),
+                (2.25, 0, 0, 2250.0),
+                (1.25, 0.125, 0, 1500.0),
+                (1.49, 0, 0.03, 1520.0)):
+            row = {"build": 0, "project": "small", "samples": [], "processes": []}
+            block = bench.Block(exe, self.project, args, row)
+            now = 0.0
+            references_sent = []
+            references_awaited = []
+
+            def send(method, params=None, request=True):
+                nonlocal now
+                if request and method == "textDocument/references" and block.version > 1:
+                    now += send_seconds
+                    references_sent.append(params)
+                return method
+
+            def result(method, timeout):
+                nonlocal now
+                if method == "textDocument/definition" and block.version > 1:
+                    now += restore_seconds
+                if method == "textDocument/references":
+                    if block.version > 1:
+                        references_awaited.append(method)
+                        now += 2.25
+                    return list(map(bench.location, self.project["references"]))
+                if method == "textDocument/hover":
+                    return {"contents": {"kind": "plaintext", "value": self.project["hover_prefix"]},
+                            "range": self.project["query"]["range"]}
+                if method == "textDocument/prepareRename":
+                    return {"placeholder": self.project["query"]["token"], "range": self.project["query"]["range"]}
+
+            def snapshot(**kwargs):
+                nonlocal now
+                if block.version > 1:
+                    now += snapshot_seconds
+                return {"complete": True}
+
+            with self.subTest(restore_seconds=restore_seconds, snapshot_seconds=snapshot_seconds,
+                              send_seconds=send_seconds), \
+                    tempfile.TemporaryFile(dir=ROOT) as log, \
+                    mock.patch.object(bench, "Session", return_value=mock.Mock(
+                        err=log, proc=mock.Mock(pid=25), send=send, result=result)), \
+                    mock.patch.object(bench, "resources", return_value={}), \
+                    mock.patch.object(bench.time, "monotonic", side_effect=lambda: now), \
+                    mock.patch.multiple(block, initialize=mock.DEFAULT, analysis=mock.DEFAULT, definition=mock.DEFAULT,
+                                        validate_rename=mock.DEFAULT, validate_completion=mock.DEFAULT,
+                                        validate_diagnostic=mock.DEFAULT, diagnostic=mock.DEFAULT, snapshot=snapshot):
+                if rejected_ms is None:
+                    block.run()
+                    self.assertEqual(references_awaited, ["textDocument/references"])
+                    self.assertEqual([sample["complete_before"] for sample in row["samples"]
+                                      if sample["scenario"] == "references_after_edit"], [True])
+                else:
+                    with self.assertRaisesRegex(AssertionError, "edit-to-request delay") as raised:
+                        block.run()
+                    scenario, iteration, _, delay, limit = raised.exception.args[0]
+                    self.assertEqual((scenario, iteration, delay, limit), ("references_after_edit", 0, rejected_ms, 1500))
+                    self.assertEqual(references_awaited, [])
+                    self.assertFalse(any(sample["scenario"] == "references_after_edit" for sample in row["samples"]))
+                self.assertEqual(len(references_sent), 1)
+
     def test_completion_rejects_fast_keyword_fallback_and_wrong_detail(self):
         item = {"label": self.project["completion_label"], "kind": 6,
                 "detail": self.project["hover_prefix"]}
@@ -811,12 +876,131 @@ class SummaryTest(unittest.TestCase):
                 self.assertEqual([syntax["complete_analyses"], semantic["complete_analyses"]], [1, 1])
                 self.assertNotIn("_snapshot_generations", semantic)
 
+    def test_references_after_edit_needs_one_complete_analysis_only_after_a_partial_snapshot(self):
+        pinned = json.loads(bench.corpus.MANIFEST.read_text())
+        argv = ["bench-lsp.py", "--require-probes", "--cpu", "none", "--project", "small",
+                "--blocks", "1", "--operations", "1", "--warmups", "0"]
+        worker = ("parse_us", "verify_us", "collect_us", "query_us", "request_decode_us", "result_encode_us",
+                  "gc_count", "allocated_bytes", "heap_after_handle_bytes", "live_after_gc_bytes", "force_gc_us",
+                  "result_bytes")
+        server = ("capture_us", "prepare_us", "request_encode_us", "result_decode_us", "roundtrip_us", "gc_count",
+                  "allocated_bytes", "snapshot_bytes", "complete_us")
+
+        def analysis(complete=1, omit=None):
+            return ("".join(f"BENCH worker 3 {metric} 1\n" for metric in worker if metric != omit) +
+                    "".join(f"BENCH server 7 {metric} 1\n" for metric in server if metric != omit) +
+                    ("" if omit == "snapshot_complete" else f"BENCH server 7 snapshot_complete {complete}\n"))
+
+        def capture(complete_before, trace):
+            sample = {"scenario": "references_after_edit", "iteration": 0, "warmup": False, "latency_ms": 5.0,
+                      "complete_before": complete_before, "probes": bench.probes(trace)}
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "binary_info", return_value={}), \
+                    mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
+                    mock.patch.object(bench.corpus, "generate", return_value=pinned), \
+                    mock.patch.object(bench.Block, "run", lambda block: block.row["samples"].append(sample)), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()) as stderr:
+                bench.main()
+            return json.loads(stdout.getvalue()), stderr.getvalue()
+
+        result, stderr = capture(False, analysis())
+        self.assertIn("references_after_edit: median 5.000 ms", stderr)
+        # The flag is a raw probe: it has no summary row of its own.
+        metrics = {row["metric"] for row in result["summary"]}
+        self.assertIn("server.snapshot_bytes", metrics)
+        self.assertNotIn("server.snapshot_complete", metrics)
+        # After a complete snapshot, which a build before selections always has: no transaction.
+        result, _ = capture(True, "")
+        self.assertEqual([row["metric"] for row in result["summary"]], ["latency_ms"])
+        for complete_before, trace, problem in (
+                (True, analysis(), "unexpected analysis"),
+                (False, "", "missing/duplicate transaction probes"),
+                (False, analysis() + analysis(), "missing/duplicate transaction probes"),
+                (False, analysis(omit="roundtrip_us"), "missing/duplicate transaction probes"),
+                (False, analysis(omit="snapshot_complete"), "missing/duplicate transaction probes"),
+                (False, analysis(complete=0), "wasn't complete"),
+                (False, analysis() + "BENCH server 7 worker_start_us 1\n", "worker replacement")):
+            with self.subTest(complete_before=complete_before, problem=problem), \
+                    self.assertRaisesRegex(AssertionError, problem):
+                capture(complete_before, trace)
+
 
 class ResourceTest(unittest.TestCase):
     def sampler(self, *passes):
         reads = list(passes)
         clock = iter(range(100))
         return bench.ResourceSampler(1, read=lambda: reads.pop(0), clock=lambda: next(clock))
+
+    def test_diagnostic_and_references_memory_between_polls(self):
+        project = json.loads(bench.corpus.MANIFEST.read_text())["projects"]["small"]
+        args, (exe,) = bench.parse_args(["--error-result", "--project", "aeneas", "--cpu", "none",
+                                       "--warmups", "1", "--operations", "2"])
+        row = {"build": 0, "project": "aeneas", "samples": [], "processes": []}
+        block = bench.Block(exe, project, args, row)
+        diagnostic_restores = 2 * (args.warmups + args.operations)
+        restores = 0
+        rss = hwm = 10
+
+        def observe(value):
+            nonlocal rss, hwm
+            rss, hwm = value, max(hwm, value)
+            block.sampler.sample()
+            rss = 10
+
+        def restore():
+            nonlocal restores
+            restores += 1
+            if restores > diagnostic_restores:
+                observe(200)
+
+        def snapshot(**kwargs):
+            if restores > diagnostic_restores:
+                observe(250)
+            return {"complete": restores <= diagnostic_restores, "generation": 1}
+
+        def result(method, timeout):
+            nonlocal rss, hwm
+            if method == "textDocument/references":
+                iteration = restores - diagnostic_restores - 1
+                if iteration >= 0:
+                    rss = (50, 100, 300)[iteration]
+                    hwm = max(hwm, rss)
+                return list(map(bench.location, project["references"]))
+            if method == "textDocument/hover":
+                return {"contents": {"kind": "plaintext", "value": project["hover_prefix"]},
+                        "range": project["query"]["range"]}
+            if method == "textDocument/prepareRename":
+                return {"placeholder": project["query"]["token"], "range": project["query"]["range"]}
+
+        def diagnostic(kind, extra=""):
+            nonlocal rss, hwm
+            if extra:
+                observe(400)
+            elif kind == "semantic" and restores == diagnostic_restores:
+                rss = 150
+                hwm = max(hwm, rss)
+
+        with tempfile.TemporaryFile(dir=ROOT) as log, \
+                mock.patch.object(bench, "Session", return_value=mock.Mock(
+                    err=log, proc=mock.Mock(pid=25), send=lambda method, *args, **kwargs: method, result=result)), \
+                mock.patch.object(bench, "process_tree", side_effect=lambda pid: {26: ("worker", rss, hwm)}), \
+                mock.patch.object(bench.ResourceSampler, "start", autospec=True, side_effect=lambda sampler: sampler), \
+                mock.patch.multiple(block, initialize=mock.DEFAULT, analysis=mock.DEFAULT, definition=mock.DEFAULT,
+                                    validate_rename=mock.DEFAULT, validate_completion=mock.DEFAULT,
+                                    validate_diagnostic=mock.DEFAULT, restore=restore, diagnostic=diagnostic,
+                                    snapshot=snapshot):
+            block.run()
+
+        summary = {(entry["scenario"], entry["metric"]): entry["max"] for entry in bench.summaries([row])}
+        self.assertEqual(summary["semantic_diagnostic", "worker.hwm_bytes"], 150)
+        self.assertEqual(summary["references_after_edit", "worker.max_rss_bytes"], 300)
+        self.assertEqual(summary["references_after_edit", "worker.hwm_bytes"], 300)
+        worker, = row["processes"][-1]["resource_summary"]["processes"]
+        peaks = {phase: values["max_rss_bytes"] for phase, values in worker["phases"].items()}
+        self.assertEqual(peaks["session"], 400)
+        self.assertEqual(peaks["semantic_diagnostic"], 150)
+        self.assertEqual(peaks["warmup"], 50)
+        self.assertEqual(worker["phases"]["references_after_edit"]["samples"], 2 * args.operations)
+        self.assertEqual(peaks["error_analysis"], 10)
 
     def test_replacement_keeps_each_pid_and_never_sums_separate_maxima(self):
         sampler = self.sampler({1: ("server", 30, 31), 2: ("worker", 200, 210)},
