@@ -45,11 +45,13 @@ class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 		if (!JsonValue.String.?(query) || JsonValue.String.!(query).v == null) {
 			return (true, JsonRpcReply.Error(JsonRpcError.new(JsonRpcErrorCode.INVALID_PARAMS, "workspace/symbol params require a query string")));
 		}
-		var q = LspWorkspaceSymbolQuery.new(this, JsonValue.String.!(query).v);
+		var text = JsonValue.String.!(query).v;
 		// A longer query is answered at once, so that waiting requests hold
 		// at most MAX_DEFERRED_QUERY_BYTES each.
-		if (requests.submitSearch(request, q.reply, q.query.length <= MAX_DEFERRED_QUERY_BYTES)) return (false, q.NONE);
-		return (true, search(q.query));
+		if (requests.submitSearch(request, text, search, text.length <= MAX_DEFERRED_QUERY_BYTES)) {
+			return (false, JsonRpcReply.Result(JsonValue.Null));
+		}
+		return (true, search(text));
 	}
 	// The reply to a request for {query}, from the snapshots that the loaded
 	// contexts hold now.
@@ -131,17 +133,6 @@ class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 		obj["line"] = JsonValue.Int(p.line);
 		obj["character"] = JsonValue.Int(p.character);
 		return JsonValue.JObject(obj);
-	}
-}
-
-// A deferred workspace/symbol request for {query}. Once the analyses it waits
-// for have ended, it is answered from the complete snapshots then held. So is
-// one that loses its slot to the bound on waiting requests
-// (LspSnapshotRequests.overflow), with the same per-file freshness check.
-class LspWorkspaceSymbolQuery(owner: LspWorkspaceSymbols, query: string) {
-	def NONE = JsonRpcReply.Result(JsonValue.Null);
-	def reply() -> JsonRpcReply {
-		return owner.search(query);
 	}
 }
 

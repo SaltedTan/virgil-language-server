@@ -2280,6 +2280,9 @@ def failedCompletionWorkspaceSymbols(t: Tester, s: CompletionFailureSession, com
 	var after = s.symbols("Square");
 	t.assertz(true, s.immediate);
 	noSymbols(t, s, after, "a request after the recovery");
+	var open = s.symbols("Shape");
+	t.assertz(true, s.immediate);
+	noSymbols(t, s, open, "a declaration in the open file after recovery");
 	t.assertz(false, s.server.analyzing());
 	t.asserti(before + 2, s.analyses());
 	t.assertz(true, latched(s));

@@ -271,6 +271,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			var r = arrivals[i];
 			if (r.answered) continue;
 			r.answered = true;
+			r.search = null;
 			cancelled.put(r);
 		}
 		arrivals.clear();
@@ -399,19 +400,19 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	}
 	// Defers {request}, which names no document, until the complete
 	// analyses that whenComplete returns have ended, and then answers it once
-	// with {search}. Returns false if {canWait} is false, there are no analyses
-	// to wait for, or all have ended, so the caller answers it at once. While
-	// it waits, it takes one of the MAX_WAITING slots. If it loses that slot,
-	// it is answered with {search} at once; cancelling it or closing answers
-	// it with RequestCancelled.
-	def submitSearch(request: JsonRpcMessage.Request, search: void -> JsonRpcReply, canWait: bool) -> bool {
+	// with {search} of {query}. Returns false if {canWait} is false, there are
+	// no analyses to wait for, or all have ended, so the caller answers it at
+	// once. While it waits, it takes one of the MAX_WAITING slots. If it loses
+	// that slot, it is answered with {search} at once; cancelling it or closing
+	// answers it with RequestCancelled.
+	def submitSearch(request: JsonRpcMessage.Request, query: string, search: string -> JsonRpcReply, canWait: bool) -> bool {
 		if (whenComplete == null) return false;
 		var listeners = whenComplete(newWaiters, canWait), pending = 0;
 		for (waiters in listeners) { if (waiters != null && !waiters.fired) pending++; }
 		if (pending == 0) return false;
 		var evicted = if(waitingCount >= MAX_WAITING, takeOldest());
 		var r = LspSnapshotRequest.new(null, null, null, request.id, null, 0, 0, null, null);
-		r.search = search;
+		r.search = fun () => search(query);
 		r.pending = pending;
 		for (waiters in listeners) {
 			if (waiters == null || waiters.fired) continue;

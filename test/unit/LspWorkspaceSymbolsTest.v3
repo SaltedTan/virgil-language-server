@@ -1173,6 +1173,7 @@ def test_partial_long_query(t: Tester) {
 	t.assertz(true, s.immediate);
 	t.asserti(1, s.replyCount(long));
 	t.asserti(0, s.symbols(long).length);
+	t.assertz(false, s.server.analyzing());
 	var short = s.request(shortQuery);
 	t.assertz(false, s.immediate);
 	t.asserti(0, s.replyCount(short));
