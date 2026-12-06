@@ -189,11 +189,6 @@ class LspServer {
 		reparseDocuments();
 		if (dispatcher.pending.count() > 0) dispatcher.pending.expire(System.ticksMs(), REQUEST_TIMEOUT);
 	}
-	// Makes automatic analyses partial (LspSemanticDiagnostics.partialAnalyses),
-	// for tests.
-	def partialAnalyses(on: bool) {
-		if (semanticDiagnostics != null) semanticDiagnostics.partialAnalyses = on;
-	}
 	// Sets the idle period after which a partial snapshot is completed
 	// (LspSemanticDiagnostics.idleCompletionMs), in milliseconds; 0 turns idle
 	// completion off. For --idle-completion-ms and tests.

@@ -415,7 +415,10 @@ def inheritance_cycles(exe, work):
         args = ["-lang:open-types"] if index == 2 else []
         (root / ".virgil-lsp.json").write_text(json.dumps({"version": 1, "projects": [
             {"name": "cycle", "sources": ["Cycle.v3", "Other.v3"], "compilerArgs": args}]}))
-        s = Session(exe)
+        # Idle completion off: closed Cycle.v3 leaves the snapshot partial,
+        # and the development request below is refused while an idle
+        # completion runs.
+        s = Session(exe, "--idle-completion-ms=0")
         try:
             s.result(s.send("initialize", {"rootUri": root.as_uri()}))
             s.send("textDocument/didOpen", {"textDocument": {

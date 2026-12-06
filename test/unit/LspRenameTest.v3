@@ -305,6 +305,22 @@ class RenameTestSession {
 		t.assert(handled == null, "replies use the sink");
 		return id;
 	}
+	// Waits for a complete analysis of {name}'s project, whose open documents'
+	// analysis is partial, without its closed files' occurrences: a
+	// prepareRename request, which reads every file, waits for one, and its
+	// reply is dropped. A rename then finds a complete snapshot and starts
+	// its preflight at once.
+	def completeAnalysis(t: Tester, name: string) {
+		var ctx = server.projects.forDocument(uri(name)).active;
+		t.assert(ctx.snapshot != null && !ctx.snapshot.complete, "the open documents' analysis is partial");
+		var id = send(t, "textDocument/prepareRename", params(name, 0, 0));
+		t.assert(reply(id) == null, "prepareRename waits for a complete analysis");
+		settle();
+		t.assert(ctx.snapshot != null && ctx.snapshot.complete, "a complete analysis");
+		var k = 0;
+		for (i < replies.length) if (replies[i]["id"] != JsonValue.Int(id)) replies[k++] = replies[i];
+		replies.length = k;
+	}
 	// Sends a rename request, without waiting for its preflight.
 	def rename(t: Tester, name: string, line: int, character: int, newName: string) -> int {
 		var p = params(name, line, character);
@@ -448,6 +464,7 @@ def kindsSessionOn(worker: string, t: Tester) -> RenameTestSession {
 	s.change("Kinds.v3", 2, KINDS);
 	s.open("Open.v3", 1, OPEN);
 	s.settle();
+	s.completeAnalysis(t, "Kinds.v3");
 	return s;
 }
 // Renames {oldName} at {skip} bytes into {needle} in {name} to {newName},

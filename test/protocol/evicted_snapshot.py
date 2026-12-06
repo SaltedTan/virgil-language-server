@@ -28,7 +28,11 @@ afterwards.
 Automatic analyses have no completion signal, so the script waits until the
 latest snapshot's generation (virgil-lsp/snapshot) has not changed for
 QUIET seconds (default 4, or the EVICTED_SNAPSHOT_QUIET environment variable).
-Every receive has a deadline. It prints each step's observations as JSON lines
+The open documents' analyses are partial, and each partial snapshot gets one
+idle completion 2 seconds after the change that scheduled it, so the quiet
+period follows those, including one that a request rearms by rebuilding an
+evicted project's partial snapshot; a project left evicted does no further
+work. Every receive has a deadline. It prints each step's observations as JSON lines
 and exits nonzero, with the transcript tail and the server's stderr, if a check
 fails.
 """

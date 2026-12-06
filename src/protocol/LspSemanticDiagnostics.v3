@@ -52,11 +52,6 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// The idle period in use: IDLE_COMPLETION_MS unless a test or the
 	// --idle-completion-ms option sets it, and 0 for no idle completion.
 	var idleCompletionMs = LspSemanticTiming.IDLE_COMPLETION_MS;
-	// Makes an automatic analysis that no request needs to be complete
-	// partial: it collects occurrences only for the open documents of its
-	// context (ADR-0021). Off until requests that read every file can wait for
-	// a complete snapshot everywhere; tests turn it on.
-	var partialAnalyses = false;
 	var warn: string -> void;
 	var info: string -> void;
 	var development: LspDevelopmentAnalysis;
@@ -67,7 +62,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	private var waiting = Vector<LspSemanticWait>.new();
 	// The contexts whose partial snapshot, which an automatic analysis
 	// installed, has not started an idle completion, so that each partial
-	// snapshot starts at most one. With partial analyses off it stays empty.
+	// snapshot starts at most one.
 	private var idle = Vector<ProjectContext>.new();
 	// The jobs waiting for the supervisor, first come first, and the one it
 	// runs. Each owner keeps at most one waiting: a rename has one pending
@@ -190,9 +185,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// rather than joining it; with nothing waiting or running, it schedules an
 	// urgent complete analysis if the context's snapshot is current and
 	// partial; and its demand analysis is complete. Otherwise a demand
-	// analysis is partial if partial analyses are on (partialAnalyses). Its
-	// caller refuses a request that needs a complete analysis while the
-	// context's completion failure is latched (ProjectContext.completionFailure).
+	// analysis is partial, as any automatic analysis that no request needs
+	// complete is: it collects occurrences only for the open documents of its
+	// context (ADR-0021). Its caller refuses a request that needs a complete
+	// analysis while the context's completion failure is latched
+	// (ProjectContext.completionFailure).
 	// The listener of a completion that fails gets its reason (LspSnapshotWaiters.failure).
 	// Starting any automatic analysis of the context clears the eviction, so a
 	// demand analysis that fails is not repeated until an event schedules the
@@ -222,13 +219,12 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// partial, current or stale, or that has an analysis waiting or running,
 	// whatever snapshot it holds; or no listener if no context is either. A
 	// pending analysis can install a partial snapshot where the context held a
-	// complete one or admission freed it. With partial analyses off, no
-	// snapshot or analysis is partial, and no context is chosen. Each is
-	// routed as whenAnalyzed routes a request that needs a complete analysis,
-	// except that a stale partial snapshot with nothing waiting or running
-	// gets an urgent complete analysis too. A context whose completion
-	// failure is latched (ProjectContext.completionFailure) is not chosen:
-	// that failure counts as the request's failed completion, so the context
+	// complete one or admission freed it. Each is routed as whenAnalyzed
+	// routes a request that needs a complete analysis, except that a stale
+	// partial snapshot with nothing waiting or running gets an urgent
+	// complete analysis too. A context whose completion failure is latched
+	// (ProjectContext.completionFailure) is not chosen: that failure counts
+	// as the request's failed completion, so the context
 	// gets no other complete analysis, and the request waits neither for it
 	// nor for its partial recovery. Every wait is registered before
 	// the next analysis starts, so that admission for one of these contexts
@@ -236,10 +232,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// makes a listener for each context; whenAnalyzed describes how a
 	// listener is kept and notified.
 	def whenComplete(candidate: void -> LspSnapshotWaiters, canWait: bool) -> Array<LspSnapshotWaiters> {
-		// With partial analyses off, nothing is selected, and the request
-		// leaves configuration changes to the next poll, which applies them
-		// after its reply.
-		if (closed || !partialAnalyses) return NO_LISTENERS;
+		if (closed) return NO_LISTENERS;
 		reconcile();
 		if (!canWait) return NO_LISTENERS;
 		var selected = Vector<ProjectContext>.new();
@@ -438,9 +431,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		for (i = kept; i < idle.length; i++) idle[i] = null;
 		idle.length = kept;
 	}
-	// Starts an analysis of {ctx}, partial if partial analyses are on unless
-	// it must be {complete}. Failure to form a source URI or capture the
-	// inputs follows the ordinary failure path because a partial analysis
+	// Starts an analysis of {ctx}, partial unless it must be {complete}, or
+	// every distinct path is open. Failure to form a source URI or capture
+	// the inputs follows the ordinary failure path because a partial analysis
 	// would fail the same way. After capture, returns the reason if a
 	// completion ({completes}) failed to start, or null.
 	private def start(ctx: ProjectContext, complete: bool) -> string {
@@ -455,7 +448,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		var captured = LspAnalysisCapture.capture(store, keys, true);
 		if (captured.1 != null) return failed(ctx, captured.1, false);
 		var inputs = captured.0;
-		var open = if(partialAnalyses, openSources(inputs));
+		var open = openSources(inputs);
 		var selection = if(!complete, open), completion = completes(open, selection);
 		if (parser != null) {
 			var reason = inputs.substitute(store, ctx, projects.parseableText, parser);
@@ -473,9 +466,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		}
 		return null;
 	}
-	// Whether an analysis with {selection}, where partial analyses select
-	// {open} (openSources, or null when they are off or select every distinct
-	// path), is a completion: a complete analysis of a context whose open
+	// Whether an analysis with {selection}, where a partial analysis selects
+	// {open} (openSources, or null when that is every distinct path), is a
+	// completion: a complete analysis of a context whose open
 	// documents cover fewer than its distinct paths. Only a completion's
 	// failure can be latched and schedule a partial recovery (ADR-0021,
 	// section 7). Requests that waited for it and needed completeness can

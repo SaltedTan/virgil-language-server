@@ -81,6 +81,9 @@ class WorkspaceSymbolTestSession {
 	var nextId = 100;
 	// The text of one/One.v3.
 	var one: string;
+	// The replies that the server sent through its sink, for requests that
+	// waited.
+	def replies = Vector<HashMap<string, JsonValue>>.new();
 
 	new(t: Tester, one) {
 		base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", "workspace-symbols"));
@@ -93,7 +96,12 @@ class WorkspaceSymbolTestSession {
 		var params = Strings.newMap<JsonValue>();
 		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
 		params["capabilities"] = JsonRpcJsonParser.new(CAPABILITIES).parseDocument();
+		server.sendNotification = receive;
 		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+	}
+	def receive(bytes: Array<byte>) {
+		var msg = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
+		if (msg.has("id") && !msg.has("method")) replies.put(msg);
 	}
 	def path(name: string) -> string { return ProjectFiles.join(base, name); }
 	def uri(name: string) -> string { return ProjectFiles.uri(path(name)); }
@@ -143,10 +151,22 @@ class WorkspaceSymbolTestSession {
 		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
 	}
 	// Opens the sources of both projects, which analyzes both, and settles.
-	def openAll() {
+	// Those analyses are partial, without the closed shared/ and lib/ files,
+	// so a first request waits for a complete analysis of each project; its
+	// reply is dropped. Later requests find complete snapshots.
+	def openAll(t: Tester) {
 		open("one/One.v3", 1, one);
 		open("two/Two.v3", 1, TWO);
 		settle();
+		for (name in ["one/One.v3", "two/Two.v3"]) {
+			var snapshot = context(name).snapshot;
+			t.assert(snapshot != null && !snapshot.complete, "the open documents' analyses are partial");
+		}
+		request(t, "{\"query\":\"\"}", true);
+		for (name in ["one/One.v3", "two/Two.v3"]) {
+			var snapshot = context(name).snapshot;
+			t.assert(snapshot != null && snapshot.complete, "a complete analysis of each project");
+		}
 	}
 	// Polls until no analysis runs or waits, including the debounce interval.
 	def settle() {
@@ -158,19 +178,35 @@ class WorkspaceSymbolTestSession {
 		HostOs.poll(fds, count, server.pollTimeout());
 		server.onPoll();
 	}
-	// The reply to a workspace/symbol request with {params}, which handle()
-	// must return at once.
-	def request(t: Tester, params: string) -> HashMap<string, JsonValue> {
-		var payload = Strings.format2("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"workspace/symbol\",\"params\":%s}", nextId++, params);
+	// The reply to a workspace/symbol request with {params}. If {waits}, the
+	// request must wait for complete analyses, and the reply arrives once no
+	// analysis runs or waits; otherwise handle() must return it at once.
+	def request(t: Tester, params: string, waits: bool) -> HashMap<string, JsonValue> {
+		var id = nextId++;
+		var payload = Strings.format2("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"workspace/symbol\",\"params\":%s}", id, params);
 		var reply = server.handle(payload);
-		t.assert(reply != null, "the request was answered at once");
-		if (reply == null) return null;
-		return JsonValue.JObject.!(JsonRpcJsonParser.new(reply).parseDocument()).v;
+		if (!waits) {
+			t.assert(reply != null, "the request was answered at once");
+			if (reply == null) return null;
+			return JsonValue.JObject.!(JsonRpcJsonParser.new(reply).parseDocument()).v;
+		}
+		t.assert(reply == null, "the request waits for complete analyses");
+		settle();
+		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
+		t.fail("the request was answered once the analyses ended");
+		return null;
 	}
 	// Each symbol that {query} returns, as "name kind path line:character-line:character",
-	// with the path relative to the fixture.
+	// with the path relative to the fixture, answered at once.
 	def symbols(t: Tester, query: string) -> Array<string> {
-		var list = reply(t, query), result = Array<string>.new(list.length);
+		return listed(t, query, false);
+	}
+	// As symbols, for a request that waits for complete analyses.
+	def symbolsAfterWait(t: Tester, query: string) -> Array<string> {
+		return listed(t, query, true);
+	}
+	def listed(t: Tester, query: string, waits: bool) -> Array<string> {
+		var list = reply(t, query, waits), result = Array<string>.new(list.length);
 		var prefix = Strings.format1("%s/", ProjectFiles.uri(base));
 		for (i < list.length) {
 			var v = list[i], location = member(v, "location"), range = member(location, "range");
@@ -187,7 +223,10 @@ class WorkspaceSymbolTestSession {
 	// Each symbol that {query} returns, as "name container", with "-" for a
 	// symbol that has no containerName.
 	def containers(t: Tester, query: string) -> Array<string> {
-		var list = reply(t, query), result = Array<string>.new(list.length);
+		return containersOf(t, query, false);
+	}
+	def containersOf(t: Tester, query: string, waits: bool) -> Array<string> {
+		var list = reply(t, query, waits), result = Array<string>.new(list.length);
 		for (i < list.length) {
 			var v = list[i], name = stringAt(v, "name");
 			if (!JsonValue.JObject.?(v) || !JsonValue.JObject.!(v).v.has("containerName")) {
@@ -200,11 +239,11 @@ class WorkspaceSymbolTestSession {
 		}
 		return result;
 	}
-	// The SymbolInformation[] that {query} returns.
-	def reply(t: Tester, query: string) -> Array<JsonValue> {
+	// The SymbolInformation[] that {query} returns, after waiting if {waits}.
+	def reply(t: Tester, query: string, waits: bool) -> Array<JsonValue> {
 		var params = Strings.newMap<JsonValue>();
 		params["query"] = JsonValue.String(query);
-		var r = request(t, JsonRpcJson.render(StringBuilder.new(), JsonValue.JObject(params)).toString());
+		var r = request(t, JsonRpcJson.render(StringBuilder.new(), JsonValue.JObject(params)).toString(), waits);
 		if (r == null) return [];
 		t.assert(r.has("result") && JsonValue.JArray.?(r["result"]), "a SymbolInformation[]");
 		if (!r.has("result") || !JsonValue.JArray.?(r["result"])) return [];
@@ -250,7 +289,7 @@ def names(lines: Array<string>) -> Array<string> {
 }
 def session(t: Tester) -> WorkspaceSymbolTestSession {
 	var s = WorkspaceSymbolTestSession.new(t, ONE);
-	s.openAll();
+	s.openAll(t);
 	return s;
 }
 
@@ -320,7 +359,7 @@ def test_cap(t: Tester) {
 	for (i < count) buf.puts("\tdef f").putd(10000 + i).puts(" = 0;\n");
 	buf.puts("}\n");
 	var s = WorkspaceSymbolTestSession.new(t, buf.toString());
-	s.openAll();
+	s.openAll(t);
 	// f10000 to f10999 start with "f1", and f11000 to f11004 too, but rank
 	// after them; Many is no match.
 	var got = s.symbols(t, "f1");
@@ -363,7 +402,8 @@ def test_shared_file_and_dependencies(t: Tester) {
 	s.server.close();
 }
 // An unsaved edit that no analysis has seen yet hides its file's symbols,
-// and only its file's, until an analysis of the edit completes.
+// and only its file's. Once the client's edit schedules an analysis, a
+// request waits for a complete one, and the symbols follow the edit.
 def test_unsaved_edit(t: Tester) {
 	var s = session(t);
 	// An edit that schedules no analysis.
@@ -371,11 +411,9 @@ def test_unsaved_edit(t: Tester) {
 	t.assert(s.store.change(s.uri("one/One.v3"), 2, edited) == null, "edit");
 	expectSymbols(t, ["par 8 two/Two.v3 2:15-2:18", "par 8 lib/Lib.v3 2:5-2:8"], s.symbols(t, "par"));
 	t.assertz(false, s.server.analyzing());
-	// The client's edit schedules one, and its symbols follow the edit.
+	// The client's edit schedules one, which the request waits for.
 	s.change("one/One.v3", 3, edited);
-	expectSymbols(t, ["par 8 two/Two.v3 2:15-2:18", "par 8 lib/Lib.v3 2:5-2:8"], s.symbols(t, "par"));
-	s.settle();
-	expectSymbols(t, [
+	var moved = [
 		"Par 3 one/One.v3 2:10-2:13",
 		"par 8 one/One.v3 3:5-3:8",
 		"par 8 two/Two.v3 2:15-2:18",
@@ -387,28 +425,29 @@ def test_unsaved_edit(t: Tester) {
 		"SPARE 22 one/One.v3 16:12-16:17",
 		"PackRow 23 one/One.v3 25:8-25:15",
 		"Pair 23 one/One.v3 21:7-21:11"
-	], s.symbols(t, "par"));
+	];
+	expectSymbols(t, moved, s.symbolsAfterWait(t, "par"));
+	t.assertz(false, s.server.analyzing());
+	expectSymbols(t, moved, s.symbols(t, "par"));
 	s.server.close();
 }
-// Opening a file analyzed from disk hides its symbols, though the disk file
-// is unchanged: the editor shows the overlay, whose text can differ. They
-// return once an analysis of the overlay completes.
+// Opening a file analyzed from disk schedules an analysis of the overlay,
+// whose text can differ from the disk file; a request waits for a complete
+// one and returns the overlay's symbols.
 def test_opened_file(t: Tester) {
 	var s = session(t);
 	s.open("lib/Lib.v3", 1, LIB_MOVED);
-	expectSymbols(t, ["thing 8 shared/Shared.v3 1:5-1:10", "things 8 two/Two.v3 3:5-3:11"], s.symbols(t, "thing"));
-	s.settle();
 	expectSymbols(t, [
 		"thing 8 shared/Shared.v3 1:5-1:10",
 		"thing 8 lib/Lib.v3 2:5-2:10",
 		"things 8 two/Two.v3 3:5-3:11"
-	], s.symbols(t, "thing"));
+	], s.symbolsAfterWait(t, "thing"));
 	s.server.close();
 }
 // A closed file changed on disk without a file event keeps its stamp, but its
 // bytes are no longer the ones analyzed, so its symbols are left out; with
-// the analyzed bytes back, they return. A reported change hides them until
-// an analysis of the new text completes.
+// the analyzed bytes back, they return. A reported change schedules an
+// analysis, which a request waits for, and then returns the new text's.
 def test_changed_on_disk(t: Tester) {
 	var s = session(t);
 	s.write(t, "lib/Lib.v3", LIB_MOVED);
@@ -421,25 +460,26 @@ def test_changed_on_disk(t: Tester) {
 	], s.symbols(t, "thing"));
 	s.write(t, "lib/Lib.v3", LIB_MOVED);
 	s.reportChanged("lib/Lib.v3");
-	expectSymbols(t, ["thing 8 shared/Shared.v3 1:5-1:10", "things 8 two/Two.v3 3:5-3:11"], s.symbols(t, "thing"));
-	s.settle();
 	expectSymbols(t, [
 		"thing 8 shared/Shared.v3 1:5-1:10",
 		"thing 8 lib/Lib.v3 2:5-2:10",
 		"things 8 two/Two.v3 3:5-3:11"
-	], s.symbols(t, "thing"));
+	], s.symbolsAfterWait(t, "thing"));
 	s.server.close();
 }
 // When one program's analysis of a shared file is stale and another's is
-// current, the file's symbols come from the current one. Here an edit to
-// shared/Shared.v3 that schedules nothing makes both stale, and an edit to
-// two/Two.v3 analyzes only two, which owns every file of its program.
+// current, the file's symbols come from the current one. One's analysis
+// leaves closed lib/Lib.v3 out, so a first request waits for a complete one.
+// Then an edit to shared/Shared.v3 that schedules nothing makes both stale,
+// and an edit to two/Two.v3 analyzes only two, which owns every file of its
+// program.
 def test_another_analysis(t: Tester) {
 	var s = WorkspaceSymbolTestSession.new(t, ONE);
 	s.open("one/One.v3", 1, ONE);
 	s.open("two/Two.v3", 1, TWO);
 	s.open("shared/Shared.v3", 1, SHARED);
 	s.settle();
+	expectSymbols(t, ["Shared 3 shared/Shared.v3 0:10-0:16"], s.symbolsAfterWait(t, "Shared"));
 	var one = s.context("one/One.v3"), generation = one.snapshot.generation;
 	t.assert(s.store.change(s.uri("shared/Shared.v3"), 2, SHARED_MOVED) == null, "edit");
 	expectSymbols(t, [], s.symbols(t, "Shared"));
@@ -454,38 +494,38 @@ def test_another_analysis(t: Tester) {
 	], s.symbols(t, "thing"));
 	s.server.close();
 }
-// A project contributes only once an analysis of it has completed, and a
-// request neither starts nor waits for one.
+// A project contributes only once an analysis of it has completed. Before a
+// document opens, no project is loaded, and a request is answered at once
+// with nothing. Opening a source of two loads the project file, which
+// schedules both projects, two first; a request then waits for a complete
+// analysis of each, even of two once its own has completed.
 def test_before_analysis(t: Tester) {
 	var s = WorkspaceSymbolTestSession.new(t, ONE);
-	// No project is loaded before a document opens.
 	expectSymbols(t, [], s.symbols(t, ""));
 	t.assertz(false, s.server.analyzing());
-	// Opening a source of two loads the project file, which schedules both
-	// projects, two first; neither has completed yet.
 	s.open("two/Two.v3", 1, TWO);
-	expectSymbols(t, [], s.symbols(t, ""));
 	var one = s.context("one/One.v3"), two = s.context("two/Two.v3");
 	while (two.snapshot == null && s.server.analyzing()) s.poll();
 	t.assert(two.snapshot != null && one.snapshot == null, "only two analyzed");
-	expectSymbols(t, ["par", "Shared", "thing", "things", "Two"], names(s.symbols(t, "")));
-	s.settle();
+	t.asserti(29, s.symbolsAfterWait(t, "").length);
+	t.assertz(true, one.snapshot.complete && two.snapshot.complete);
 	t.asserti(29, s.symbols(t, "").length);
 	s.server.close();
 }
 // A configuration change replaces the projects, whose snapshots are gone
-// until their analyses complete; then the symbols follow the new projects.
+// until their analyses complete. A request waits for a complete analysis of
+// each new project, and the symbols follow the new projects.
 def test_configuration_change(t: Tester) {
 	var s = session(t);
 	s.write(t, ".virgil-lsp.json", CONFIG_ONE);
 	s.reportChanged(".virgil-lsp.json");
-	expectSymbols(t, [], s.symbols(t, "thing"));
-	s.settle();
 	// Two is gone, and shared/ is now only one's dependency.
-	expectSymbols(t, [
+	var after = [
 		"thing 8 lib/Lib.v3 1:5-1:10",
 		"thing 8 shared/Shared.v3 1:5-1:10"
-	], s.symbols(t, "thing"));
+	];
+	expectSymbols(t, after, s.symbolsAfterWait(t, "thing"));
+	expectSymbols(t, after, s.symbols(t, "thing"));
 	s.write(t, ".virgil-lsp.json", CONFIG);
 	s.server.close();
 }
@@ -495,7 +535,7 @@ def test_configuration_change(t: Tester) {
 def BROKEN_ONE = "component Par {\n\tdef par = ;\n}\n";
 def test_parse_failure(t: Tester) {
 	var s = WorkspaceSymbolTestSession.new(t, BROKEN_ONE);
-	s.openAll();
+	s.openAll(t);
 	var one = s.context("one/One.v3").snapshot, two = s.context("two/Two.v3").snapshot;
 	t.assert(one != null && !one.hasDeclarationSites(), "one failed to parse");
 	t.assert(two != null && two.hasDeclarationSites(), "two parsed and has an index");
@@ -526,11 +566,13 @@ def test_context_order(t: Tester) {
 		got[i] = if(Strings.startsWith(uri, prefix), Arrays.range(uri, prefix.length, uri.length), uri);
 	}
 	expectSymbols(t, [".virgil-lsp.json", ".virgil-lsp.json", "a/.virgil-lsp.json", "z/.virgil-lsp.json"], got);
-	// Both configurations work, whichever was loaded first.
+	// Both configurations work, whichever was loaded first. The configuration
+	// change analyzed the root projects again, leaving out their closed files,
+	// so the first request waits for complete analyses.
 	s.open("z/Zed.v3", 1, "component Zed {\n\tdef zed = 1;\n}\n");
 	s.open("a/Ann.v3", 1, "component Ann {\n\tdef ann = 1;\n}\n");
 	s.settle();
-	expectSymbols(t, ["Ann 3 a/Ann.v3 0:10-0:13", "ann 8 a/Ann.v3 1:5-1:8"], s.symbols(t, "Ann"));
+	expectSymbols(t, ["Ann 3 a/Ann.v3 0:10-0:13", "ann 8 a/Ann.v3 1:5-1:8"], s.symbolsAfterWait(t, "Ann"));
 	expectSymbols(t, ["Zed 3 z/Zed.v3 0:10-0:13", "zed 8 z/Zed.v3 1:5-1:8"], s.symbols(t, "Zed"));
 	s.server.close();
 	s.remove(t, "a/Ann.v3");
@@ -583,7 +625,7 @@ def test_params(t: Tester) {
 	var s = WorkspaceSymbolTestSession.new(t, ONE);
 	var cases = ["null", "{}", "{\"query\":3}", "{\"query\":null}", "[\"x\"]"];
 	for (params in cases) {
-		var r = s.request(t, params);
+		var r = s.request(t, params, false);
 		t.assert(r != null && r.has("error"), params);
 		if (r != null && r.has("error")) {
 			t.asserti(JsonRpcErrorCode.INVALID_PARAMS, intAt(r["error"], "code"));
@@ -602,7 +644,7 @@ def CONTAINED = "class Buffer {\n\tdef get() -> int { return 0; }\n}\nclass Tabl
 // one outline of the one file with symbols.
 def test_containers(t: Tester) {
 	var s = WorkspaceSymbolTestSession.new(t, CONTAINED);
-	s.openAll();
+	s.openAll(t);
 	var cases = [
 		("get", ["get Buffer", "get Table"]),
 		("size", ["size Base", "size Derived"]),
@@ -708,13 +750,16 @@ def test_containers_of_a_shared_file(t: Tester) {
 }
 // A file whose analyses are all stale, or whose analysis substituted a body,
 // still has no symbols, and no outline is parsed for it. A shared file whose
-// first analysis is stale takes its containers from the current one.
+// first analysis is stale takes its containers from the current one. One's
+// analyses leave closed lib/Lib.v3 out, so a request after one waits for a
+// complete analysis.
 def test_containers_stale_and_substituted(t: Tester) {
 	var s = WorkspaceSymbolTestSession.new(t, ONE);
 	s.open("one/One.v3", 1, ONE);
 	s.open("two/Two.v3", 1, TWO);
 	s.open("shared/Shared.v3", 1, SHARED);
 	s.settle();
+	expectSymbols(t, ["Shared -"], s.containersOf(t, "Shared", true));
 	t.assert(s.store.change(s.uri("shared/Shared.v3"), 2, SHARED_MOVED) == null, "edit");
 	var before = s.outlines();
 	expectSymbols(t, [], s.containers(t, "Shared"));
@@ -743,7 +788,7 @@ def test_containers_stale_and_substituted(t: Tester) {
 	var one = s.context("one/One.v3").snapshot, j = if(one != null, one.documentIndex(s.uri("one/One.v3")), -1);
 	t.assert(j >= 0 && one.documentVersions[j].substitution != null, "One.v3 substituted");
 	before = s.outlines();
-	expectSymbols(t, ["par Two", "par Lib"], s.containers(t, "par"));
+	expectSymbols(t, ["par Two", "par Lib"], s.containersOf(t, "par", true));
 	t.asserti(2, s.outlines() - before);
 	s.server.close();
 }
@@ -807,8 +852,8 @@ def expectBudget(t: Tester, s: WorkspaceSymbolTestSession, budget: int, outlines
 // A server for project-fixtures/partial-symbols with projects p1 to {count},
 // each of whose directories has Open.v3, which uses Closed.v3, and
 // Closed.v3, whose declarations are the only ones that the query "closed"
-// matches. Its automatic analyses are partial if {partial}.
-class PartialSymbolSession(t: Tester, partial: bool, count: int) {
+// matches.
+class PartialSymbolSession(t: Tester, count: int) {
 	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
 	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
 	def replies = Vector<HashMap<string, JsonValue>>.new();
@@ -824,7 +869,6 @@ class PartialSymbolSession(t: Tester, partial: bool, count: int) {
 		var config = StringBuilder.new().puts("{\"version\":1,\"projects\":[");
 		for (n = 1; n <= count; n++) writeProject(config, n);
 		write(".virgil-lsp.json", config.puts("]}").toString());
-		server.partialAnalyses(partial);
 		server.sendNotification = receive;
 		server.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"rootUri\":\"%s\",\"capabilities\":{}}}",
 			ProjectFiles.uri(base)));
@@ -835,7 +879,7 @@ class PartialSymbolSession(t: Tester, partial: bool, count: int) {
 		config.put2("{\"name\":\"p%d\",\"sources\":[\"p%d/*.v3\"]}", n, n);
 		texts[n] = partialOpen(n, 1);
 		write(Strings.format1("p%d/Open.v3", n), texts[n]);
-		write(Strings.format1("p%d/Closed.v3", n), Strings.format2("component Closed%d {\n\tdef closed%d() -> int { return 1; }\n}\n", n, n));
+		write(Strings.format1("p%d/Closed.v3", n), closedText(n));
 	}
 	def write(name: string, text: string) {
 		var fd = System.fileOpen(ProjectFiles.join(base, name), false);
@@ -849,6 +893,7 @@ class PartialSymbolSession(t: Tester, partial: bool, count: int) {
 		if (msg.has("id") && !msg.has("method")) replies.put(msg);
 	}
 	def uri(n: int) -> string { return ProjectFiles.uri(ProjectFiles.join(base, Strings.format1("p%d/Open.v3", n))); }
+	def closedUri(n: int) -> string { return ProjectFiles.uri(ProjectFiles.join(base, Strings.format1("p%d/Closed.v3", n))); }
 	def context(n: int) -> ProjectContext { return server.projects.forDocument(uri(n)).active; }
 	// Opens p{n}/Open.v3, which schedules p{n} at once.
 	def open(n: int) {
@@ -955,6 +1000,10 @@ class PartialSymbolSession(t: Tester, partial: bool, count: int) {
 	}
 	def close() { server.close(); }
 }
+// The text of p{n}/Closed.v3.
+def closedText(n: int) -> string {
+	return Strings.format2("component Closed%d {\n\tdef closed%d() -> int { return 1; }\n}\n", n, n);
+}
 // The text of p{n}/Open.v3 with {uses} methods that use Closed.v3.
 def partialOpen(n: int, uses: int) -> string {
 	var buf = StringBuilder.new().put1("component Open%d {\n", n);
@@ -976,31 +1025,40 @@ def closedSymbols(projects: Array<int>, more: Array<string>) -> Array<string> {
 // waiting partial analysis; p4 a running partial analysis and a partial
 // snapshot, or a complete one if {runningComplete}; p5 a complete snapshot,
 // with nothing pending; and p6 no snapshot, which admission freed, and a
-// waiting partial analysis. With partial analyses on, the request waits for
-// a complete analysis of each project but p5, and returns the symbols of
-// their closed files from those. With partial analyses off, the request
-// answers at once and a second request supplies the returned symbols after
-// every analysis has ended.
-def waitScenario(t: Tester, partial: bool, runningComplete: bool) -> string {
-	var s = PartialSymbolSession.new(t, partial, 6);
+// waiting partial analysis. The request waits for a complete analysis of
+// each project but p5, and returns the symbols of their closed files from
+// those. Returns its reply's result, rendered.
+def waitScenario(t: Tester, runningComplete: bool) -> string {
+	var s = PartialSymbolSession.new(t, 6);
 	prepareWaits(t, s, runningComplete);
 	var kept = s.context(5).snapshot, id = s.request("closed");
-	// Without partial analyses, the request is answered at once, before p6
-	// has a snapshot; the result is another's, once every analysis has ended.
-	t.assertz(!partial, s.immediate);
-	if (!partial) {
-		expectSymbols(t, closedSymbols([1, 2, 3, 4, 5], []), s.symbols(id));
-		s.settle();
-		id = s.request("closed");
-	}
+	t.assertz(false, s.immediate);
 	while (s.reply(id) == null && s.server.analyzing()) s.poll();
 	// It replied once every analysis it waited for had ended.
-	if (partial) for (n in [1, 2, 3, 4, 6]) t.assertz(true, s.completeCurrent(n));
+	for (n in [1, 2, 3, 4, 6]) t.assertz(true, s.completeCurrent(n));
 	expectSymbols(t, closedSymbols([1, 2, 3, 4, 5, 6], []), s.symbols(id));
 	var reply = s.reply(id), result = if(reply != null, reply["result"], JsonValue.Null);
 	s.settle();
 	t.asserti(1, s.replyCount(id));
 	t.assert(s.context(5).snapshot == kept, "p5 was not analyzed again");
+	s.close();
+	return JsonRpcJson.render(StringBuilder.new(), result).toString();
+}
+// The reply to the request of waitScenario in a session whose every source
+// is open, so that each project's analyses are complete and the request is
+// answered at once.
+def everyFileOpenSymbols(t: Tester) -> string {
+	var s = PartialSymbolSession.new(t, 6);
+	for (n = 1; n <= 6; n++) {
+		s.open(n);
+		s.openUri(s.closedUri(n), closedText(n));
+	}
+	s.settle();
+	for (n = 1; n <= 6; n++) t.assertz(true, s.completeCurrent(n));
+	var id = s.request("closed");
+	t.assertz(true, s.immediate);
+	expectSymbols(t, closedSymbols([1, 2, 3, 4, 5, 6], []), s.symbols(id));
+	var reply = s.reply(id), result = if(reply != null, reply["result"], JsonValue.Null);
 	s.close();
 	return JsonRpcJson.render(StringBuilder.new(), result).toString();
 }
@@ -1024,10 +1082,8 @@ def prepareWaits(t: Tester, s: PartialSymbolSession, runningComplete: bool) {
 	s.open(6);
 }
 def test_partial_waits(t: Tester) {
-	for (runningComplete in [false, true]) {
-		var complete = waitScenario(t, false, runningComplete), partial = waitScenario(t, true, runningComplete);
-		t.assert_string(complete, partial);
-	}
+	var complete = everyFileOpenSymbols(t);
+	for (runningComplete in [false, true]) t.assert_string(complete, waitScenario(t, runningComplete));
 }
 // A context with a running complete analysis and no snapshot, which
 // admission freed, and one with a complete snapshot and a waiting complete
@@ -1036,7 +1092,7 @@ def test_partial_waits(t: Tester) {
 // an edit that coalesces into a waiting complete analysis keeps another
 // request's wait, which is answered once, from the edited text.
 def test_partial_joins_and_coalesced(t: Tester) {
-	var s = PartialSymbolSession.new(t, true, 2);
+	var s = PartialSymbolSession.new(t, 2);
 	s.open(1);
 	s.open(2);
 	s.settle();
@@ -1075,7 +1131,7 @@ def test_partial_joins_and_coalesced(t: Tester) {
 // snapshot. The request registered its wait for p2 before that, so p2 is
 // analyzed and contributes.
 def test_partial_registered_first(t: Tester) {
-	var s = PartialSymbolSession.new(t, true, 3), two = s.context(2);
+	var s = PartialSymbolSession.new(t, 3), two = s.context(2);
 	prepareEviction(t, s);
 	var id = s.request("closed");
 	t.assertz(false, s.immediate);
@@ -1107,7 +1163,7 @@ def prepareEviction(t: Tester, s: PartialSymbolSession) {
 // p1 has none when the request replies. Neither contributes, and the reply
 // succeeds.
 def test_partial_best_effort(t: Tester) {
-	var s = PartialSymbolSession.new(t, true, 4), one = s.context(1);
+	var s = PartialSymbolSession.new(t, 4), one = s.context(1);
 	prepareBestEffort(t, s);
 	var id = s.request("closed");
 	t.assertz(false, s.immediate);
@@ -1144,7 +1200,7 @@ def prepareBestEffort(t: Tester, s: PartialSymbolSession) {
 // or the server closes, and once it loses its slot to the bound on waiting
 // requests, from the complete snapshots then held.
 def test_partial_cancel_bound_close(t: Tester) {
-	var s = PartialSymbolSession.new(t, true, 2);
+	var s = PartialSymbolSession.new(t, 2);
 	s.open(1);
 	s.settle();
 	var id = s.request("closed");
@@ -1162,7 +1218,7 @@ def test_partial_cancel_bound_close(t: Tester) {
 // A query of 1,025 UTF-8 bytes is answered at once from the snapshots held.
 // A query of 1,024 UTF-8 bytes waits for a complete analysis.
 def test_partial_long_query(t: Tester) {
-	var s = PartialSymbolSession.new(t, true, 1);
+	var s = PartialSymbolSession.new(t, 1);
 	s.open(1);
 	s.settle();
 	var query = StringBuilder.new();

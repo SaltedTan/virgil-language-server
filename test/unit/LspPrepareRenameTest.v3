@@ -268,11 +268,29 @@ class PrepareRenameTestSession {
 		t.assert(r.has("result"), "the request succeeded");
 		return r["result"];
 	}
-	// Requests and returns the result, which must be answered at once.
-	def answer(t: Tester, name: string, line: int, character: int) -> JsonValue {
+	// Sends a prepareRename request and returns its id once it is answered.
+	// Preparing a rename reads every file, so against a current partial
+	// snapshot, which leaves closed files out, it waits for a complete
+	// analysis; otherwise it must be answered at once.
+	def send(t: Tester, name: string, line: int, character: int) -> int {
+		var ctx = server.projects.forDocument(uri(name)).active, waits = partial(ctx);
 		var id = request(name, line, character);
 		t.assert(handled == null, "replies use the sink");
-		return result(t, id);
+		if (waits) {
+			t.assert(reply(id) == null, "the request waits for a complete analysis");
+			settle();
+			t.assert(ctx.snapshot != null && ctx.snapshot.complete, "a complete analysis");
+		}
+		return id;
+	}
+	// Requests and returns the result, as send waits for it.
+	def answer(t: Tester, name: string, line: int, character: int) -> JsonValue {
+		return result(t, send(t, name, line, character));
+	}
+	// Whether {ctx}'s snapshot is current and partial.
+	def partial(ctx: ProjectContext) -> bool {
+		var s = if(ctx != null, ctx.snapshot);
+		return s != null && !s.complete && LspAnalysisCapture.current(store, ctx, s);
 	}
 	def context() -> ProjectContext {
 		return server.projects.forDocument(uri("Rename.v3")).active;
@@ -302,8 +320,7 @@ def expectPrepared(t: Tester, s: PrepareRenameTestSession, needle: string, skip:
 // Checks that prepareRename at {line}:{character} fails with {message}.
 def expectFailureAt(t: Tester, s: PrepareRenameTestSession, name: string, line: int, character: int,
 		message: string) {
-	var id = s.request(name, line, character);
-	t.assert(s.handled == null, "replies use the sink");
+	var id = s.send(t, name, line, character);
 	var r = s.reply(id), what = Strings.format1("RequestFailed: %s", message);
 	t.assert(r != null, "the request was answered");
 	if (r == null) return;

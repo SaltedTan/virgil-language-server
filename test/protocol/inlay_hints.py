@@ -231,7 +231,9 @@ def target_recovery(exe, root):
     library.write_text(lib)
     (root / '.virgil-lsp.json').write_text(json.dumps({'version': 1, 'projects': [
         {'name': 'recovery', 'sources': ['Main.v3', 'Library.v3']}]}))
-    s = HintsSession(exe)
+    # Idle completion off: closed Library.v3 leaves the snapshot partial, and
+    # the development request below is refused while an idle completion runs.
+    s = HintsSession(exe, '--idle-completion-ms=0')
     paused = None
     try:
         s.result(s.send('initialize', {'rootUri': root.as_uri(),

@@ -152,13 +152,19 @@ def run(exe, root):
         assert not substitutions(s)
         change(s, b, added, 5)
         assert query(s, a, A, 'class Square', 6) == [location(b, added, 'class Hexagon', 'Hexagon')]
-        # A failed analysis leaves the snapshot stale with nothing pending:
-        # null at once, until a later edit analyzes again.
+        # The edit's analysis would leave closed A.v3 and C.v3 out, so the
+        # request waits for a complete analysis, which crashes: the request
+        # fails with its reason. The failure is latched, so the next request
+        # fails at once with the same reason, until a later edit analyzes
+        # again.
         crash = added + 'def x: i32 = 0i;\n'
         change(s, b, crash, 6)
-        assert query(s, a, A, 'class Shape', 6) is None
+        for needle in ('class Shape', 'class Square'):
+            reply = s.reply(s.send('textDocument/implementation', {
+                'textDocument': {'uri': a.as_uri()}, 'position': position(A, needle, 6)}))
+            assert reply['error']['code'] == -32803, reply
+            assert reply['error']['message'].startswith('the analysis worker crashed'), reply
         assert 'the analysis worker crashed' in s.logs(), s.logs()
-        assert query(s, a, A, 'class Square', 6) is None
         change(s, b, added, 7)
         assert query(s, a, A, 'class Square', 6) == [location(b, added, 'class Hexagon', 'Hexagon')]
         # A document in no project.

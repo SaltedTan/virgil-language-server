@@ -189,6 +189,19 @@ class HighlightsTestSession {
 		t.assert(handled == null, "replies use the sink");
 		return result(t, id);
 	}
+	// Requests and returns the highlights in a closed file, which the open
+	// document's partial snapshot has no data for: the request waits for a
+	// complete analysis.
+	def answerAfterWait(t: Tester, name: string, line: int, character: int) -> JsonValue {
+		var snapshot = context().snapshot;
+		t.assert(snapshot != null && !snapshot.complete, "the snapshot is partial");
+		var id = highlights(name, line, character);
+		t.assert(handled == null && reply(id) == null, "the request waits for a complete analysis");
+		settle();
+		snapshot = context().snapshot;
+		t.assert(snapshot != null && snapshot.complete, "a complete analysis");
+		return result(t, id);
+	}
 	def context() -> ProjectContext {
 		return server.projects.forDocument(uri("Refs.v3")).active;
 	}
@@ -508,8 +521,10 @@ def test_cross_file(t: Tester) {
 	var all = [declaration, twice[0], twice[1], use];
 	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", use.line, use.begin), [use], "only the requested file");
 	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", use.line, use.begin), [use], "the other file excluded");
-	// From the closed file's own declaration and use, which is read again too.
-	expectHighlightSpots(t, s, s.answer(t, "Decl.v3", 2, 7), [declaration, twice[0], twice[1]], "from the declaration");
+	// From the closed file's own declaration and use, which is read again
+	// too. The open document's analysis left it out, so the first request
+	// waits for a complete analysis.
+	expectHighlightSpots(t, s, s.answerAfterWait(t, "Decl.v3", 2, 7), [declaration, twice[0], twice[1]], "from the declaration");
 	expectHighlightSpots(t, s, s.answer(t, "Decl.v3", TWICE_LINE, TWICE_SECOND + 1), [declaration, twice[0], twice[1]], "from a use after non-ASCII text");
 	// The component Decl, used from Refs.v3.
 	var decl = HighlightSpot.new("Decl.v3", 1, 10, 14);
@@ -518,17 +533,22 @@ def test_cross_file(t: Tester) {
 }
 // A closed file changed on disk without a file event keeps every stamp
 // current, but its bytes are no longer the ones analyzed. Highlights in the
-// other file are unchanged; a request in the changed file gets null.
+// other file are unchanged; a request in the changed file gets null. A first
+// request in the closed file, before the change, waits for a complete
+// analysis, which has its data.
 def test_file_changed_on_disk(t: Tester) {
 	var s = session(t);
 	var use = S("Decl.thing", 5, 5);
+	var declaration = HighlightSpot.new("Decl.v3", 2, 5, 10);
+	var twice = [HighlightSpot.new("Decl.v3", TWICE_LINE, TWICE_FIRST, TWICE_FIRST + 5), HighlightSpot.new("Decl.v3", TWICE_LINE, TWICE_SECOND, TWICE_SECOND + 5)];
+	declaration.kind = 1;
+	expectHighlightSpots(t, s, s.answerAfterWait(t, "Decl.v3", 2, 7), [declaration, twice[0], twice[1]], "from the declaration");
 	s.write(t, "Decl.v3", DECL_CHANGED);
 	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", use.line, use.begin), [use], "no ranges from the changed file");
 	expectNull(t, s.answer(t, "Decl.v3", 2, 7), "a request in the changed file");
 	s.write(t, "Decl.v3", DECL);
-	var declaration = HighlightSpot.new("Decl.v3", 2, 5, 10);
-	var twice = [HighlightSpot.new("Decl.v3", TWICE_LINE, TWICE_FIRST, TWICE_FIRST + 5), HighlightSpot.new("Decl.v3", TWICE_LINE, TWICE_SECOND, TWICE_SECOND + 5)];
 	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", use.line, use.begin), [use], "the file restored");
+	expectHighlightSpots(t, s, s.answer(t, "Decl.v3", 2, 7), [declaration, twice[0], twice[1]], "the closed file restored");
 	// An open file's analyzed text is its overlay, whatever is on disk.
 	var step = D("var step", 4, 4);
 	s.write(t, "Refs.v3", "");
