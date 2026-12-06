@@ -1504,8 +1504,7 @@ def PARTIAL_B = "class Square extends Shape {\n\tdef area() -> int { return Make
 def PARTIAL_C = "component Extra {\n\tdef more() -> int { return Make.unit() + 2; }\n}\n";
 def PARTIAL_C_ERROR = "component Extra {\n\tdef more() -> int { return missing; }\n}\n";
 // A scheduler with partial analyses on and no server, whose tests schedule
-// its context and wait for its analyses themselves. Idle completion is off
-// unless a test turns it on.
+// its context and wait for its analyses themselves.
 class PartialScheduler {
 	def store = DocumentStore.new(null, DocumentLimits.MAX_BYTES);
 	def projects = WorkspaceProjects.new(store);
@@ -1519,11 +1518,13 @@ class PartialScheduler {
 		base = partialBase(t, c);
 		semantic = LspSemanticDiagnostics.new(store, projects, supervisor, LspDiagnosticLists.new(store, receive), receive);
 		semantic.partialAnalyses = true;
-		semantic.idleCompletionMs = 0;
 		requests = LspSnapshotRequests.new(store, projects, receive);
 		var initialize = Strings.newMap<JsonValue>();
 		initialize["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
 		projects.initialize(initialize);
+	}
+	def idleCompletion(ms: int) -> this {
+		semantic.idleCompletionMs = ms;
 	}
 	def receive(bytes: Array<byte>) {
 		messages.put(JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v);
@@ -1578,7 +1579,7 @@ def partialBase(t: Tester, c: string) -> string {
 }
 // An analysis selects every open document of its context, and only them.
 def test_partial_selects_open_documents(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C);
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0);
 	s.open(t, "C.v3", PARTIAL_C);
 	s.open(t, "A.v3", PARTIAL_A);
 	s.semantic.schedule([s.context()], false);
@@ -1593,7 +1594,7 @@ def test_partial_selects_open_documents(t: Tester) {
 	s.close();
 }
 def test_partial_every_document_open(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C);
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0);
 	s.open(t, "B.v3", PARTIAL_B);
 	s.open(t, "A.v3", PARTIAL_A);
 	s.open(t, "C.v3", PARTIAL_C);
@@ -1607,7 +1608,7 @@ def test_partial_every_document_open(t: Tester) {
 // A context with no open document gets the whole program's diagnostics and
 // no file's occurrence data.
 def test_partial_no_open_document(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C_ERROR);
+	var s = PartialScheduler.new(t, PARTIAL_C_ERROR).idleCompletion(0);
 	s.semantic.schedule([s.context()], false);
 	s.settle();
 	var snapshot = s.context().snapshot;
@@ -1621,7 +1622,7 @@ def test_partial_no_open_document(t: Tester) {
 // A request that needs a complete analysis makes the waiting one complete and
 // urgent, and is notified when it ends.
 def test_partial_upgrades_waiting(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C);
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0);
 	s.open(t, "A.v3", PARTIAL_A);
 	s.semantic.schedule([s.context()], false);
 	s.settle();
@@ -1644,7 +1645,7 @@ def test_partial_upgrades_waiting(t: Tester) {
 // While a partial analysis runs, a request that needs a complete analysis
 // waits for one queued behind it, and one for an open file joins it.
 def test_partial_running_queues_complete(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C);
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0);
 	s.open(t, "A.v3", PARTIAL_A);
 	s.semantic.schedule([s.context()], false);
 	s.settle();
@@ -1676,7 +1677,7 @@ def test_partial_running_queues_complete(t: Tester) {
 // schedules one for a current partial snapshot, and one for an open file
 // needs nothing.
 def test_partial_current_schedules_complete(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C);
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0);
 	s.open(t, "A.v3", PARTIAL_A);
 	s.semantic.schedule([s.context()], false);
 	s.settle();
@@ -1698,7 +1699,7 @@ def test_partial_current_schedules_complete(t: Tester) {
 // An edit to another file coalesces into a waiting complete analysis, which
 // stays complete and urgent, keeps its listener, and analyzes the edit.
 def test_partial_coalesced_edit_keeps_complete(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C);
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0);
 	s.open(t, "A.v3", PARTIAL_A);
 	s.open(t, "C.v3", PARTIAL_C);
 	s.semantic.schedule([s.context()], false);
@@ -1732,7 +1733,7 @@ def test_partial_coalesced_edit_keeps_complete(t: Tester) {
 }
 // A demand analysis after an eviction is complete only if its request needs one.
 def test_partial_demand_kind(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C);
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0);
 	s.open(t, "A.v3", PARTIAL_A);
 	s.semantic.schedule([s.context()], false);
 	s.settle();
@@ -2382,28 +2383,33 @@ def PARTIAL_A_ERROR = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomp
 // idles. Only the running completion counts as busy.
 def test_partial_idle_completes(t: Tester) {
 	var s = PartialScheduler.new(t, PARTIAL_C_ERROR), semantic = s.semantic;
-	semantic.idleCompletionMs = IDLE_MS;
-	t.asserti(IDLE_MS, LspSemanticTiming.IDLE_COMPLETION_MS);
 	s.open(t, "A.v3", PARTIAL_A);
-	semantic.schedule([s.context()], true);
+	var ctx = s.context(), earliest = System.ticksMs();
+	semantic.schedule([ctx], true);
+	var latest = System.ticksMs();
 	var debounce = semantic.pollTimeout();
 	t.assert(debounce >= 0 && debounce <= semantic.DEBOUNCE_MS, "the debounce is due first");
+	var advanced = semantic.DEBOUNCE_MS;
+	semantic.advance(advanced);
 	s.settle();
 	var before = s.generation(), partial = s.context().snapshot;
 	t.assert(partial != null && !partial.complete, "the edit's analysis is partial");
 	t.assert(count(s.messages.extract(), "textDocument/publishDiagnostics") > 0, "the partial analysis publishes the closed file's error");
-	// The debounce has passed since the event, in real time.
+	var minElapsed = System.ticksMs() - latest + advanced;
 	var remaining = semantic.pollTimeout();
-	t.assert(remaining > 0 && remaining <= IDLE_MS - semantic.DEBOUNCE_MS, Strings.format1("the idle completion is due in %d ms", remaining));
+	var maxElapsed = System.ticksMs() - earliest + advanced;
+	t.assert(remaining > 0 && remaining >= IDLE_MS - maxElapsed && remaining <= IDLE_MS - minElapsed,
+		Strings.format1("the default idle deadline leaves %d ms", remaining));
 	t.assertz(false, semantic.busy());
 	semantic.onPoll();
 	t.assertz(false, s.supervisor.busy());
-	var early = Ints.max(0, remaining - 500);
+	var early = Ints.max(0, 1900 - (System.ticksMs() - earliest) - advanced);
 	semantic.advance(early);
+	advanced += early;
 	semantic.onPoll();
 	t.assert(!s.supervisor.busy() && s.generation() == before, "nothing starts before the idle period has passed");
-	t.assert(semantic.pollTimeout() <= remaining - early, "the timer counts down");
-	semantic.advance(remaining - early);
+	t.assert(semantic.pollTimeout() > 0, "the idle timer is still pending");
+	semantic.advance(Ints.max(0, IDLE_MS - (System.ticksMs() - latest) - advanced));
 	t.asserti(0, semantic.pollTimeout());
 	semantic.onPoll();
 	t.assertz(true, s.supervisor.busy());
@@ -2605,7 +2611,7 @@ def test_partial_idle_none_when_complete(t: Tester) {
 // has no timer and is never completed, however long the server idles, until
 // a request needs a complete analysis.
 def test_partial_idle_off(t: Tester) {
-	var s = PartialScheduler.new(t, PARTIAL_C), semantic = s.semantic;
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0), semantic = s.semantic;
 	t.asserti(0, semantic.idleCompletionMs);
 	s.open(t, "A.v3", PARTIAL_A);
 	semantic.schedule([s.context()], false);

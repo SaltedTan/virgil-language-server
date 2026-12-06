@@ -150,9 +150,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			if (timeout < 0 || remaining < timeout) timeout = remaining;
 		}
 		for (i < idle.length) {
-			if (idleCompletionMs <= 0 || !idleReady(idle[i])) continue;
-			var remaining = idleRemaining(idle[i], now);
-			if (timeout < 0 || remaining < timeout) timeout = remaining;
+			if (idleCompletionMs <= 0) break;
+			var ctx = idle[i], remaining = idleRemaining(ctx, now);
+			if ((timeout < 0 || remaining < timeout) && idleReady(ctx)) timeout = remaining;
 		}
 		return timeout;
 	}
@@ -351,7 +351,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			if (next == null && jobs.length == 0) {
 				// Idle completion comes last, and leaves the turns of jobs
 				// and due contexts as they were.
-				if (nextIdle(now) == null) return;
+				if (!hasDueIdle(now)) return;
 				projects.refresh();
 				reconcile();
 				if (closed || supervisor.busy()) return;
@@ -406,24 +406,25 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		var elapsed = now - ctx.scheduledMs;
 		return if(elapsed < 0, 0, Ints.max(0, idleCompletionMs - elapsed));
 	}
+	private def idleDue(ctx: ProjectContext, now: int) -> bool {
+		return idleRemaining(ctx, now) == 0 && idleReady(ctx);
+	}
+	private def hasDueIdle(now: int) -> bool {
+		if (idleCompletionMs <= 0) return false;
+		for (i < idle.length) { if (idleDue(idle[i], now)) return true; }
+		return false;
+	}
 	// The first context, in loadedContexts() order, of those in {idle} that
 	// are ready (idleReady) and whose idle period has passed, or null, and
 	// null whenever idle completion is off (idleCompletionMs is 0).
 	private def nextIdle(now: int) -> ProjectContext {
-		if (idleCompletionMs <= 0) return null;
-		var first: ProjectContext;
-		for (i < idle.length) {
-			var ctx = idle[i];
-			if (idleRemaining(ctx, now) == 0 && idleReady(ctx)) {
-				first = ctx;
-				break;
-			}
+		if (idleCompletionMs <= 0 || idle.length == 0) return null;
+		if (idle.length == 1) {
+			var ctx = idle[0];
+			return if(idleDue(ctx, now), ctx);
 		}
-		if (first == null || idle.length == 1) return first;
 		for (ctx in projects.loadedContexts()) {
-			if (ctx == first) return first;
-			if (idleRemaining(ctx, now) > 0 || !idleReady(ctx)) continue;
-			for (i < idle.length) { if (idle[i] == ctx) return ctx; }
+			for (i < idle.length) { if (idle[i] == ctx && idleDue(ctx, now)) return ctx; }
 		}
 		return null;
 	}
