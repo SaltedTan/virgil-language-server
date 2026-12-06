@@ -169,6 +169,22 @@ class ReferencesTestSession {
 	def context() -> ProjectContext {
 		return server.projects.forDocument(uri("Refs.v3")).active;
 	}
+	// Waits for a complete analysis. The open document's analysis is partial,
+	// without closed Decl.v3's occurrences, so the first request that reads
+	// every file waits for one; later requests are answered at once. The
+	// reply to that first request is dropped.
+	def completeAnalysis(t: Tester) {
+		var s = context().snapshot;
+		t.assert(s != null && !s.complete, "the open document's analysis is partial");
+		var id = references("Refs.v3", 0, 0, false);
+		t.assert(reply(id) == null, "the first references request waits");
+		settle();
+		s = context().snapshot;
+		t.assert(s != null && s.complete, "a complete analysis");
+		var k = 0;
+		for (i < replies.length) if (replies[i]["id"] != JsonValue.Int(id)) replies[k++] = replies[i];
+		replies.length = k;
+	}
 }
 // A location in {file}, on {line} from UTF-16 character {begin} to {end}.
 class Spot(file: string, var line: int, begin: int, end: int) { }
@@ -236,10 +252,12 @@ def expectRefs(t: Tester, s: ReferencesTestSession, needle: string, skip: int, s
 def expectNull(t: Tester, v: JsonValue, what: string) {
 	t.assert(v == JsonValue.Null, what);
 }
+// A session with Refs.v3 open and a complete snapshot.
 def session(t: Tester) -> ReferencesTestSession {
 	var s = ReferencesTestSession.new(t, SOURCE);
 	s.open("Refs.v3", 1, SOURCE);
 	s.settle();
+	s.completeAnalysis(t);
 	return s;
 }
 def test_locals_and_captures(t: Tester) {
@@ -426,6 +444,7 @@ def test_semantic_errors(t: Tester) {
 	var s = ReferencesTestSession.new(t, text);
 	s.open("Refs.v3", 1, text);
 	s.settle();
+	s.completeAnalysis(t);
 	t.assert(s.context().snapshot.parsed && !s.context().snapshot.verified, "the program parsed and has errors");
 	var p = at(text, "step + missing", 0), q = at(text, "f(step: int)", 2);
 	var mine = [Spot.new("Refs.v3", q.0, q.1, q.1 + 4), Spot.new("Refs.v3", p.0, p.1, p.1 + 4)];
@@ -473,11 +492,16 @@ def test_stale_without_analysis(t: Tester) {
 	t.assertz(false, s.server.analyzing());
 	expectNull(t, s.answer(t, "Refs.v3", step.line, step.begin, false), "a stale snapshot");
 	t.assertz(false, s.server.analyzing());
-	// A program that does not parse has no occurrences.
+	// A program that does not parse has no occurrences. The edit's partial
+	// analysis leaves Decl.v3 out, so the request waits for a complete one.
 	s.change("Refs.v3", 3, Strings.format1("%s}\n", SOURCE));
 	s.settle();
 	t.assert(!s.context().snapshot.parsed, "the program does not parse");
-	expectNull(t, s.answer(t, "Refs.v3", step.line, step.begin, false), "a parse failure");
+	var id = s.references("Refs.v3", step.line, step.begin, false);
+	t.assert(s.reply(id) == null, "the request waits for a complete analysis");
+	s.settle();
+	t.assertz(true, s.context().snapshot.complete);
+	expectNull(t, s.result(t, id), "a parse failure");
 	s.server.close();
 }
 // References wait with definition and hover requests, within one bound: one
@@ -600,6 +624,7 @@ def test_too_many_references(t: Tester) {
 	var s = ReferencesTestSession.new(t, text);
 	s.open("Refs.v3", 1, text);
 	s.settle();
+	s.completeAnalysis(t);
 	var r = s.answer(t, "Refs.v3", 1, 5, false);
 	t.assert(JsonValue.JArray.?(r), "an array of Locations");
 	if (JsonValue.JArray.?(r)) {
@@ -647,6 +672,7 @@ def test_long_uri_reply_bytes(t: Tester) {
 	var s = ReferencesTestSession.new(t, SOURCE);
 	s.open("Refs.v3", 1, SOURCE);
 	s.settle();
+	s.completeAnalysis(t);
 	expectFailed(t, s.reply(s.references("Decl.v3", 2, 5, false)),
 		Strings.format1("the references of the declaration thing need more than %d bytes", LspReferences.MAX_REPLY_BYTES));
 	s.server.close();

@@ -344,10 +344,17 @@ def test_no_definition(t: Tester) {
 }
 def test_cross_file_closed_target(t: Tester) {
 	var s = DefinitionTestSession.new("definition", t);
-	// Both files stay closed, so both are read again from disk.
+	// Both files stay closed, so both are read again from disk. The open
+	// document's analysis leaves them out, so the first request waits for a
+	// complete analysis.
 	s.open("Kinds.v3", 1, KINDS);
 	s.settle();
-	expectLocation(t, s.definition(t, "Use.v3", 2, USE_THING + 2), s.uri("Decl.v3"), 2, DECL_THING, DECL_THING + 5);
+	t.assertz(false, s.complete());
+	var id = s.request("Use.v3", 2, USE_THING + 2);
+	t.assert(s.handled == null && s.reply(id) == null, "the request waits for a complete analysis");
+	s.settle();
+	t.assertz(true, s.complete());
+	expectLocation(t, s.result(t, id), s.uri("Decl.v3"), 2, DECL_THING, DECL_THING + 5);
 	expectLocation(t, s.definition(t, "Use.v3", 2, USE_THING - 5), s.uri("Decl.v3"), 1, 10, 14);
 	// The query document's overlay, with the target still closed.
 	s.open("Use.v3", 1, USE);
@@ -725,7 +732,6 @@ def rendered(v: JsonValue) -> string {
 // closed, after the first analysis, which is partial.
 def partialSession(t: Tester) -> DefinitionTestSession {
 	var s = DefinitionTestSession.new("definition", t);
-	s.server.partialAnalyses(true);
 	s.open("Use.v3", 1, USE);
 	s.settle();
 	t.assert(!s.complete() && s.hasData("Use.v3") && !s.hasData("Decl.v3"), "the snapshot is partial");
@@ -768,8 +774,8 @@ def test_partial_named_file_at_once(t: Tester) {
 // with a current partial snapshot, and with a stale snapshot that still has
 // the file's data while a partial analysis waits or runs.
 def test_partial_closed_item_waits(t: Tester) {
-	var s = DefinitionTestSession.new("definition", t);
-	s.open("Use.v3", 1, USE);
+	var s = partialSession(t);
+	partialReferences(s);
 	s.settle();
 	t.assertz(true, s.complete());
 	var run = at(KINDS, "def run(", 4);
@@ -797,7 +803,6 @@ def test_partial_closed_item_waits(t: Tester) {
 		}
 	}
 	var expected = rendered(baseline);
-	s.server.partialAnalyses(true);
 	s.change("Use.v3", 2, Strings.format1("%s\n", USE));
 	s.settle();
 	t.assert(!s.complete() && !s.hasData("Kinds.v3"), "the current snapshot is partial");
@@ -884,7 +889,6 @@ def expectRequestFailed(t: Tester, r: HashMap<string, JsonValue>, reason: string
 def test_partial_excluded_body(t: Tester) {
 	var s = DefinitionTestSession.new("definition", t);
 	var source = "component Use {\n\tdef get() -> int { %sreturn Decl.thing; }\n\tdef caller() -> int { return get(); }\n}\nclass Widget {}\n";
-	s.server.partialAnalyses(true);
 	s.open("Use.v3", 1, Strings.format1(source, ""));
 	s.settle();
 	var calls = s.result(t, s.call("textDocument/prepareCallHierarchy", s.at("Use.v3", 2, 5, "")));
@@ -933,9 +937,10 @@ def test_partial_excluded_body(t: Tester) {
 // A request that needed a complete analysis and finds none when its wait
 // ends fails, though its method answers other failures with null.
 def test_partial_incomplete_fails(t: Tester) {
-	var s = DefinitionTestSession.new("definition", t);
-	s.open("Use.v3", 1, USE);
+	var s = partialSession(t);
+	partialReferences(s);
 	s.settle();
+	t.assertz(true, s.complete());
 	var run = at(KINDS, "def run(", 4);
 	var prepared = s.result(t, s.call("textDocument/prepareCallHierarchy", s.at("Kinds.v3", run.0, run.1, "")));
 	if (!JsonValue.JArray.?(prepared) || JsonValue.JArray.!(prepared).v.length != 1) {
@@ -943,7 +948,6 @@ def test_partial_incomplete_fails(t: Tester) {
 		return s.server.close();
 	}
 	var item = Strings.format1("{\"item\":%s}", rendered(JsonValue.JArray.!(prepared).v[0]));
-	s.server.partialAnalyses(true);
 	s.change("Use.v3", 2, Strings.format1("%s\n", USE));
 	s.settle();
 	t.assert(!s.complete() && !s.hasData("Kinds.v3"), "the current snapshot is partial");

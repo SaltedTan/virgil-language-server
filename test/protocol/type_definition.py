@@ -52,7 +52,9 @@ def run(exe, root):
         {'name': 'types', 'sources': ['A.v3', 'B.v3']}]}))
     # Retire every completed worker. A second, unrelated analysis launches
     # and replaces another worker while the context keeps its first snapshot.
-    s = Session(exe, '--worker-max-analyses=1')
+    # Idle completion off: closed A.v3 leaves the snapshot partial, and the
+    # development request below is refused while an idle completion runs.
+    s = Session(exe, '--worker-max-analyses=1', '--idle-completion-ms=0')
     try:
         caps = s.result(s.send('initialize', {'rootUri': root.as_uri()}))['capabilities']
         assert caps['typeDefinitionProvider'] is True

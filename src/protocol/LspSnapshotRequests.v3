@@ -140,7 +140,7 @@ class LspSnapshotWaiters(owner: LspSnapshotRequests) {
 	def requests = Vector<LspSnapshotRequest>.new();
 	var fired: bool;	// the analysis has ended
 	// Why the analysis failed, if it was a complete analysis of a context
-	// that partial analyses would not analyze completely, or null
+	// that a partial analysis would not analyze completely, or null
 	// (LspSemanticDiagnostics.completes).
 	var failure: string;
 	// Called once the analysis completes, fails, or is dropped.

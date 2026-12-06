@@ -46,7 +46,7 @@ def inspect(s):
     if result is not None:
         assert set(result) in ({'generation', 'complete', 'diagnostics', 'documentVersions'},
                                {'generation', 'complete', 'diagnostics', 'documentVersions', 'projectConfiguration'}), result
-        assert result['complete'] is True, result
+        assert isinstance(result['complete'], bool), result
         for stamp in result['documentVersions']:
             assert set(stamp) == {'uri', 'version', 'current'}, stamp
     return result
@@ -98,7 +98,9 @@ def publication_case(exe, work, mode):
     c.write_text(C)
     (root / '.virgil-lsp.json').write_text(json.dumps({'version': 1, 'projects': [
         {'name': 'p', 'sources': ['A.v3', 'dep/B.v3', 'C.v3']}]}))
-    s = Session(exe)
+    # Idle completion off: a complete analysis after 2 s without changes would
+    # add a generation that completed() could take for the one it waits for.
+    s = Session(exe, '--idle-completion-ms=0')
     paused = None
     observed = {}
     try:
@@ -107,7 +109,10 @@ def publication_case(exe, work, mode):
         paused = worker_pid(s)
         os.kill(paused, signal.SIGSTOP)
         open_file(s, a.as_uri(), A)
-        assert inspect(s)['generation'] == 1  # didOpen captured before this reply.
+        first = inspect(s)
+        assert first['generation'] == 1  # didOpen captured before this reply.
+        # The development request analyzes every file.
+        assert first['complete'] is True, first
         if mode == 'same-length-edit':
             b.write_bytes(B.replace('missing', 'unknown').encode())
         elif mode == 'shorter':
@@ -140,6 +145,8 @@ def publication_case(exe, work, mode):
         os.kill(paused, signal.SIGCONT)
         paused = None
         snapshot = completed(s, 3 if mode == 'reported-unchanged' else 2)
+        # The automatic analysis collects only open A.v3's occurrences.
+        assert snapshot['complete'] is False, snapshot
         blocked = mode in {'same-length-edit', 'shorter', 'longer', 'deleted',
                            'file-symlink', 'directory-symlink'}
         if blocked:
@@ -180,6 +187,7 @@ def overlay_case(exe, work):
         s.initialize()
         open_file(s, uri, text, version=-3)
         result = s.result(s.analyze([uri]))
+        assert result['complete'] is True, result
         assert result['documentVersions'] == [{'uri': uri, 'version': -3, 'current': True}]
         # A duplicate/rejected version must leave the accepted record current.
         notify(s, 'textDocument/didChange', {'textDocument': {'uri': uri, 'version': -3},
@@ -189,7 +197,9 @@ def overlay_case(exe, work):
                                            'contentChanges': [{'text': text}]})
         assert inspect(s)['documentVersions'][0]['current'] is False
         result = s.result(s.analyze([uri]))
+        assert result['complete'] is True, result
         assert result['documentVersions'][0]['current'] is True
+        assert inspect(s) == result
         notify(s, 'textDocument/didClose', {'textDocument': {'uri': uri}})
         assert inspect(s)['documentVersions'][0]['current'] is False
         open_file(s, uri, text, version=-2)
@@ -197,6 +207,7 @@ def overlay_case(exe, work):
         # Disk freshness remains stamp-based even if unreported bytes change.
         notify(s, 'textDocument/didClose', {'textDocument': {'uri': uri}})
         result = s.result(s.analyze([uri]))
+        assert result['complete'] is True, result
         path.write_text('def changed = 2;\n')
         assert inspect(s) == result
         changed(s, uri)

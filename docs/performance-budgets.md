@@ -466,7 +466,12 @@ the targets.
   publication). The post-edit semantic publication
   (`semantic_diagnostic`) includes the 200 ms debounce, `DEBOUNCE_MS` in
   `src/protocol/LspSemanticDiagnostics.v3`, plus the full project
-  analysis.
+  analysis, and the first-semantic cells include the first automatic
+  analysis. Since
+  [ADR-0021](decisions/0021-partial-analysis-snapshots.md#8-budgets-and-benchmark),
+  it collects occurrences only for the open documents on a project with
+  closed files, so these cells measure less work there than the baselines
+  and targets below, which were captured when it collected every file's.
 - **Units.** Latencies are milliseconds; memory is bytes, with MiB
   (1,048,576 bytes) given where used.
 - **Percentiles.** Each percentile interpolates linearly between the order

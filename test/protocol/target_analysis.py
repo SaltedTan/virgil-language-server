@@ -105,7 +105,10 @@ def run(exe, root):
     ri_runtime = VIRGIL / 'rt/native/RiRuntime.v3'
     linux_const = VIRGIL / 'rt/x86-64-linux/LinuxConst.v3'
     system = VIRGIL / 'rt/x86-64-linux/System.v3'
-    s = Session(exe)
+    # Idle completion off: the closed runtime files leave the snapshots
+    # partial, and the development requests below are refused while an idle
+    # completion runs.
+    s = Session(exe, '--idle-completion-ms=0')
     c = Client(s)
     try:
         s.result(s.send('initialize', {

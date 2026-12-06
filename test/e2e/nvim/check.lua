@@ -286,9 +286,16 @@ local function check()
   vim.cmd.edit(vim.fs.joinpath(root, "words", "Words.v3"))
   local words_uri = vim.uri_from_bufnr(0)
   -- Only a program that resolves StringBuilder from lib/util has this single error.
+  -- The project's first analysis publishes it for the closed file, without a
+  -- version; wait for an analysis of the open buffer, whose publication has
+  -- its version, so that the server has the document open before the
+  -- requests below. A request about a closed file waits for a complete
+  -- analysis. If the client opens it during the wait and it is still open
+  -- when the wait ends, the request gets its method's reply for a changed
+  -- document.
   wait_for("semantic diagnostics for words/Words.v3", function()
     local last = latest(words_uri)
-    return last ~= nil and #last.diagnostics > 0
+    return last ~= nil and last.version ~= nil and #last.diagnostics > 0
   end, 40000)
   local semantic = latest(words_uri).diagnostics
   assert(#semantic == 1 and semantic[1].code == "TypeError"

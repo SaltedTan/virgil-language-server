@@ -144,8 +144,11 @@ class Session:
         assert not self.waiting, self.waiting
 
     def logs(self):
-        self.err.seek(0)
-        return self.err.read().decode(errors="replace")
+        fd = self.err.fileno()
+        data = bytearray()
+        while chunk := os.pread(fd, 65536, len(data)):
+            data.extend(chunk)
+        return data.decode(errors="replace")
 
     def close_input(self):
         try:
@@ -415,7 +418,10 @@ def inheritance_cycles(exe, work):
         args = ["-lang:open-types"] if index == 2 else []
         (root / ".virgil-lsp.json").write_text(json.dumps({"version": 1, "projects": [
             {"name": "cycle", "sources": ["Cycle.v3", "Other.v3"], "compilerArgs": args}]}))
-        s = Session(exe)
+        # Idle completion off: closed Cycle.v3 leaves the snapshot partial,
+        # and the development request below is refused while an idle
+        # completion runs.
+        s = Session(exe, "--idle-completion-ms=0")
         try:
             s.result(s.send("initialize", {"rootUri": root.as_uri()}))
             s.send("textDocument/didOpen", {"textDocument": {
@@ -472,7 +478,8 @@ def long_error_chains(exe, work):
         over_chains = ()
     for operators in error_chains:
         root, chain, other = chain_project(work, operators, observer)
-        s = Session(exe)
+        # With Chain.v3 closed, virgil-lsp/analyze would be refused during idle completion.
+        s = Session(exe, "--idle-completion-ms=0")
         try:
             s.result(s.send("initialize", {"rootUri": root.as_uri()}))
             s.send("textDocument/didOpen", {"textDocument": {
@@ -513,7 +520,8 @@ def long_error_chains(exe, work):
     # file's queries return null.
     for operators in over_chains:
         root, chain, other = chain_project(work, operators, observer)
-        s = Session(exe)
+        # With Chain.v3 closed, virgil-lsp/analyze would be refused during idle completion.
+        s = Session(exe, "--idle-completion-ms=0")
         try:
             s.result(s.send("initialize", {"rootUri": root.as_uri()}))
             s.send("textDocument/didOpen", {"textDocument": {
