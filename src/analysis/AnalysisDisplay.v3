@@ -29,12 +29,13 @@ class AnalysisWorkerDeclaration extends AnalysisDeclaration {
 	var rendered: bool;
 	var usedSourceType: bool;
 	// The per-worker keyed hash is constant for this declaration. Calls and
-	// the encoder index it many times, without hashing its path again.
-	def var positionHash: int;
-	new(kind: AnalysisDeclKind, name: string, range: AnalysisRange, signature: string, syntax, ownType)
+	// the encoder index it many times, without hashing its path again. It is
+	// AnalysisTables.hashPosition of its range's start and its kind, which its
+	// display key hashes too (see AnalysisDisplay.declaration).
+	def positionHash: int;
+	new(kind: AnalysisDeclKind, name: string, range: AnalysisRange, signature: string, syntax, ownType, positionHash)
 			super(kind, name, range) {
 		this.signature = signature;
-		positionHash = int.view(AnalysisTables.hashPosition(range.path, range.beginLine, range.beginColumn, kind.tag));
 	}
 }
 
@@ -43,8 +44,8 @@ class AnalysisWorkerDeclaration extends AnalysisDeclaration {
 // and the encoder reads it without the syntax. Reading it from the syntax as
 // the result was encoded took 4.5 ms of the Aeneas sources' 55 ms.
 class AnalysisFlaggedWorkerDeclaration extends AnalysisWorkerDeclaration {
-	new(kind: AnalysisDeclKind, name: string, range: AnalysisRange, signature: string, syntax: Decl, ownType: Type)
-		super(kind, name, range, signature, syntax, ownType) { }
+	new(kind: AnalysisDeclKind, name: string, range: AnalysisRange, signature: string, syntax: Decl, ownType: Type, positionHash: int)
+		super(kind, name, range, signature, syntax, ownType, positionHash) { }
 	def flagged() -> bool { return true; }
 }
 
@@ -66,7 +67,8 @@ class AnalysisDisplay(sources: AnalysisSourceMaps) {
 	private def hintTypeStates = Vector<byte>.new();
 	private def hintTypeStack = Vector<int>.new();
 	private def hintChildren = Vector<List<Type>>.new();
-	private def declarations = AnalysisIndexMap<(Token, AnalysisDeclKind)>.new(AnalysisDeclarationKeys.hash, AnalysisDeclarationKeys.equal);
+	private def keys = AnalysisDeclarationKeyHash.new();
+	private def declarations = AnalysisIndexMap<(Token, AnalysisDeclKind)>.new(keys.hash, AnalysisDeclarationKeys.equal);
 	private def declarationList = Vector<AnalysisWorkerDeclaration>.new();
 	// Distinct source-type targets, registered when collection resolves one.
 	private def sourceTargets = Vector<AnalysisDeclaration>.new();
@@ -95,10 +97,10 @@ class AnalysisDisplay(sources: AnalysisSourceMaps) {
 		if (token == null || token.beginLine <= 0) return null;
 		var key = (token, kind), index = declarations.add(key);
 		if (index < declarationList.length) return declarationList[index];
-		var range = sources.range(token), text = signature(kind, token, decl);
+		var range = sources.range(token), text = signature(kind, token, decl), hash = keys.hash(key);
 		var own = if(decl == null, t, ownType(decl)), d: AnalysisWorkerDeclaration;
-		if (flagged(kind, decl)) d = AnalysisFlaggedWorkerDeclaration.new(kind, token.image, range, text, decl, own);
-		else d = AnalysisWorkerDeclaration.new(kind, token.image, range, text, decl, own);
+		if (flagged(kind, decl)) d = AnalysisFlaggedWorkerDeclaration.new(kind, token.image, range, text, decl, own, hash);
+		else d = AnalysisWorkerDeclaration.new(kind, token.image, range, text, decl, own, hash);
 		d.typeTarget = index + 1;
 		declarationList.put(d);
 		return d;
@@ -943,6 +945,37 @@ component AnalysisDeclarationKeys {
 		return a.0 == b.0 && a.1 == b.1;
 	}
 }
+
+// AnalysisDeclarationKeys.hash, for a program's declarations, which keeps
+// the hashes of the paths that their tokens were last found in
+// (AnalysisTables.hashPath) by the identity of the path, which a file's
+// tokens share: a use's declaration is mostly in its own file or a few
+// others. Hashing each path once, rather than for each of the lookups,
+// took 3 ms, 3%, from collecting the Aeneas sources' occurrences.
+class AnalysisDeclarationKeyHash {
+	private def recentPaths = Array<string>.new(RECENT_PATHS);
+	private def recentHashes = Array<u64>.new(RECENT_PATHS);
+	private var nextRecent: int;
+
+	def hash(key: (Token, AnalysisDeclKind)) -> int {
+		var t = key.0, path = t.fileName, pathHash: u64;
+		var i = 0;
+		while (i < RECENT_PATHS && recentPaths[i] != path) i++;
+		if (i < RECENT_PATHS && path != null) {
+			pathHash = recentHashes[i];
+		} else {
+			pathHash = AnalysisTables.hashPath(path);
+			if (path != null) {
+				recentPaths[nextRecent] = path;
+				recentHashes[nextRecent] = pathHash;
+				nextRecent = (nextRecent + 1) & (RECENT_PATHS - 1);
+			}
+		}
+		return int.view(AnalysisTables.positionIn(pathHash, t.beginLine, t.beginColumn, key.1.tag));
+	}
+}
+// The paths whose hashes AnalysisDeclarationKeyHash keeps, a power of two.
+def RECENT_PATHS = 8;
 
 // Writes a call site's display text. A call is "path:@open-close call", then
 // its callee, as "METHOD add" for a declaration or "builtin", and ": " and

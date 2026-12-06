@@ -470,12 +470,22 @@ component AnalysisTables {
 		return int.view(sipHash(bytes, length, 0, 0));
 	}
 	// The hash of a position in {path}, which may be null: a line, a column,
-	// and a small tag, such as a declaration kind's. The three share the
-	// prefix word, which keeps them apart for any line below 2^24 and tag
-	// below 256, beyond a supported source's size.
+	// and a small tag, such as a declaration kind's. It is the hash of two
+	// words, {path}'s hash (hashPath) and the position, so that a caller that
+	// looks up many positions in one path can hash the path once
+	// (positionIn). The line, column, and tag share the second word, which
+	// keeps them apart for any line below 2^24 and tag below 256, beyond a
+	// supported source's size.
 	def hashPosition(path: string, line: int, column: int, tag: int) -> u64 {
-		var prefix = (u64.view(line) << 40) ^ (u64.view(u32.view(column)) << 8) ^ u64.view(tag);
-		return hashBytes(path, if(path != null, path.length), prefix);
+		return positionIn(hashPath(path), line, column, tag);
+	}
+	// The hash of {path}, which may be null, for positionIn.
+	def hashPath(path: string) -> u64 {
+		return hashBytes(path, if(path != null, path.length), 0);
+	}
+	// hashPosition, given its path's hash {pathHash} from hashPath.
+	def positionIn(pathHash: u64, line: int, column: int, tag: int) -> u64 {
+		return hashWords(pathHash, (u64.view(line) << 40) ^ (u64.view(u32.view(column)) << 8) ^ u64.view(tag));
 	}
 	// Negative, zero, or positive as {a} is before, equal to, or after {b}
 	// in byte order.
@@ -522,6 +532,29 @@ component AnalysisTables {
 			} else if (i >= 0) {
 				m = Ref<Layout_u64>.at(bytes, i).val;
 			}
+			v3 ^= m;
+			v0 += v1; v1 = (v1 << 13) | (v1 >> 51); v1 ^= v0; v0 = (v0 << 32) | (v0 >> 32);
+			v2 += v3; v3 = (v3 << 16) | (v3 >> 48); v3 ^= v2;
+			v0 += v3; v3 = (v3 << 21) | (v3 >> 43); v3 ^= v0;
+			v2 += v1; v1 = (v1 << 17) | (v1 >> 47); v1 ^= v2; v2 = (v2 << 32) | (v2 >> 32);
+			v0 ^= m;
+		}
+		v2 ^= 0xFF;
+		for (r < 3) {
+			v0 += v1; v1 = (v1 << 13) | (v1 >> 51); v1 ^= v0; v0 = (v0 << 32) | (v0 >> 32);
+			v2 += v3; v3 = (v3 << 16) | (v3 >> 48); v3 ^= v2;
+			v0 += v3; v3 = (v3 << 21) | (v3 >> 43); v3 ^= v0;
+			v2 += v1; v1 = (v1 << 17) | (v1 >> 47); v1 ^= v2; v2 = (v2 << 32) | (v2 >> 32);
+		}
+		return v0 ^ v1 ^ v2 ^ v3;
+	}
+	// SipHash-1-3 of the 16 little-endian bytes of {w0} and {w1}, as sipHash
+	// would hash them from an array, with the rounds written out as there.
+	private def hashWords(w0: u64, w1: u64) -> u64 {
+		var v0 = key0 ^ 0x736f6d6570736575ul, v1 = key1 ^ 0x646f72616e646f6dul;
+		var v2 = key0 ^ 0x6c7967656e657261ul, v3 = key1 ^ 0x7465646279746573ul;
+		for (b < 3) {
+			var m = if(b == 0, w0, if(b == 1, w1, 16ul << 56));
 			v3 ^= m;
 			v0 += v1; v1 = (v1 << 13) | (v1 >> 51); v1 ^= v0; v0 = (v0 << 32) | (v0 >> 32);
 			v2 += v3; v3 = (v3 << 16) | (v3 >> 48); v3 ^= v2;
