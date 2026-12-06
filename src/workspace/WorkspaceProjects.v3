@@ -16,6 +16,11 @@ class ProjectContext(config: ProjectRevision, definition: ProjectDefinition) {
 	// LspSemanticDiagnostics.whenAnalyzed). A context never analyzed, or
 	// whose analysis failed after the eviction, has neither.
 	var evicted: bool;
+	// The reason this context's complete analysis failed, latched because no
+	// event scheduled the context while it ran, or null. Until the next
+	// event that schedules the context, a request that needs a complete
+	// analysis fails at once with it (LspSemanticDiagnostics.completionFailed).
+	var completionFailure: string;
 	var lastUsed: long;
 	def contains(path: string, memberOnly: bool) -> bool {
 		for (s in sources) { if (Strings.equal(path, s.path) && (!memberOnly || s.member)) return true; }
