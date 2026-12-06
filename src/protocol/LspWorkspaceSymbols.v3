@@ -48,7 +48,7 @@ class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 		var q = LspWorkspaceSymbolQuery.new(this, JsonValue.String.!(query).v);
 		// A longer query is answered at once, so that waiting requests hold
 		// at most MAX_DEFERRED_QUERY_BYTES each.
-		if (q.query.length <= MAX_DEFERRED_QUERY_BYTES && requests.submitSearch(request, q.reply)) return (false, q.NONE);
+		if (requests.submitSearch(request, q.reply, q.query.length <= MAX_DEFERRED_QUERY_BYTES)) return (false, q.NONE);
 		return (true, search(q.query));
 	}
 	// The reply to a request for {query}, from the snapshots that the loaded

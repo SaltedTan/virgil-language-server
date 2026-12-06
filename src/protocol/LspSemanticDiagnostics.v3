@@ -205,12 +205,13 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// cannot evict another's snapshot before its wait exists. {candidate}
 	// makes a listener for each context; whenAnalyzed describes how a
 	// listener is kept and notified.
-	def whenComplete(candidate: void -> LspSnapshotWaiters) -> Array<LspSnapshotWaiters> {
+	def whenComplete(candidate: void -> LspSnapshotWaiters, canWait: bool) -> Array<LspSnapshotWaiters> {
 		// With partial analyses off, nothing is selected, and the request
 		// leaves configuration changes to the next poll, which applies them
 		// after its reply.
 		if (closed || !partialAnalyses) return NO_LISTENERS;
 		reconcile();
+		if (!canWait) return NO_LISTENERS;
 		var selected = Vector<ProjectContext>.new();
 		for (ctx in projects.loadedContexts()) {
 			if (ctx.completionFailure != null) continue;

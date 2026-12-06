@@ -178,7 +178,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	// registering a listener that the function makes where an analysis has
 	// none, or none if it needs none (LspSemanticDiagnostics.whenComplete).
 	// Without it, a search is answered at once.
-	var whenComplete: (void -> LspSnapshotWaiters) -> Array<LspSnapshotWaiters>;
+	var whenComplete: (void -> LspSnapshotWaiters, bool) -> Array<LspSnapshotWaiters>;
 	// Every waiting request in arrival order, after some answered ones, which
 	// {compact} removes.
 	private var arrivals = Vector<LspSnapshotRequest>.new();
@@ -399,14 +399,14 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	}
 	// Defers {request}, which names no document, until the complete
 	// analyses that whenComplete returns have ended, and then answers it once
-	// with {search}. Returns false, without deferring it, if there are none or
-	// all have ended, so that the caller answers it at once. While it waits,
-	// it takes one of the MAX_WAITING slots, and if it loses that slot, it is
-	// answered with {search} at once; cancelling it or closing answers it with
-	// RequestCancelled.
-	def submitSearch(request: JsonRpcMessage.Request, search: void -> JsonRpcReply) -> bool {
+	// with {search}. Returns false if {canWait} is false, there are no analyses
+	// to wait for, or all have ended, so the caller answers it at once. While
+	// it waits, it takes one of the MAX_WAITING slots. If it loses that slot,
+	// it is answered with {search} at once; cancelling it or closing answers
+	// it with RequestCancelled.
+	def submitSearch(request: JsonRpcMessage.Request, search: void -> JsonRpcReply, canWait: bool) -> bool {
 		if (whenComplete == null) return false;
-		var listeners = whenComplete(newWaiters), pending = 0;
+		var listeners = whenComplete(newWaiters, canWait), pending = 0;
 		for (waiters in listeners) { if (waiters != null && !waiters.fired) pending++; }
 		if (pending == 0) return false;
 		var evicted = if(waitingCount >= MAX_WAITING, takeOldest());

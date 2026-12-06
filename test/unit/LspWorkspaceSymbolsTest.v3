@@ -1145,7 +1145,7 @@ def prepareBestEffort(t: Tester, s: PartialSymbolSession) {
 // or the server closes, and once it loses its slot to the bound on waiting
 // requests, from the complete snapshots then held.
 def test_partial_cancel_bound_close(t: Tester) {
-	var s = PartialSymbolSession.new(t, true, 1);
+	var s = PartialSymbolSession.new(t, true, 2);
 	s.open(1);
 	s.settle();
 	var id = s.request("closed");
@@ -1180,22 +1180,27 @@ def test_partial_long_query(t: Tester) {
 	t.asserti(1, s.replyCount(short));
 	s.close();
 }
-// A request that waits for a running complete analysis while p1 retains its
-// previous complete snapshot, and MAX_WAITING hovers that wait for the
-// partial analysis behind it.
+// The search waits for p1 and p2, while the hovers wait for p1's next partial
+// analysis. p1 retains its previous complete snapshot during the wait.
 def bounded(t: Tester, s: PartialSymbolSession) {
+	s.open(2);
 	s.references(1);
 	s.settle();
+	var two = s.context(2).snapshot;
+	t.assert(two != null && !two.complete, "p2 needs completion");
 	s.edit(1);
 	var id = s.request("closed");
 	t.assertz(false, s.immediate);
 	t.assertz(true, s.supervisor.busy());
 	s.edit(1);
 	var first = s.nextId;
-	for (i < LspSnapshotRequests.new(null, null, null).MAX_WAITING) s.send("textDocument/hover", 1, "");
+	for (i < 255) s.send("textDocument/hover", 1, "");
+	t.assert(s.reply(id) == null, "the search is still waiting with 255 hovers");
+	s.send("textDocument/hover", 1, "");
 	t.assert(s.reply(first) == null, "the hovers wait");
 	expectSymbols(t, closedSymbols([1], []), s.symbols(id));
 	s.settle();
+	t.assertz(true, s.completeCurrent(2));
 	t.asserti(1, s.replyCount(id));
 	for (h = first; h < s.nextId; h++) t.assert(s.reply(h) != null, "the hovers are answered");
 }

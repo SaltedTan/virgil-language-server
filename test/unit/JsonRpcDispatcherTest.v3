@@ -194,6 +194,22 @@ def test_deferrable_request(t: Tester) {
 	expectReply(t, d, request, null);
 	t.asserti(3, rec.requests);
 	t.asserti(1, other.requests);
+	var deferred = DispatchRecorder.new();
+	var receive = fun (r: JsonRpcMessage.Request) -> void { deferred.onRequest(r); };
+	d.onDeferredRequest("workspace/symbol", receive);
+	expectReply(t, d, request, null);
+	t.asserti(1, deferred.requests);
+	d.onRequest("workspace/symbol", other.onRequest);
+	expectReply(t, d, request, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":42}");
+	d.onDeferredRequest("workspace/symbol", receive);
+	expectReply(t, d, request, null);
+	t.asserti(2, deferred.requests);
+	d.onDeferrableRequest("workspace/symbol", rec.onRequest);
+	rec.defer = false;
+	expectReply(t, d, request, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":7}");
+	t.asserti(4, rec.requests);
+	t.asserti(2, other.requests);
+	t.asserti(2, deferred.requests);
 }
 
 def test_dispatch_parse_error(t: Tester) {
