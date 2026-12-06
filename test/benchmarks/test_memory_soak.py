@@ -25,6 +25,8 @@ soak = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(soak)
 
 HEAP = 402653184
+# The worker's count limit, as the server sets it.
+LIMIT = soak.MAX_ANALYSES
 
 
 def started(pid, heap=HEAP):
@@ -89,13 +91,13 @@ class RetirementTest(unittest.TestCase):
         return workers
 
     def test_count_retirement(self):
-        text = started(10) + "".join(analysis(n) for n in range(1, 101))
-        text += "virgil-lsp: replacing analysis worker 10 after 100 analyses (limit 100)\n"
+        text = started(10) + "".join(analysis(n) for n in range(1, LIMIT + 1))
+        text += f"virgil-lsp: replacing analysis worker 10 after {LIMIT} analyses (limit {LIMIT})\n"
         text += started(11) + analysis(1)
         workers = self.classify(text)
         self.assertEqual(workers.findings, [])
         self.assertEqual(workers.summary()["reasons"], {"count": 1, "live at end": 1})
-        self.assertEqual(workers.workers[0]["analyses"], 100)
+        self.assertEqual(workers.workers[0]["analyses"], LIMIT)
 
     def test_uid_and_heap_eighth_retirements(self):
         text = started(10) + analyses(1, 2) + analysis(3, uid=1 << 28)
@@ -107,20 +109,20 @@ class RetirementTest(unittest.TestCase):
         self.assertEqual([w["ended"]["reason"] for w in workers.workers], ["uid", "live"])
 
     def test_count_takes_precedence_over_live(self):
-        text = started(10) + analyses(1, 99) + analysis(100, live=HEAP)
+        text = started(10) + analyses(1, LIMIT - 1) + analysis(LIMIT, live=HEAP)
         text += f"virgil-lsp: replacing analysis worker 10 because its live heap reached {HEAP} bytes (limit {HEAP // 8})\n"
         workers = self.classify(text)
         self.assertEqual([f["detail"] for f in workers.findings], ["misclassified retirement"])
         self.assertEqual(workers.findings[0]["predicted"], "count")
 
     def test_missed_retirement_and_wrong_live_limit(self):
-        workers = self.classify(started(10) + analyses(1, 100) + analysis(101, limit=HEAP // 4))
+        workers = self.classify(started(10) + analyses(1, LIMIT) + analysis(LIMIT + 1, limit=HEAP // 4))
         self.assertEqual([f["detail"] for f in workers.findings],
                          ["a limit was reached without retirement", "live limit is not an eighth of the heap"])
         # The last one may yet retire in the next piece of the trace, until it ends.
         workers.end()
         self.assertEqual(len(workers.findings), 3)
-        workers = self.classify(started(10) + analyses(1, 100) + started(11))
+        workers = self.classify(started(10) + analyses(1, LIMIT) + started(11))
         self.assertIn("a limit was reached without retirement", [f["detail"] for f in workers.findings])
 
     def test_counter_must_match_observed_completions(self):
@@ -148,7 +150,7 @@ class RetirementTest(unittest.TestCase):
 
     def test_failure_and_unknown_worker(self):
         text = started(10) + "virgil-lsp: analysis worker 10 crashed during an analysis; it ended with signal 9\n"
-        text += "virgil-lsp: replacing analysis worker 99 after 100 analyses (limit 100)\n"
+        text += f"virgil-lsp: replacing analysis worker 99 after {LIMIT} analyses (limit {LIMIT})\n"
         workers = self.classify(text)
         self.assertEqual(workers.workers[0]["ended"]["reason"], "failed")
         self.assertEqual([f["detail"] for f in workers.findings],

@@ -107,7 +107,7 @@ Analyses run one at a time. A worker starts on demand, before an analysis, and i
 | An analysis runs past the wall-clock limit, or a start sends no handshake in time | 10 s each | Failed: timed out, or unavailable for a start |
 | It sends a malformed result payload | — | Failed: malformed |
 | Its result exceeds the decoded allocation budget | 16 MiB (`AnalysisWire.MAX_RESULT_ALLOCATION`) | Failed: too large; reduce the program's source set |
-| After a completed analysis, its analysis count reaches the limit | 100 | Completed |
+| After a completed analysis, its analysis count reaches the limit | 1,000 | Completed |
 | After a completed analysis, its UID counter reaches the limit | 2^28 | Completed |
 | After a completed analysis, its live heap (after the forced pre-send collection, excluding the result) reaches the limit | ⅛ of its heap (48 MB) | Completed |
 
@@ -125,7 +125,7 @@ Before allocating the encoded request, the supervisor measures its aggregate siz
 
 If no worker can be started, the analysis fails as unavailable, and the next analysis tries again. Worker startup and execution failures are logged to standard error as warnings, with the process ID and exit status when available. Invalid frame lengths or truncated frames close the result stream and are reported as crashes; malformed result payloads are reported as malformed. Exceeding the decoded allocation budget is instead reported as `TOO_LARGE`, with the budget in bytes and advice to reduce the program's source set. Decoding stops before the allocation that would exceed the budget, so the remaining payload and restart-policy state are not validated. The supervisor conservatively replaces that worker too, without calling its result malformed; replacement does not make the same oversized program fit. `AnalysisSupervisor:over_budget_result_keeps_snapshot` and `AnalysisSupervisor:malformed_result_replaces_worker` cover the distinct outcomes, snapshot preservation, and replacement. Routine replacements get an informational line. A failure never stops the supervising process. The most recent snapshot remains available for inspection, subject to the [snapshot freshness policy](../architecture.md#analysis-snapshots-partly-present), and the next analysis after a worker failure runs in a new worker. The worker inherits standard error, so its trap message and stack trace appear in the server's log.
 
-The UID limit leaves 2^28 IDs of headroom, while one analysis of the Aeneas sources uses 32,462. The count limit is a backstop against growth that the live-heap check cannot see, such as the UID counter itself; replacing a worker costs well under a millisecond. The live-heap limit catches a retention leak long before it can overflow the heap: without #12's cleanup, one analysis of the Aeneas sources retained about 70 MB.
+The UID limit leaves 2^28 IDs of headroom, while one analysis of the Aeneas sources uses 32,462. The count limit is a backstop against growth that the live-heap check cannot see, such as the UID counter itself. Starting a worker costs well under a millisecond, but the analysis that follows in a new worker is slower than in a warm one (see [Count limit](#count-limit)), so the limit is 1,000 analyses; it was 100 until December 2026. The live-heap limit catches a retention leak long before it can overflow the heap: without #12's cleanup, one analysis of the Aeneas sources retained about 70 MB.
 
 ### First clients
 
@@ -153,6 +153,10 @@ Run in process before the worker existed, the same analysis ran out of heap at 1
 
 - Over 300 analyses of the Aeneas sources in one worker, the live heap after each analysis stayed at 164,163 bytes, and the UID counter grew by 32,462 per analysis.
 - Replacing the worker after every analysis of a two-file program cost about 0.6 ms per replacement (200 analyses: 0.14 s, against 0.02 s with one worker).
+
+#### Count limit
+
+The count limit was 100 analyses until December 2026. On a program the size of the Aeneas sources, the analysis that follows a replacement is slower than one in a warm worker: `virgil-lsp analyze --repeat=21` on the 207 Aeneas files, pinned to one hardware thread of an Intel Core i7-14700KF, took 3.01, 3.23 and 3.41 s with `--worker-max-analyses=1`, which starts a worker for each analysis, against 2.54, 2.48 and 2.42 s with one worker, in three interleaved rounds: about 24 to 50 ms for each of the 20 extra starts, 37 ms in the middle round. In a recorded LazyVim session on a 225-file project, all 4 of the worker's replacements came from the count limit. The limit is now 1,000. One thousand analyses of the Aeneas sources use about 32.5 million UIDs, an eighth of the UID limit, and the live-heap limit still replaces a worker that retains memory.
 
 ## Consequences
 

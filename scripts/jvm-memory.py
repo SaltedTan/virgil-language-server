@@ -66,7 +66,7 @@ spec = importlib.util.spec_from_file_location("corpus", ROOT / "scripts/bench-co
 corpus = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(corpus)
 
-DEFAULT_MAX_ANALYSES = 100  # AnalysisWorkerLimits.maxAnalyses
+DEFAULT_MAX_ANALYSES = 1000  # AnalysisWorkerLimits.maxAnalyses
 TIMEOUT = 120
 FLAGS = ("MaxHeapSize", "InitialHeapSize", "ThreadStackSize", "UseSerialGC", "UseG1GC", "UseParallelGC",
          "ReservedCodeCacheSize", "MaxMetaspaceSize", "CompressedClassSpaceSize", "TieredStopAtLevel",

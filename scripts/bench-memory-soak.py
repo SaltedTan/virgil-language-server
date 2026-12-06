@@ -50,7 +50,7 @@ REQUEST_S, RUN_S = 15, 30 * 60
 # The limits the soak checks, as the server sets them: AnalysisWorkerLimits,
 # ParseableTextCache.MAX_BYTES, WorkspaceProjects.MAX_SNAPSHOT_BYTES, and the
 # project input bounds of ProjectLimits and LspAnalysisCapture.
-MAX_ANALYSES, MAX_UID = 100, 1 << 28
+MAX_ANALYSES, MAX_UID = 1000, 1 << 28
 TEXT_CACHE_BYTES = 4 * 1024 * 1024
 SNAPSHOT_BUDGET = 32 * 1024 * 1024
 MAX_PROJECT_FILES, MAX_CAPTURE_BYTES = 1024, 4 * 1024 * 1024
