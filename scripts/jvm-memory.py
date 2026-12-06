@@ -508,13 +508,13 @@ def main():
     limit = args.max_analyses
     if not limit and args.boundary and not (args.prepare or args.startup_only):
         config = configs[0]
-        with tempfile.TemporaryDirectory(prefix="jvm-memory-help-") as temp:
-            probe = Path(temp) / "virgil-lsp"
-            write_launcher(probe, config["java"], config["server_options"], launcher["jar"])
-            try:
-                limit = default_max_analyses(probe)
-            except ValueError as error:
-                parser.error(str(error))
+        try:
+            limit = default_max_analyses(
+                config["java"], *config["server_options"],
+                f"-Dvirgil.lsp.executable={args.exe.resolve()}", "-jar", launcher["jar"],
+            )
+        except ValueError as error:
+            parser.error(str(error))
     if limit:
         args.analyses = args.analyses or limit + 5
         if args.analyses <= limit:

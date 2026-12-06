@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -45,17 +46,18 @@ def default_timeout_ms(exe):
     return int(limits[0])
 
 
-def default_max_analyses(exe):
+def default_max_analyses(exe, *args):
+    command = [str(exe), *map(str, args), "--help"]
     try:
-        out = subprocess.run([str(exe), "--help"], capture_output=True, timeout=30, check=True).stdout
+        out = subprocess.run(command, capture_output=True, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError(f"cannot read the worker count limit from {exe} --help: {error}") from error
+        raise ValueError(f"cannot read the worker count limit from {shlex.join(command)}: {error}") from error
     limits = re.findall(
         rb"^[ \t]*Replace the analysis worker after n analyses \(default ([1-9][0-9]{0,9})\)\.[ \t\r]*$",
         out, re.M,
     )
     if len(limits) != 1:
-        raise ValueError(f"cannot find a single --worker-max-analyses default in {exe} --help")
+        raise ValueError(f"cannot find a single --worker-max-analyses default in {shlex.join(command)}")
     return int(limits[0])
 
 
