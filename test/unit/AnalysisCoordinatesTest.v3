@@ -731,21 +731,31 @@ def test_manufactured_plain_lines(t: Tester) {
 		maps.add(path, text);
 		if (variant == 0) maps.addLines(path, text, ends);
 		if (variant == 1) maps.addLines(path, text, wrong);
-		var distant = maps.range(Token.new(path, "[", lines, indent + 1));
+		var token = Token.new(path, "[", lines, indent + 1), before = OrderedStringMaps.added;
+		var distant = maps.range(token);
+		t.assertl(1L, OrderedStringMaps.added - before);
 		t.asserti(bracket, distant.beginOffset);
 		t.asserti(map.offset(lines, indent + 1, false), distant.beginOffset);
 		t.asserti(bracket + 1, distant.endOffset);
+		var replay = maps.map(path);
+		t.asserti(bracket, maps.range(token).beginOffset);
+		t.assertl(1L, OrderedStringMaps.added - before);
+		t.assert(replay == maps.map(path), "repeated lookup reuses the replay map");
 		for (line = 0; line <= lines + 1; line++) {
 			for (column = 0; column < 40; column++) {
 				t.asserti(map.offset(line, column, false), maps.range(Token.new(path, "[", line, column)).beginOffset);
 			}
 		}
-		// Another source of the path has other lines.
-		var other = AnalysisSourceMaps.new();
-		other.add(path, text);
-		other.addLines(path, Arrays.dup(text), wrong);
-		t.asserti(map.offset(5, 6, false), other.range(Token.new(path, "[", 5, 6)).beginOffset);
 	}
+	var stored = "class C {\n  new() {}\n  def f() {}\n}\n";
+	var replacement = "class C {   new() {}\n  def f() {}\n}\n", replacementEnds = Vector<int>.new();
+	for (i < replacement.length) if (replacement[i] == '\n') replacementEnds.put(i);
+	var other = AnalysisSourceMaps.new();
+	other.add(path, stored);
+	other.addLines(path, replacement, replacementEnds);
+	var ctor = other.range(Token.new(path, "new", 2, 3)), expected = indexOf(stored, "new");
+	t.asserti(expected, ctor.beginOffset);
+	t.asserti(expected + 3, ctor.endOffset);
 }
 
 def test_manufactured_name_spans(t: Tester) {

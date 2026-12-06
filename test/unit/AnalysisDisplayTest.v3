@@ -68,6 +68,11 @@ def test_declaration_key_hash(t: Tester) {
 	var keys = AnalysisDeclarationKeyHash.new(), paths = Array<string>.new(20);
 	for (i < paths.length) paths[i] = Strings.format1("dir/file%d.v3", i % 13);
 	var kinds = [AnalysisDeclKind.CLASS, AnalysisDeclKind.FIELD, AnalysisDeclKind.LOCAL];
+	for (key in [(Token.new(paths[0], "x", 1, 1), AnalysisDeclKind.FIELD),
+			(Token.new(paths[1], "x", 1, 1), AnalysisDeclKind.FIELD),
+			(Token.new(paths[0], "y", 4, 7), AnalysisDeclKind.FIELD)]) {
+		t.asserti(AnalysisDeclarationKeys.hash(key), keys.hash(key));
+	}
 	for (round < 3) {
 		for (i < 400) {
 			var path = paths[(i * 7 + round) % paths.length];
