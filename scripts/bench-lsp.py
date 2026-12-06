@@ -1422,6 +1422,7 @@ class Block:
                     self.measure(kind + "_diagnostic", i, lambda: self.diagnostic(kind),
                                  lambda r: self.validate_diagnostic(kind, r))
             if self.sampler:
+                self.sampler.sample()
                 self.sampler.mark("session")
             for i in range(count):
                 # The restore's definition waits for the edit's automatic analysis,

@@ -866,7 +866,7 @@ class ResourceTest(unittest.TestCase):
         clock = iter(range(100))
         return bench.ResourceSampler(1, read=lambda: reads.pop(0), clock=lambda: next(clock))
 
-    def test_references_after_edit_samples_reply_between_polls(self):
+    def test_diagnostic_and_references_memory_between_polls(self):
         project = json.loads(bench.corpus.MANIFEST.read_text())["projects"]["small"]
         args, (exe,) = bench.parse_args(["--error-result", "--project", "aeneas", "--cpu", "none",
                                        "--warmups", "1", "--operations", "2"])
@@ -908,8 +908,12 @@ class ResourceTest(unittest.TestCase):
                 return {"placeholder": project["query"]["token"], "range": project["query"]["range"]}
 
         def diagnostic(kind, extra=""):
+            nonlocal rss, hwm
             if extra:
                 observe(400)
+            elif kind == "semantic" and restores == diagnostic_restores:
+                rss = 150
+                hwm = max(hwm, rss)
 
         with tempfile.TemporaryFile(dir=ROOT) as log, \
                 mock.patch.object(bench, "Session", return_value=mock.Mock(err=log, proc=mock.Mock(pid=25))), \
@@ -922,12 +926,13 @@ class ResourceTest(unittest.TestCase):
             block.run()
 
         summary = {(entry["scenario"], entry["metric"]): entry["max"] for entry in bench.summaries([row])}
+        self.assertEqual(summary["semantic_diagnostic", "worker.hwm_bytes"], 150)
         self.assertEqual(summary["references_after_edit", "worker.max_rss_bytes"], 300)
         self.assertEqual(summary["references_after_edit", "worker.hwm_bytes"], 300)
         worker, = row["processes"][-1]["resource_summary"]["processes"]
         peaks = {phase: values["max_rss_bytes"] for phase, values in worker["phases"].items()}
         self.assertEqual(peaks["session"], 400)
-        self.assertEqual(peaks["semantic_diagnostic"], 10)
+        self.assertEqual(peaks["semantic_diagnostic"], 150)
         self.assertEqual(peaks["warmup"], 50)
         self.assertEqual(worker["phases"]["references_after_edit"]["samples"], 2 * args.operations)
         self.assertEqual(peaks["error_analysis"], 10)
