@@ -180,12 +180,12 @@ severity, URI, and edited version.
 | --- | --- |
 | `fresh_analysis` | Explicit `virgil-lsp/analyze` send to its decoded reply, including the first worker's startup and full occurrence snapshot. Initialize and open happen before timing. Each iteration starts a fresh server/worker pair. |
 | `reused_analysis` | The same explicit analysis in the last fresh iteration's worker, starting with its second analysis. Warmups are additional analyses. |
-| `definition`, `hover`, `references`, `prepareRename` | A request on a current project snapshot to its decoded reply. An untimed inspection checks freshness before each operation. |
+| `definition`, `hover`, `references`, `prepareRename` | A request on a current, complete project snapshot to its decoded reply. An untimed inspection checks freshness and completeness before each operation; see [Complete snapshots](#complete-snapshots). |
 | `rename` | The rename request through its returned versioned edits, including edited-source capture, worker preflight, and binding validation. |
 | `completion_miss` | A names completion at alternating positions inside the query identifier. Alternation bypasses the one-entry cursor/version cache. |
 | `completion_hit` | Immediately repeat the identical completion at the same position and version. |
 | `syntax_diagnostic` | Full-text `didChange` appending `def benchBroken = ;` to a nonempty `publishDiagnostics` for that version. Only the edited file's parser runs on this path. |
-| `semantic_diagnostic` | Full-text `didChange` appending an unresolved global to its nonempty diagnostic publication, including the 200 ms debounce and full project analysis. |
+| `semantic_diagnostic` | Full-text `didChange` appending an unresolved global to its nonempty diagnostic publication, including the 200 ms debounce and the project's automatic analysis. With partial analyses ([ADR-0021](decisions/0021-partial-analysis-snapshots.md)), that analysis collects occurrences for the open query document only. |
 
 Before each error edit, an untimed restore sends the original text, awaits a
 successful definition reply, and checks its version. That reply drains the
@@ -198,6 +198,50 @@ cursor distributions need separate benchmarks. The
 [typing-burst scenario](#cancelled-completion-typing-burst) covers a fixed burst
 of cancelled completions. See [Editor session](#editor-session) for the typing
 replay.
+
+### Complete snapshots
+
+The benchmark opens only the query document. On a build with partial analyses
+([ADR-0021](decisions/0021-partial-analysis-snapshots.md)), the configuration's
+first automatic analysis, which the untimed definition after opening the
+configuration waits for, collects occurrences for that document only, so its
+snapshot is partial on a project with more than one file. Before the measured
+navigation loop, one untimed `references` request, with its answer checked,
+waits for a complete analysis. The inspection before each measured
+`definition`, `hover`, `references`, `prepareRename`, and `rename` then
+requires the `virgil-lsp/snapshot` reply's `complete: true`. Nothing in the loop
+replaces the snapshot: a rename's
+preflight and a completion's query analysis are temporary.
+
+The reply has no `complete` member before worker protocol version 19, when
+every snapshot was complete. The inspection accepts a missing member only from
+a build known to predate version 19, and the build's replies never decide
+that. Revision `01226b9b` uses version 19 and predates the `complete` member,
+so it cannot be used as a comparison build. `make bench-metadata` records the
+compiled `AnalysisWire.PROTOCOL_VERSION` as `analysis_protocol_version` in
+`benchmark-build.json`. For older metadata without it, such as a
+[comparison](#compare-builds)'s base built with its own scripts, the client
+reads `src/worker/AnalysisWire.v3` in the checkout that built the executable.
+A relative output path identifies the checkout. With an absolute output path,
+the client searches upward from the executable's directory. It uses a source
+file only when its SHA-256 is the one the metadata records. Each build's
+`analysis_protocol` in the JSON has the `version` and
+its `source` (`metadata` or `source`), both null when neither tells, as for a
+smoke run without metadata.
+
+`syntax_diagnostic`, `semantic_diagnostic`, and `editor_session` keep their
+sequencing: the restore, then the timed edit or typing, with no pause.
+[ADR-0021, section 5](decisions/0021-partial-analysis-snapshots.md#5-idle-completion)
+plans snapshot completion after 2 s without a scheduling event. No build has
+implemented it yet. Each sample records `complete_analyses`, the number of
+complete automatic analyses from the start of the operation through the end of
+its snapshot probe capture, including any that finish after the timer stops
+and before that cutoff. It counts the server's `snapshot_complete` probes
+with the value 1. It is null without probes or on
+builds that emit only `snapshot_bytes`, and summaries leave a null out. Generic
+probe summaries omit `snapshot_complete`. A build that emits it must emit it
+beside each `snapshot_bytes` in the session trace.
+`--require-probes` still checks the other probes on older builds.
 
 ### Error-result regression
 
@@ -313,6 +357,7 @@ that names arrive: whether they do, and how soon, is what the scenario measures.
 | `word_first_names_ms` | From the first key of `{token}` and of the second `benchA` to the first names reply to a request for that word, or null if none arrived. Summaries add one row per word that has a value. |
 | `hints_ms`, `tokens_ms`, `diagnostic_latency_ms` | From the last key to the final nonempty hint reply, the final semantic-tokens reply, and the exact diagnostic publication. |
 | `discarded_analyses`, `worker_replacements` | Server log lines that say `discarded analysis` and `replacing analysis worker` during the operation. |
+| `complete_analyses` | Complete automatic analyses during the operation ([Complete snapshots](#complete-snapshots)). |
 | `request_ids`, `probes` | Every request sent, and every emitted probe, as the typing burst records them. |
 
 Summaries report each numeric field as the other scenarios report `latency_ms`;
@@ -517,6 +562,7 @@ phase clocks use the existing `System.ticksUs` wall clock. Interpret phases as:
 | server `substitution_us`, `substituted_files` | Method-body fallback and current-text repair for a project submission, after `capture_us`, and how many files they substituted. |
 | server `prepare_us` | Capture through any substitution and snapshot admission, to the worker request, for automatic and explicit analyses, including explicit URI lists. |
 | server `complete_us` | An automatic analysis's completion after `roundtrip_us`: recording document versions, updating the last-parseable text cache, and publishing diagnostics. |
+| server `snapshot_bytes`, `snapshot_complete` | For each automatic analysis that installs a snapshot, its charge, and 1 if the snapshot is complete or 0 if its analysis selected files ([ADR-0021](decisions/0021-partial-analysis-snapshots.md)). Builds before `snapshot_complete` emit only `snapshot_bytes`. Both carry the snapshot's generation as the analysis number. |
 | server `parser_diagnostics_us` | An open document's parse for its syntax diagnostics, on opening, an accepted text edit, or a change to its project's language options, before any whole-program analysis. |
 
 Phase times include GC that occurs within the phase; do not add `adapter_us` to
@@ -568,9 +614,10 @@ thread exits before the session shuts down.
 
 Metadata includes the corpus, both revisions, generated
 BuildInfo, compiler and binary hashes, compilation commands/source hashes, heap
-settings, host CPU, logical cores, kernel, Python, load, affinity, the worker CPU
+settings, the worker protocol version, host CPU, logical cores, kernel, Python, load, affinity, the worker CPU
 with `--worker-cpu`, governors when readable, and all server command lines. Missing build metadata fails with a request
-to rebuild using `make bench-metadata` with the executable's `BUILD` directory.
+to run `make bench-metadata` from the build's checkout using the executable's
+`BUILD` directory, preferably as a checkout-relative path.
 
 ### Unchanged-file parse work (2026-11-01)
 
