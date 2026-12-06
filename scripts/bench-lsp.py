@@ -568,7 +568,13 @@ def location(site):
     return {"uri": (ROOT / site["path"]).as_uri(), "range": site["range"]}
 
 
-REFERENCES_AFTER_EDIT_LIMIT_MS = 750
+# references_after_edit aims to send its timed request well before the idle
+# period that the restore's edit starts (1,000 ms, ADR-0021 section 5).
+# The timing guard leaves a 100 ms margin. Server scheduling still
+# determines which event starts the complete analysis. A restore that
+# reaches the limit is discarded and repeated, at most this many times in all.
+REFERENCES_AFTER_EDIT_LIMIT_MS = 900
+REFERENCES_AFTER_EDIT_ATTEMPTS = 3
 FIRST_SEMANTIC_ORDERS = ("config_first", "source_first")
 
 # --parse-work (#359): one unique anchor in each project's query file and two
@@ -1431,10 +1437,20 @@ class Block:
             for i in range(count):
                 # The restore's definition waits for the edit's automatic analysis,
                 # which a build with partial analyses makes partial; references then
-                # needs a complete one (ADR-0021, section 8).
-                restore_started = time.monotonic()
-                self.restore()
-                complete = self.snapshot_complete(self.snapshot())
+                # needs a complete one (ADR-0021, section 8). A restore that took
+                # too long to leave time before the idle period is repeated.
+                late = 0
+                while True:
+                    restore_started = time.monotonic()
+                    self.restore()
+                    complete = self.snapshot_complete(self.snapshot())
+                    delay_ms = (time.monotonic() - restore_started) * 1000
+                    if delay_ms < REFERENCES_AFTER_EDIT_LIMIT_MS:
+                        break
+                    late += 1
+                    check(late < REFERENCES_AFTER_EDIT_ATTEMPTS,
+                          ("references_after_edit", i, "restore-to-flush delay reached its limit (ms)",
+                           round(delay_ms, 1), REFERENCES_AFTER_EDIT_LIMIT_MS))
 
                 def check_send_deadline():
                     delay_ms = (time.monotonic() - restore_started) * 1000
@@ -1447,6 +1463,7 @@ class Block:
                                                   after_send=check_send_deadline),
                              self.validate_references)
                 self.row["samples"][-1]["complete_before"] = complete
+                self.row["samples"][-1]["late_restores"] = late
             self.restore()
             if self.args.error_result and self.row["project"] == "aeneas":
                 # Reproduce #240's diagnostic-bearing RESULT growth cliff.
