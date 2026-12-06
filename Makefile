@@ -89,15 +89,15 @@ endif
 # BENCH=1 is for a separate build directory only. Normal compilation removes
 # BenchProbe and all its calls. GcStats.enabled counts bytes without verbose output.
 BENCH ?= 0
-# PARSE_REUSE=1 turns on the lean-parse prototype (AnalysisParseReuse), also
-# for a separate build directory only.
-PARSE_REUSE ?= 0
+# PARSE_REUSE=0 turns off lean parsing of unchanged files (AnalysisParseReuse),
+# which is on by default, also for a separate build directory only.
+PARSE_REUSE ?= 1
 comma := ,
 ifeq ($(BENCH),1)
 BENCH_FIELDS = BenchProbe.enabled=true,GcStats.enabled=true
 endif
-ifeq ($(PARSE_REUSE),1)
-BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))AnalysisParseReuse.DEFAULT=true
+ifeq ($(PARSE_REUSE),0)
+BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))AnalysisParseReuse.DEFAULT=false
 endif
 ifneq ($(BENCH_FIELDS),)
 BENCH_FLAGS = -redef-field=$(BENCH_FIELDS)

@@ -1,9 +1,9 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-// Lean parsing of unchanged files, a prototype that is off by default: a
-// worker built with -redef-field=AnalysisParseReuse.DEFAULT=true, which
-// `make PARSE_REUSE=1` passes, turns it on.
+// Lean parsing of unchanged files, which is on by default: a worker built
+// with -redef-field=AnalysisParseReuse.DEFAULT=false, which
+// `make PARSE_REUSE=0` passes, turns it off.
 //
 // A whole-program parse records, for each file, the positions that its
 // diagnostics would need, counts its expression chains against the limit
@@ -21,7 +21,7 @@
 // the last whole-program parse only; a file is compared with it byte for
 // byte.
 component AnalysisParseReuse {
-	def DEFAULT = false;
+	def DEFAULT = true;
 	var enabled = DEFAULT;
 	private var memo: AnalysisParseMemo;
 
