@@ -290,9 +290,11 @@ def test_repeated_paths(t: Tester) {
 // A lean parse that reports an error is undone and the file parsed in full.
 // No input is known to do that, so the memo is told that broken bytes parsed.
 def test_failed_lean_parse(t: Tester) {
-	var prefix = "component Broken {\n/*\t*/ def f() => C.[](";
-	var broken = StringBuilder.new().puts(prefix).puts("in);\n}\n").toString();
-	var program = sources([("ok.v3", "def ok = 1;"), ("broken.v3", broken), ("after.v3", "def after = ok;")]);
+	var broken = StringBuilder.new().puts("def chain = 1");
+	for (i < HostRuntime.chainLimit() + 1) broken.puts(" + 1");
+	var chainEnd = broken.length;
+	var text = broken.puts(";\ndef if = 0;\n").toString();
+	var program = sources([("ok.v3", "def ok = 1;"), ("broken.v3", text), ("after.v3", "def after = ok;")]);
 	AnalysisParseReuse.clear();
 	AnalysisParseReuse.enabled = true;
 	var memo = AnalysisParseReuse.begin(AeneasAdapter.languageFingerprintOf([]), ["ok.v3", "broken.v3", "after.v3"]);
@@ -306,9 +308,9 @@ def test_failed_lean_parse(t: Tester) {
 	restore();
 	if (reused.diagnostics.length == 0) return t.fail("the broken file must report a diagnostic");
 	var d = reused.diagnostics[0];
-	t.assert_string("keyword \"in\" cannot be used as identifier", d.message);
-	t.asserti(prefix.length, d.beginOffset);
-	t.asserti(prefix.length + 2, d.endOffset);
+	t.assert_string("expression too long; parsing stopped here", d.message);
+	t.assert(d.beginOffset > 0 && d.beginOffset < chainEnd, "the retry must stop inside the expression");
+	t.asserti(d.beginOffset, d.endOffset);
 	sameBytes(t, resultOf(full, program, null), resultOf(reused, program, null));
 }
 // An analysis with a scope query keeps the query file's syntax index and may

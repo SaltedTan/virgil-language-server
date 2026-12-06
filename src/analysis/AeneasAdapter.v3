@@ -940,18 +940,21 @@ component AeneasAdapter {
 		for (i = 0; i < prog.files.length && errors.notTooMany; i++) {
 			var input = prog.inputs[i], path = prog.files[i];
 			var record = errors.numErrors == 0 && input.length <= DeclarationComments.MAX_INPUT;
-			var capture = coordinates.capture(path);
 			var parsed = if(memo != null && !keepsAll && !(syntax != null && Strings.equal(path, queryPath)),
 				memo.find(path, input, record));
 			var before = errors.numErrors;
 			var start = if(BenchProbe.enabled && parsed != null, BenchProbe.now(), 0);
+			var capture = if(parsed != null, coordinates.capture(path));
 			var file = if(parsed != null, parseLean(path, input, errors, prog.typeCache, capture));
 			var lean = file != null;
 			var index: SymbolSyntaxIndex;
 			if (!lean) {
 				index = if(syntax != null, SymbolSyntaxIndex.new(), if(record, comments.reuse()));
 				if (syntax != null) syntax.add(path, index);
-				if (BenchProbe.enabled && parsed == null) start = BenchProbe.now();
+				if (parsed == null) {
+					if (BenchProbe.enabled) start = BenchProbe.now();
+					capture = coordinates.capture(path);
+				}
 				file = AnalysisSingleFileParser.parse(path, input, errors, index, prog.typeCache, capture);
 			}
 			files.put(file);
