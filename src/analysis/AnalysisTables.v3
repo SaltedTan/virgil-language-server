@@ -346,6 +346,14 @@ class AnalysisStringTable {
 }
 
 component AnalysisTables {
+	def sleb32Size(value: int) -> int {
+		var size = 1;
+		while (value < -64 || value > 63) {
+			value = value >> 7;
+			size++;
+		}
+		return size;
+	}
 	// Sorts {a} stably by {before}, and returns the sorted array, which may
 	// be {a} or one scratch array. Arrays.sort allocates at every level of
 	// its merge sort, which is enough garbage, over a large program's

@@ -126,8 +126,9 @@ class AnalysisTypeTargetEncoding(workerCount: int, declarations: AnalysisIndexMa
 				decl = declaration(o.declaration);
 				sourceType = o.sourceType;
 				if (r.beginLine > 65535 || r.beginColumn > 65535) compactCoordinates[f] = false;
-				bytes += slebBytes(r.beginLine) + slebBytes(r.beginColumn) + slebBytes(r.beginOffset)
-					+ slebBytes(r.endOffset - r.beginOffset) + slebBytes(if(o.isWrite(), ~decl, decl));
+				bytes += AnalysisTables.sleb32Size(r.beginLine) + AnalysisTables.sleb32Size(r.beginColumn)
+					+ AnalysisTables.sleb32Size(r.beginOffset) + AnalysisTables.sleb32Size(r.endOffset - r.beginOffset)
+					+ AnalysisTables.sleb32Size(if(o.isWrite(), ~decl, decl));
 				count++;
 				if (o.useType != null) typed++;
 			} else {
@@ -145,14 +146,5 @@ class AnalysisTypeTargetEncoding(workerCount: int, declarations: AnalysisIndexMa
 		overrideCounts[f] = changeCount;
 		counts[f] = (count, typed, builtinCount);
 		occurrenceBytes[f] = bytes;
-	}
-	// The bytes of {value} as a signed LEB128 number.
-	private def slebBytes(value: int) -> int {
-		var n = 1;
-		while (value < -64 || value > 63) {
-			value = value >> 7;
-			n++;
-		}
-		return n;
 	}
 }
