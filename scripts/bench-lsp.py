@@ -768,16 +768,12 @@ class Block:
         start = time.perf_counter_ns()
         result = action()
         elapsed = (time.perf_counter_ns() - start) / 1e6
-        end = os.fstat(self.s.err.fileno()).st_size if scenario == "semantic_diagnostic" else None
+        end = (os.fstat(self.s.err.fileno()).st_size
+               if scenario in ("syntax_diagnostic", "semantic_diagnostic") else None)
         validate(result)  # Do not publish a fast sample for a failed/fallback answer.
-        recorded = probes(logs(self.s, offset))
-        if scenario == "syntax_diagnostic":
-            for index, probe in enumerate(recorded):
-                if (probe["process"], probe["metric"]) == ("server", "parser_diagnostics_us"):
-                    recorded = recorded[:index + 1]
-                    break
         sample = {"scenario": scenario, "iteration": iteration, "warmup": iteration < self.args.warmups,
-                  "version": self.version, "server_pid": self.s.proc.pid, "latency_ms": elapsed, "probes": recorded}
+                  "version": self.version, "server_pid": self.s.proc.pid, "latency_ms": elapsed,
+                  "probes": probes(logs(self.s, offset))}
         if end is not None:
             sample["_snapshot_generations"] = snapshot_generations(self.s, offset, end)
         self.row["samples"].append(sample)

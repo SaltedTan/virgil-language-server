@@ -724,10 +724,12 @@ class SummaryTest(unittest.TestCase):
     def test_diagnostic_capture_pairs_session_probes_and_preserves_counts_on_failure(self):
         pinned = json.loads(bench.corpus.MANIFEST.read_text())
 
-        for fail in (False, True):
-            with self.subTest(fail=fail), tempfile.TemporaryDirectory(dir=ROOT) as temp:
+        for mode in ("success", "timeout", "require-probes"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory(dir=ROOT) as temp:
                 output = Path(temp) / "bench.json"
                 argv = ["bench-lsp.py", "--smoke", "--cpu", "none", "--output", str(output)]
+                if mode == "require-probes":
+                    argv.append("--require-probes")
 
                 def run(block):
                     with tempfile.TemporaryFile(dir=temp) as log:
@@ -738,37 +740,49 @@ class SummaryTest(unittest.TestCase):
                         block.s = mock.Mock(err=log, proc=mock.Mock(pid=25), transcript=[])
                         block.command = ["server"]
                         block.measure("syntax_diagnostic", 0,
-                                      lambda: emit("BENCH server 0 parser_diagnostics_us 10\n"),
-                                      lambda _: emit("BENCH server 2 snapshot_bytes 100\n"
-                                                     "BENCH server 2 snapshot_complete 1\n"))
+                                      lambda: emit("BENCH server 0 parser_diagnostics_us 10\n"
+                                                   "BENCH server 2 snapshot_bytes 100\n"
+                                                   "BENCH server 2 snapshot_complete 1\n"),
+                                      lambda _: emit("BENCH server 3 snapshot_bytes 200\n"
+                                                     "BENCH server 3 snapshot_complete 1\n"))
                         block.measure("semantic_diagnostic", 0,
-                                      lambda: emit("BENCH server 3 snapshot_bytes 100\n"),
-                                      lambda _: emit("BENCH server 4 snapshot_bytes 100\n"))
-                        if fail:
-                            emit("BENCH server 3 snapshot_complete 1\n")
+                                      lambda: emit("BENCH server 4 snapshot_bytes 100\n"),
+                                      lambda _: emit("BENCH server 5 snapshot_bytes 100\n"))
+                        if mode == "timeout":
+                            emit("BENCH server 4 snapshot_complete 1\n")
                             block.row["failure"] = {"pid": 25, "stderr": bench.logs(block.s)}
                             raise ValueError("later operation timed out")
-                        block.s.shutdown.side_effect = lambda: emit("BENCH server 3 snapshot_complete 1\n"
-                                                                   "BENCH server 4 snapshot_complete 1\n")
+                        block.s.shutdown.side_effect = lambda: emit("BENCH server 4 snapshot_complete 1\n"
+                                                                   "BENCH server 5 snapshot_complete 1\n")
                         block.finish_session()
 
                 with mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "binary_info", return_value={}), \
                         mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
                         mock.patch.object(bench.corpus, "generate", return_value=pinned), \
                         mock.patch.object(bench.Block, "run", run), contextlib.redirect_stderr(io.StringIO()):
-                    if fail:
+                    if mode == "timeout":
                         with self.assertRaisesRegex(ValueError, "later operation timed out"):
                             bench.main()
-                        output = output.with_suffix(".json.failure.json")
+                    elif mode == "require-probes":
+                        with self.assertRaisesRegex(AssertionError, "unexpected analysis on cached/syntax path"):
+                            bench.main()
                     else:
                         bench.main()
+                if mode != "success":
+                    output = output.with_suffix(".json.failure.json")
                 result = json.loads(output.read_text())
-                if fail:
+                if mode == "timeout":
                     self.assertEqual(result["error"], "ValueError('later operation timed out')")
+                else:
+                    charges = next(row for row in result["summary"] if row["scenario"] == "syntax_diagnostic" and
+                                   row["metric"] == "server.snapshot_bytes")
+                    self.assertEqual((charges["n"], charges["max"]), (2, 200))
                 syntax, semantic = result["blocks"][0]["samples"]
-                self.assertEqual([p["metric"] for p in syntax["probes"]], ["parser_diagnostics_us"])
+                self.assertEqual([(p["analysis_id"], p["metric"]) for p in syntax["probes"]], [
+                    (0, "parser_diagnostics_us"), (2, "snapshot_bytes"), (2, "snapshot_complete"),
+                    (3, "snapshot_bytes"), (3, "snapshot_complete")])
                 self.assertEqual([p["metric"] for p in semantic["probes"]], ["snapshot_bytes", "snapshot_bytes"])
-                self.assertEqual([syntax["complete_analyses"], semantic["complete_analyses"]], [0, 1])
+                self.assertEqual([syntax["complete_analyses"], semantic["complete_analyses"]], [1, 1])
                 self.assertNotIn("_snapshot_generations", semantic)
 
 
