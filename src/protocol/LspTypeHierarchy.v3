@@ -21,9 +21,11 @@ class LspTypeHierarchy {
 	var clientKinds = LspSymbolKind.symbols(null);
 
 	def register(dispatcher: JsonRpcDispatcher, requests: LspSnapshotRequests) {
-		requests.registerPrepared(dispatcher, "textDocument/prepareTypeHierarchy", "type hierarchy", REQUIRES, preparePosition);
+		// A variant case's item names its variant, which is its parent: a
+		// partial snapshot lacks the parent of a case in an unselected file.
+		requests.registerPrepared(dispatcher, "textDocument/prepareTypeHierarchy", "type hierarchy", REQUIRES, preparePosition).everyFile = true;
 		requests.registerItem(dispatcher, "typeHierarchy/supertypes", "supertypes", ITEM_REQUIRES, prepareItem(_, false));
-		requests.registerItem(dispatcher, "typeHierarchy/subtypes", "subtypes", ITEM_REQUIRES, prepareItem(_, true));
+		requests.registerItem(dispatcher, "typeHierarchy/subtypes", "subtypes", ITEM_REQUIRES, prepareItem(_, true)).everyFile = true;
 	}
 	private def preparePosition(params: HashMap<string, JsonValue>) -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply) {
 		return answer;

@@ -3,16 +3,20 @@
 
 // An automatic analysis the supervisor is running. Inputs keep bounded source
 // bytes until completion so the last-parseable cache can record exact inputs.
-class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAnalysisInputs) {
+// It is {complete} unless it selected files that leave out one of its
+// distinct paths (AnalysisSnapshot.complete).
+class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAnalysisInputs, complete: bool) {
 	// The listener of {LspSemanticDiagnostics.whenAnalyzed}, or null.
 	var listener: LspSnapshotWaiters;
 }
 // A context waiting to be analyzed once {due} (System.ticksMs) has passed. An
 // urgent wait stays due, whatever later changes schedule, and starts before
-// other due contexts.
+// other due contexts. A {complete} wait, which a request made complete, stays
+// complete until it starts, and selects no files.
 class LspSemanticWait(context: ProjectContext) {
 	var due: int;
 	var urgent: bool;
+	var complete: bool;
 	var listener: LspSnapshotWaiters;
 }
 
@@ -34,6 +38,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	var parser: LspParserDiagnostics;
 	// See "Semantic diagnostics" in docs/architecture.md for the measurements.
 	def DEBOUNCE_MS = 200;
+	// Makes an automatic analysis that no request needs to be complete
+	// partial: it collects occurrences only for the open documents of its
+	// context (ADR-0021). Off until requests that read every file can wait for
+	// a complete snapshot everywhere; tests turn it on.
+	var partialAnalyses = false;
 	var warn: string -> void;
 	var info: string -> void;
 	var development: LspDevelopmentAnalysis;
@@ -141,6 +150,13 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// other; otherwise the running one. If neither exists and admission
 	// evicted the context's snapshot (ProjectContext.evicted), it schedules a
 	// demand analysis, urgent like a waiting one, and returns its listener.
+	// If {needsComplete}, the request needs a complete analysis
+	// (AnalysisSnapshot.complete): it makes the waiting analysis complete; it
+	// waits behind a running partial analysis for an urgent complete one,
+	// rather than joining it; with nothing waiting or running, it schedules an
+	// urgent complete analysis if the context's snapshot is current and
+	// partial; and its demand analysis is complete. Otherwise a demand
+	// analysis is partial if partial analyses are on (partialAnalyses).
 	// Starting any automatic analysis of the context clears the eviction, so a
 	// demand analysis that fails is not repeated until an event schedules the
 	// context again. A demand analysis compares open documents as any analysis
@@ -156,32 +172,42 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// run when it starts, and is notified once, when that analysis completes,
 	// fails, or is dropped, which may happen before this returns if the waiting
 	// analysis cannot start. Closing drops listeners without notifying them.
-	def whenAnalyzed(ctx: ProjectContext, candidate: LspSnapshotWaiters) -> LspSnapshotWaiters {
+	def whenAnalyzed(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool) -> LspSnapshotWaiters {
 		if (closed) return null;
 		// Apply configuration changes without starting other due work first.
 		reconcile();
 		for (i < waiting.length) {
 			var w = waiting[i];
 			if (w.context != ctx) continue;
-			w.urgent = true;
-			w.due = System.ticksMs();
-			if (w.listener == null) w.listener = candidate;
-			var listener = w.listener;
-			startNext();
-			return listener;
+			if (needsComplete) w.complete = true;
+			return hurry(w, candidate);
 		}
-		if (running != null && running.context == ctx) {
+		var runs = running != null && running.context == ctx;
+		// A replaced configuration's context gets no new analysis.
+		if (runs && (running.complete || !needsComplete || !ctx.config.current)) {
 			if (running.listener == null) running.listener = candidate;
 			return running.listener;
 		}
-		if (!ctx.evicted || ctx.snapshot != null || !ctx.config.current) return null;
+		if (!ctx.config.current) return null;
+		var partial = ctx.snapshot != null && !ctx.snapshot.complete;
+		var demand = ctx.evicted && ctx.snapshot == null;
+		if (!demand && !(needsComplete && (runs || (partial && LspAnalysisCapture.current(store, ctx, ctx.snapshot))))) {
+			return null;
+		}
 		var w = LspSemanticWait.new(ctx);
+		w.complete = needsComplete;
+		waiting.put(w);
+		return hurry(w, candidate);
+	}
+	// Makes {w} urgent and due now, gives it {candidate} as its listener
+	// unless it has one, starts the next analysis, and returns {w}'s listener.
+	private def hurry(w: LspSemanticWait, candidate: LspSnapshotWaiters) -> LspSnapshotWaiters {
 		w.urgent = true;
 		w.due = System.ticksMs();
-		w.listener = candidate;
-		waiting.put(w);
+		if (w.listener == null) w.listener = candidate;
+		var listener = w.listener;
 		startNext();
-		return candidate;
+		return listener;
 	}
 	// Stops scheduling; the caller closes the supervisor.
 	def close() {
@@ -204,6 +230,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		var now = System.ticksMs(), due = now + if(debounce, DEBOUNCE_MS);
 		for (ctx in contexts) {
 			if (!ctx.config.current) continue;
+			// A waiting analysis keeps its completeness, urgency, and listener,
+			// and captures the latest inputs when it starts.
 			var wait: LspSemanticWait;
 			for (i < waiting.length) { if (waiting[i].context == ctx) wait = waiting[i]; }
 			if (wait == null) waiting.put(wait = LspSemanticWait.new(ctx));
@@ -243,12 +271,14 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			waiting = rest;
 			// This analysis recovers from any eviction, or fails to.
 			next.context.evicted = false;
-			start(next.context);
+			start(next.context, next.complete);
 			if (running != null) running.listener = next.listener;
 			else finished(next.listener);
 		}
 	}
-	private def start(ctx: ProjectContext) {
+	// Starts an analysis of {ctx}, partial if partial analyses are on unless
+	// it must be {complete}.
+	private def start(ctx: ProjectContext, complete: bool) {
 		// A replaced configuration's context has a current successor.
 		if (!ctx.config.current || ctx.sources.length == 0) return;
 		var keys = Array<string>.new(ctx.sources.length);
@@ -267,13 +297,43 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		if (!projects.admitSnapshot(ctx, supervisor.snapshot, long.view(AnalysisWire.MAX_RESULT_ALLOCATION) + inputs.snapshotBytes)) {
 			return failed(ctx, "retained analysis snapshots exceed the workspace budget");
 		}
+		var selection = if(partialAnalyses && !complete, openSources(inputs));
 		if (BenchProbe.enabled) BenchProbe.server(0, "prepare_us", long.view(BenchProbe.now() - prepareStart));
 		var outcome = supervisor.begin(inputs.sources, ctx.definition.compilerArgs, ctx.definition.target,
-			AnalysisWire.WANT_OCCURRENCES, null);
+			AnalysisWire.WANT_OCCURRENCES, selection);
 		match (outcome) {
 			Failed(failure, reason) => failed(ctx, reason);
-			_ => running = LspSemanticRun.new(ctx, keys, inputs);
+			_ => running = LspSemanticRun.new(ctx, keys, inputs, selection == null);
 		}
+	}
+	// The selection of a partial analysis of {inputs}: the indexes, in
+	// increasing order, into the distinct paths of its sources
+	// (AnalysisWire.distinctPaths) of the sources whose documents were open
+	// when they were captured, which have an overlay identity; or null if
+	// that is every distinct path, so that the analysis is complete.
+	private def openSources(inputs: LspAnalysisInputs) -> Array<int> {
+		var sources = inputs.sources, index = OrderedStringMap<int>.new(), distinct = 0;
+		var of = Array<int>.new(sources.length);
+		for (i < sources.length) {
+			var path = sources[i].path;
+			if (path == null) {
+				of[i] = -1;
+			} else if (index.add(path, distinct)) {
+				of[i] = distinct++;
+			} else {
+				of[i] = index[path];
+			}
+		}
+		var open = Array<bool>.new(distinct), count = 0;
+		for (i < sources.length) {
+			if (of[i] < 0 || inputs.versions[i].identity == null || open[of[i]]) continue;
+			open[of[i]] = true;
+			count++;
+		}
+		if (count == distinct) return null;
+		var selection = Array<int>.new(count), k = 0;
+		for (j < distinct) if (open[j]) selection[k++] = j;
+		return selection;
 	}
 	private def startJob() {
 		var j = jobs[0];

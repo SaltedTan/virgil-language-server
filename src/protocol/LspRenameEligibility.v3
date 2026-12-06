@@ -19,6 +19,9 @@ component LspRenameEligibility {
 		if (store.canonicalOverlay(key) == null) return OPEN_DOCUMENT;
 		return store.canonicalEditRefusal(key, null);
 	}
+	def substitutionRefusal(at: LspSnapshotPosition) -> string {
+		return if(at.snapshot.degraded(), "the project's analysis substitutes a method body; rename needs current text");
+	}
 	// The renameable name at {offset} in {at}'s document: whether the offset
 	// selects something there, and either the selection or the reason it
 	// cannot be renamed. Without a selection or a reason, the offset selects
@@ -27,7 +30,8 @@ component LspRenameEligibility {
 	// name; otherwise a position with no name is left to the caller's error.
 	def select(at: LspSnapshotPosition, projects: WorkspaceProjects, offset: int) -> (bool, LspRenameSelection, string) {
 		var s = at.snapshot, path = at.path();
-		if (s.degraded()) return (true, null, "the project's analysis substitutes a method body; rename needs current text");
+		var substitution = substitutionRefusal(at);
+		if (substitution != null) return (true, null, substitution);
 		var decl = s.definitionAtOffset(path, offset), begin: int, end: int, token: string;
 		if (decl != null) {
 			var o = s.occurrenceAtOffset(path, offset);
@@ -66,7 +70,8 @@ component LspRenameEligibility {
 	def check(at: LspSnapshotPosition, projects: WorkspaceProjects, decl: AnalysisDeclaration,
 			token: string) -> string {
 		var s = at.snapshot, name = decl.name, r = decl.range;
-		if (s.degraded()) return "the project's analysis substitutes a method body; rename needs current text";
+		var substitution = substitutionRefusal(at);
+		if (substitution != null) return substitution;
 		// Rename edits source text, so it needs a program that the verifier
 		// accepted whole: a use the verifier did not resolve would be missed.
 		if (!s.verified) return "the project's analysis has errors; rename needs a program that verifies";

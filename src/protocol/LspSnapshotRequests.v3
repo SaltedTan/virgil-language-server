@@ -9,10 +9,14 @@
 // offset in it, the answer function returns whether it found something at the
 // offset, and the reply: a result, which may be null, or an error. It keeps
 // what it needs of the other parameters, such as a references request's
-// context.includeDeclaration, while the request waits.
+// context.includeDeclaration, while the request waits. A method reads its
+// request's named file unless it reads {everyFile}, other files' occurrences,
+// sites, calls, or parents too, as references do; see
+// docs/decisions/0021-partial-analysis-snapshots.md#3-which-requests-need-a-complete-snapshot.
 class LspSnapshotMethod(owner: LspSnapshotRequests, label: string, requires: string,
 	prepare: HashMap<string, JsonValue> -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply)) {
 	var anchor = LspSnapshotAnchor.POSITION;
+	var everyFile: bool;
 	var failure: string -> JsonRpcReply;
 	var documentFailure: (string, DocumentVersionIdentity, string) -> JsonRpcReply;
 	def handle(request: JsonRpcMessage.Request) {
@@ -32,6 +36,9 @@ enum LspSnapshotAnchor { POSITION, RANGE, ITEM, DOCUMENT }
 component LspSnapshotReasons {
 	// The document is in no loaded project, so no analysis will describe it.
 	def UNOWNED = "the document is not in a loaded project";
+	// The RequestFailed message of a request that needed a complete analysis
+	// and found none.
+	def INCOMPLETE = "the project's complete analysis is not available";
 }
 // A request's document in a current snapshot, for an answer function: file
 // {index} of {snapshot}, whose effective analyzed text is {text}. The position
@@ -109,13 +116,17 @@ class LspSnapshotPosition(store: DocumentStore, snapshot: AnalysisSnapshot, inde
 // A request waiting for an analysis, with its answer function, {lookup}, where
 // its reply goes, and the state of its document when it arrived: the identity
 // of the open overlay, or null and the disk stamp. None retains the
-// document's text.
+// document's text. It reads {everyFile} or only its named file, and it waits
+// for a complete analysis if it {needsComplete}.
 class LspSnapshotRequest(lookup: (LspSnapshotPosition, int) -> (bool, JsonRpcReply),
 	failure: string -> JsonRpcReply, deliver: JsonRpcReply -> void, id: JsonRpcId, uri: string,
 	line: int, character: int, identity: DocumentVersionIdentity, disk: DocumentVersionIdentity) {
 	var answered: bool;
 	var anchor: LspSnapshotAnchor;
 	var documentRefusal: string -> string;
+	var partialRefusal: LspSnapshotPosition -> string;
+	var everyFile: bool;
+	var needsComplete: bool;
 }
 // The requests waiting for one pending analysis, in arrival order. It is that
 // analysis's listener (LspSemanticDiagnostics.whenAnalyzed), so a context has
@@ -134,7 +145,9 @@ class LspSnapshotWaiters(owner: LspSnapshotRequests) {
 // project context. Every reply goes through {send}, unless
 // a submitter takes it (see {submit}): a request against a missing or stale
 // snapshot waits for the context's pending analysis, or, if admission evicted
-// the snapshot, for the analysis that the request's demand schedules. Each
+// the snapshot, for the analysis that the request's demand schedules. So does
+// a request against a current snapshot that is partial, if it reads every
+// file or the snapshot has no occurrence data for its named file. Each
 // method supplies its answer function, how to prepare it from other
 // parameters, and an optional failure reply. See docs/architecture.md#definition for the shared rules;
 // each method owns its lookup policy, including whether the byte before the
@@ -147,10 +160,11 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	private def NULL = JsonRpcReply.Result(JsonValue.Null);
 	// Returns the listener of a context's pending analysis, registering the
 	// candidate if it has none, or null if none is pending; an evicted
-	// snapshot's context may get an analysis for the request's demand
+	// snapshot's context may get an analysis for the request's demand, and a
+	// request that needs a complete analysis one for that need
 	// (LspSemanticDiagnostics.whenAnalyzed). Without it, a missing or stale
 	// snapshot is answered through the method's failure policy at once.
-	var whenAnalyzed: (ProjectContext, LspSnapshotWaiters) -> LspSnapshotWaiters;
+	var whenAnalyzed: (ProjectContext, LspSnapshotWaiters, bool) -> LspSnapshotWaiters;
 	// Every waiting request in arrival order, after some answered ones, which
 	// {compact} removes.
 	private var arrivals = Vector<LspSnapshotRequest>.new();
@@ -175,9 +189,13 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	private def POSITION = "a valid textDocument.uri and position";
 	// Handles {method}, whose requests also have other parameters, with the
 	// answer function that {prepare} returns for each (see LspSnapshotMethod).
+	// Returns the method, which reads only its named file until it is marked
+	// as reading every file.
 	def registerPrepared(dispatcher: JsonRpcDispatcher, method: string, label: string, requires: string,
-			prepare: HashMap<string, JsonValue> -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply)) {
-		dispatcher.onDeferredRequest(method, LspSnapshotMethod.new(this, label, requires, prepare).handle);
+			prepare: HashMap<string, JsonValue> -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply)) -> LspSnapshotMethod {
+		var handler = LspSnapshotMethod.new(this, label, requires, prepare);
+		dispatcher.onDeferredRequest(method, handler.handle);
+		return handler;
 	}
 	def registerRange(dispatcher: JsonRpcDispatcher, method: string, label: string,
 			prepare: HashMap<string, JsonValue> -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply),
@@ -200,12 +218,14 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	}
 	// Handles {method}, whose requests name a type or call hierarchy item, with the
 	// answer function that {prepare} returns for each. The item's data.uri and
-	// data.position stand for a request's document and position.
+	// data.position stand for a request's document and position, and the
+	// item's file is its named file. Returns the method, as registerPrepared does.
 	def registerItem(dispatcher: JsonRpcDispatcher, method: string, label: string, requires: string,
-			prepare: HashMap<string, JsonValue> -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply)) {
+			prepare: HashMap<string, JsonValue> -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply)) -> LspSnapshotMethod {
 		var handler = LspSnapshotMethod.new(this, label, requires, prepare);
 		handler.anchor = LspSnapshotAnchor.ITEM;
 		dispatcher.onDeferredRequest(method, handler.handle);
+		return handler;
 	}
 	private def always(answer: (LspSnapshotPosition, int) -> (bool, JsonValue),
 			params: HashMap<string, JsonValue>) -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply) {
@@ -267,24 +287,29 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	}
 	// Answers or defers {request} for {method}.
 	def receive(method: LspSnapshotMethod, request: JsonRpcMessage.Request) {
-		submitAt(request, method.label, method.requires, method.prepare, method.failure, null, method.anchor, method.documentFailure, null);
+		submitAt(request, method.label, method.requires, method.prepare, method.failure, null, method.anchor,
+			method.documentFailure, null, null, method.everyFile);
 	}
 	// Answers or defers {request}, as a registered method with {label},
-	// {requires}, {prepare}, and {failure} would be,
-	// but gives its reply to {deliver}, if not null, instead of sending it.
-	// Rename does, since its answer needs a further analysis before a reply.
-	// Returns the deferred request, which {withdraw} drops, or null if it was
-	// answered.
+	// {requires}, {prepare}, and {failure} that reads {everyFile} or only its
+	// named file would be, but gives its reply to {deliver}, if not null,
+	// instead of sending it. Rename does, since its answer needs a further
+	// analysis before a reply. Returns the deferred request, which {withdraw}
+	// drops, or null if it was answered. {partialRefusal} can reject a current
+	// partial snapshot without looking up occurrences outside the named file.
 	def submit(request: JsonRpcMessage.Request, label: string, requires: string,
 			prepare: HashMap<string, JsonValue> -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply),
-			failure: string -> JsonRpcReply, deliver: JsonRpcReply -> void, documentRefusal: string -> string) -> LspSnapshotRequest {
-		return submitAt(request, label, requires, prepare, failure, deliver, LspSnapshotAnchor.POSITION, null, documentRefusal);
+			failure: string -> JsonRpcReply, deliver: JsonRpcReply -> void, documentRefusal: string -> string,
+			partialRefusal: LspSnapshotPosition -> string, everyFile: bool) -> LspSnapshotRequest {
+		return submitAt(request, label, requires, prepare, failure, deliver, LspSnapshotAnchor.POSITION, null,
+			documentRefusal, partialRefusal, everyFile);
 	}
 	private def submitAt(request: JsonRpcMessage.Request, label: string, requires: string,
 			prepare: HashMap<string, JsonValue> -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply),
 			failure: string -> JsonRpcReply, deliver: JsonRpcReply -> void, anchor: LspSnapshotAnchor,
 			documentFailure: (string, DocumentVersionIdentity, string) -> JsonRpcReply,
-			documentRefusal: string -> string) -> LspSnapshotRequest {
+			documentRefusal: string -> string, partialRefusal: LspSnapshotPosition -> string,
+			everyFile: bool) -> LspSnapshotRequest {
 		var params = if(JsonRpcParams.ByName.?(request.params), JsonRpcParams.ByName.!(request.params).v);
 		var doc = objectMember(params, "textDocument"), position: HashMap<string, JsonValue>;
 		match (anchor) {
@@ -312,31 +337,35 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			reply(deliver, request.id, reject(failure, refusal));
 			return null;
 		}
-		if (documentFailure != null) {
-			var overlay = store.overlay(key);
-			failure = documentFailure(key, if(overlay != null, overlay.identity), _);
-		}
+		var overlay = store.overlay(key);
+		if (documentFailure != null) failure = documentFailure(key, if(overlay != null, overlay.identity), _);
+		// A partial analysis selects only open documents.
+		var needsComplete = everyFile || overlay == null;
 		var ctx = projects.forDocument(key).active;
-		if (ctx == null || whenAnalyzed == null || (ctx.snapshot != null && current(ctx, ctx.snapshot))) {
-			reply(deliver, request.id, locate(lookup, failure, ctx, key, line, character, anchor));
+		if (ctx == null || whenAnalyzed == null || (ctx.snapshot != null && answers(ctx, ctx.snapshot, key, everyFile))) {
+			reply(deliver, request.id, locate(lookup, failure, ctx, key, line, character, anchor,
+				partialRefusal, everyFile, needsComplete));
 			return null;
 		}
 		// Join the waiters of the analysis this request waits for.
 		var candidate = LspSnapshotWaiters.new(this);
-		var waiters = whenAnalyzed(ctx, candidate);
+		var waiters = whenAnalyzed(ctx, candidate, needsComplete);
 		if (waiters == null) {
-			reply(deliver, request.id, locate(lookup, failure, ctx, key, line, character, anchor));
+			reply(deliver, request.id, locate(lookup, failure, ctx, key, line, character, anchor,
+				partialRefusal, everyFile, needsComplete));
 			return null;
 		}
 		if (waiters == candidate && !waiters.fired) batches.put(waiters);
 		// Take the oldest waiting request's slot before answering it, so that
 		// a request sent from within that reply cannot exceed the bound.
 		var evicted = if(waitingCount >= MAX_WAITING, takeOldest());
-		var overlay = store.overlay(key);
 		var r = LspSnapshotRequest.new(lookup, failure, deliver, request.id, key, line, character,
 			if(overlay != null, overlay.identity), if(overlay == null, store.diskStamp(key)));
 		r.anchor = anchor;
 		r.documentRefusal = documentRefusal;
+		r.partialRefusal = partialRefusal;
+		r.everyFile = everyFile;
+		r.needsComplete = needsComplete;
 		waiters.requests.put(r);
 		arrivals.put(r);
 		waitingCount++;
@@ -376,7 +405,8 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			// The position refers to the text the request was made against.
 			var same = if(doc != null, doc.identity == r.identity, r.identity == null && store.diskStamp(r.uri) == r.disk);
 			if (!active.has(r.uri)) active[r.uri] = projects.forDocument(r.uri).active;
-			finish(r, if(same, locate(r.lookup, r.failure, active[r.uri], r.uri, r.line, r.character, r.anchor),
+			finish(r, if(same, locate(r.lookup, r.failure, active[r.uri], r.uri, r.line, r.character, r.anchor,
+					r.partialRefusal, r.everyFile, r.needsComplete),
 				reject(r.failure, if(r.failure != null, "the document changed while the rename request waited", "the document changed"))));
 		}
 		compact();
@@ -434,17 +464,29 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	// an edit to any file can change what an unchanged identifier binds to.
 	// Rename checks it again before it replies.
 	def current(ctx: ProjectContext, s: AnalysisSnapshot) -> bool {
-		var versions = s.documentVersions;
-		if (!s.matchesProject() || !LspAnalysisCapture.matchesSources(versions, ctx.sources)) return false;
-		for (v in versions) if (!v.matchesDocument(store)) return false;
-		return true;
+		return LspAnalysisCapture.current(store, ctx, s);
+	}
+	// Whether a request about {key} that reads {everyFile} or only its named
+	// file is answered from {ctx}'s snapshot {s} at once: {s} is current, and
+	// complete, or, for a named-file request, has occurrence data for {key}.
+	private def answers(ctx: ProjectContext, s: AnalysisSnapshot, key: string, everyFile: bool) -> bool {
+		return current(ctx, s) && (s.complete || (!everyFile && hasData(s, s.documentIndex(key))));
+	}
+	// Whether {s} has occurrence data for its file {i}, or -1 for none.
+	private def hasData(s: AnalysisSnapshot, i: int) -> bool {
+		return i >= 0 && s.fileIndex(s.paths[i]) != null;
 	}
 	// The reply of {lookup} at {line}:{character} in
 	// {key}, from {ctx}'s current snapshot, or {failure}'s reply with the
-	// reason it cannot be answered. Without a failure, that reply is null.
+	// reason it cannot be answered. Without a failure, that reply is null. A
+	// request that reads {everyFile} needs a complete snapshot, and a
+	// named-file request needs occurrence data for {key}: one that
+	// {needsComplete} and finds neither gets RequestFailed, whatever its
+	// failure.
 	private def locate(lookup: (LspSnapshotPosition, int) -> (bool, JsonRpcReply),
 			failure: string -> JsonRpcReply, ctx: ProjectContext, key: string, line: int,
-			character: int, anchor: LspSnapshotAnchor) -> JsonRpcReply {
+			character: int, anchor: LspSnapshotAnchor, partialRefusal: LspSnapshotPosition -> string,
+			everyFile: bool, needsComplete: bool) -> JsonRpcReply {
 		var s = if(ctx != null, ctx.snapshot);
 		if (ctx == null) return reject(failure, LspSnapshotReasons.UNOWNED);
 		if (s == null) return reject(failure, "the document's project has not been analyzed");
@@ -461,10 +503,17 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		// start may itself lie in an excluded method body.
 		var offset = if(anchor == LspSnapshotAnchor.RANGE || anchor == LspSnapshotAnchor.DOCUMENT,
 			currentOffset, s.effectiveOffset(i, currentOffset));
-		if (offset < 0 && anchor == LspSnapshotAnchor.POSITION) {
+		if (offset < 0 && (anchor == LspSnapshotAnchor.POSITION || anchor == LspSnapshotAnchor.ITEM)) {
 			return reject(failure, "the position is inside a method body excluded from the analysis");
 		}
-		var at = LspSnapshotPosition.new(store, s, i, text, map, ctx.definition.compilerArgs, ctx), found = lookup(at, offset);
+		var at = LspSnapshotPosition.new(store, s, i, text, map, ctx.definition.compilerArgs, ctx);
+		if (!s.complete && (everyFile || !hasData(s, i))) {
+			var refusal = if(partialRefusal != null, partialRefusal(at));
+			if (refusal != null) return reject(failure, refusal);
+			if (needsComplete) return JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED, LspSnapshotReasons.INCOMPLETE));
+			return reject(failure, "the project's analysis has no occurrence data for the document");
+		}
+		var found = lookup(at, offset);
 		// A cursor just past an identifier selects it. Something found at
 		// offset - 1 but not at {offset} ends exactly at {offset}, so only the
 		// identifier the cursor touches qualifies, and whatever contains

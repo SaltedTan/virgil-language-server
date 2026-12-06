@@ -44,8 +44,9 @@ def changed(s, uri):
 def inspect(s):
     result = s.result(s.send('virgil-lsp/snapshot'))
     if result is not None:
-        assert set(result) in ({'generation', 'diagnostics', 'documentVersions'},
-                               {'generation', 'diagnostics', 'documentVersions', 'projectConfiguration'}), result
+        assert set(result) in ({'generation', 'complete', 'diagnostics', 'documentVersions'},
+                               {'generation', 'complete', 'diagnostics', 'documentVersions', 'projectConfiguration'}), result
+        assert result['complete'] is True, result
         for stamp in result['documentVersions']:
             assert set(stamp) == {'uri', 'version', 'current'}, stamp
     return result

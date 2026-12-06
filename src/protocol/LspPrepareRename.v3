@@ -11,7 +11,7 @@ class LspPrepareRename(store: DocumentStore, projects: WorkspaceProjects) {
 	}
 	private def receive(requests: LspSnapshotRequests, request: JsonRpcMessage.Request) {
 		requests.submit(request, "prepareRename", "a valid textDocument.uri and position",
-			prepare, fail, null, LspRenameEligibility.documentRefusal(store, _));
+			prepare, fail, null, LspRenameEligibility.documentRefusal(store, _), LspRenameEligibility.substitutionRefusal, true);
 	}
 	private def prepare(params: HashMap<string, JsonValue>) -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply) {
 		return answer;

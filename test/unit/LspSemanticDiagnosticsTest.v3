@@ -43,6 +43,16 @@ def X = [
 	T("LspSemanticDiagnostics:completion_keeps_own_snapshot", test_completion_keeps_own_snapshot),
 	T("LspSemanticDiagnostics:development_keeps_own_snapshot", test_development_keeps_own_snapshot),
 	T("LspSemanticDiagnostics:busy_development_frees_nothing", test_busy_development_frees_nothing),
+	T("LspSemanticDiagnostics:partial_selects_open_documents", test_partial_selects_open_documents),
+	T("LspSemanticDiagnostics:partial_every_document_open", test_partial_every_document_open),
+	T("LspSemanticDiagnostics:partial_no_open_document", test_partial_no_open_document),
+	T("LspSemanticDiagnostics:partial_upgrades_waiting", test_partial_upgrades_waiting),
+	T("LspSemanticDiagnostics:partial_running_queues_complete", test_partial_running_queues_complete),
+	T("LspSemanticDiagnostics:partial_current_schedules_complete", test_partial_current_schedules_complete),
+	T("LspSemanticDiagnostics:partial_coalesced_edit_keeps_complete", test_partial_coalesced_edit_keeps_complete),
+	T("LspSemanticDiagnostics:partial_demand_kind", test_partial_demand_kind),
+	T("LspSemanticDiagnostics:partial_every_file_requests", test_partial_every_file_requests),
+	T("LspSemanticDiagnostics:partial_snapshot_reports_complete", test_partial_snapshot_reports_complete),
 	()
 ];
 class SemanticTestSession {
@@ -803,7 +813,7 @@ def test_urgent_context_starts_first(t: Tester) {
 	var fds = Array<int>.new(4);
 	while (semantic.pollTimeout() > 0) HostOs.poll(fds, 0, semantic.pollTimeout());
 	var listener = LspSnapshotWaiters.new(LspSnapshotRequests.new(store, projects, send));
-	t.assert(semantic.whenAnalyzed(second, listener) == listener, "the listener is registered");
+	t.assert(semantic.whenAnalyzed(second, listener, false) == listener, "the listener is registered");
 	t.assertz(true, supervisor.busy());
 	t.asserti(1, semantic.waitingCount());
 	while (semantic.busy()) {
@@ -1454,4 +1464,460 @@ def test_busy_development_frees_nothing(t: Tester) {
 	t.assert(s.result(completion) != JsonValue.Null, "the completion completes");
 	t.assert(s.result(s.hover(names[0])) != JsonValue.Null, "the server's hover still answers");
 	s.server.close();
+}
+
+// Partial automatic analyses (ADR-0021), in project-fixtures/partial-analysis,
+// whose project's sources are A.v3, B.v3, and C.v3 in that order. B.v3 uses,
+// extends, overrides, and calls what A.v3 declares, and C.v3 calls it too.
+def PARTIAL_A = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def PARTIAL_B = "class Square extends Shape {\n\tdef area() -> int { return Make.unit(); }\n}\ncomponent Use {\n\tdef total(s: Shape) -> int { return s.area() + Make.unit(); }\n}\n";
+def PARTIAL_C = "component Extra {\n\tdef more() -> int { return Make.unit() + 2; }\n}\n";
+def PARTIAL_C_ERROR = "component Extra {\n\tdef more() -> int { return missing; }\n}\n";
+// A scheduler with partial analyses on and no server, whose tests schedule
+// its context and wait for its analyses themselves.
+class PartialScheduler {
+	def store = DocumentStore.new(null, DocumentLimits.MAX_BYTES);
+	def projects = WorkspaceProjects.new(store);
+	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
+	def messages = Vector<HashMap<string, JsonValue>>.new();
+	var semantic: LspSemanticDiagnostics;
+	var requests: LspSnapshotRequests;
+	var base: string;
+	new(t: Tester, c: string) {
+		HostOs.ignoreSigpipe();
+		base = partialBase(t, c);
+		semantic = LspSemanticDiagnostics.new(store, projects, supervisor, LspDiagnosticLists.new(store, receive), receive);
+		semantic.partialAnalyses = true;
+		requests = LspSnapshotRequests.new(store, projects, receive);
+		var initialize = Strings.newMap<JsonValue>();
+		initialize["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
+		projects.initialize(initialize);
+	}
+	def receive(bytes: Array<byte>) {
+		messages.put(JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v);
+	}
+	def path(name: string) -> string { return ProjectFiles.join(base, name); }
+	def uri(name: string) -> string { return ProjectFiles.uri(path(name)); }
+	def context() -> ProjectContext { return projects.forDocument(uri("A.v3")).active; }
+	def open(t: Tester, name: string, text: string) {
+		t.assert(store.open(uri(name), "virgil", 1, text) == null, "open");
+	}
+	def change(t: Tester, name: string, version: int, text: string) {
+		t.assert(store.change(uri(name), version, text) == null, "change");
+	}
+	def listener() -> LspSnapshotWaiters { return LspSnapshotWaiters.new(requests); }
+	// Whether the context's snapshot has occurrence data for {name}.
+	def hasData(name: string) -> bool {
+		var s = context().snapshot;
+		return s != null && s.fileIndex(path(name)) != null;
+	}
+	def generation() -> int {
+		var s = context().snapshot;
+		return if(s != null, s.generation);
+	}
+	// Polls once, waiting at most until something is due.
+	def poll() {
+		var fds = Array<int>.new(4);
+		var count = supervisor.pollFds(fds, 0);
+		HostOs.poll(fds, count, semantic.pollTimeout());
+		semantic.onPoll();
+	}
+	// Polls until no analysis runs or waits.
+	def settle() {
+		while (semantic.busy()) poll();
+	}
+	def close() {
+		semantic.close();
+		supervisor.close();
+	}
+}
+// The project-fixtures/partial-analysis directory, with A.v3 and B.v3 written
+// and C.v3 written as {c}.
+def partialBase(t: Tester, c: string) -> string {
+	var base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "project-fixtures/partial-analysis");
+	for (file in [("A.v3", PARTIAL_A), ("B.v3", PARTIAL_B), ("C.v3", c)]) {
+		var fd = System.fileOpen(ProjectFiles.join(base, file.0), false);
+		t.assert(fd >= 0, "fixture source written");
+		if (fd < 0) continue;
+		System.fileWriteK(fd, file.1, 0, file.1.length);
+		System.fileClose(fd);
+	}
+	return base;
+}
+// An analysis selects every open document of its context, and only them.
+def test_partial_selects_open_documents(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C);
+	s.open(t, "C.v3", PARTIAL_C);
+	s.open(t, "A.v3", PARTIAL_A);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	var snapshot = s.context().snapshot;
+	t.assert(snapshot != null && !snapshot.complete, "the snapshot is partial");
+	t.assertz(true, s.hasData("A.v3"));
+	t.assertz(false, s.hasData("B.v3"));
+	t.assertz(true, s.hasData("C.v3"));
+	// A declaration of a closed file that the open documents use or extend.
+	t.assert(snapshot != null && LspAnalysisCapture.current(s.store, s.context(), snapshot), "the snapshot is current");
+	s.close();
+}
+def test_partial_every_document_open(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C);
+	s.open(t, "B.v3", PARTIAL_B);
+	s.open(t, "A.v3", PARTIAL_A);
+	s.open(t, "C.v3", PARTIAL_C);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	var snapshot = s.context().snapshot;
+	t.assert(snapshot != null && snapshot.complete, "selecting every file is a complete analysis");
+	for (name in ["A.v3", "B.v3", "C.v3"]) t.assertz(true, s.hasData(name));
+	s.close();
+}
+// A context with no open document gets the whole program's diagnostics and
+// no file's occurrence data.
+def test_partial_no_open_document(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C_ERROR);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	var snapshot = s.context().snapshot;
+	t.assert(snapshot != null && !snapshot.complete, "the snapshot is partial");
+	for (name in ["A.v3", "B.v3", "C.v3"]) t.assertz(false, s.hasData(name));
+	t.assert(snapshot != null && snapshot.diagnostics.length > 0, "the snapshot has the program's diagnostics");
+	var diagnostics = published(s.messages.extract(), s.uri("C.v3"));
+	t.assert(diagnostics != null && diagnostics.length > 0, "the closed file's diagnostics are published");
+	s.close();
+}
+// A request that needs a complete analysis makes the waiting one complete and
+// urgent, and is notified when it ends.
+def test_partial_upgrades_waiting(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C);
+	s.open(t, "A.v3", PARTIAL_A);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	var before = s.generation();
+	s.change(t, "A.v3", 2, Strings.format1("%s\n", PARTIAL_A));
+	s.semantic.schedule([s.context()], true);
+	t.assertz(false, s.supervisor.busy());
+	var listener = s.listener();
+	t.assert(s.semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request joins the waiting analysis");
+	t.assertz(true, s.supervisor.busy());
+	t.asserti(0, s.semantic.waitingCount());
+	s.settle();
+	t.assertz(true, listener.fired);
+	t.asserti(before + 1, s.generation());
+	var snapshot = s.context().snapshot;
+	t.assert(snapshot != null && snapshot.complete, "the upgraded analysis is complete");
+	t.assertz(true, s.hasData("B.v3"));
+	s.close();
+}
+// While a partial analysis runs, a request that needs a complete analysis
+// waits for one queued behind it, and one for an open file joins it.
+def test_partial_running_queues_complete(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C);
+	s.open(t, "A.v3", PARTIAL_A);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	var before = s.generation();
+	s.change(t, "A.v3", 2, Strings.format1("%s\n", PARTIAL_A));
+	s.semantic.schedule([s.context()], false);
+	t.assertz(true, s.supervisor.busy());
+	var named = s.listener(), every = s.listener(), later = s.listener();
+	t.assert(s.semantic.whenAnalyzed(s.context(), named, false) == named, "the open file's request joins the running analysis");
+	t.asserti(0, s.semantic.waitingCount());
+	t.assert(s.semantic.whenAnalyzed(s.context(), every, true) == every, "the complete request waits behind it");
+	t.asserti(1, s.semantic.waitingCount());
+	// A waiting analysis takes precedence over the running one.
+	t.assert(s.semantic.whenAnalyzed(s.context(), later, false) == every, "a later request joins the waiting analysis");
+	while (!named.fired && s.semantic.busy()) s.poll();
+	t.assertz(true, named.fired);
+	var partial = s.context().snapshot;
+	t.assert(partial != null && !partial.complete, "the running analysis was partial");
+	t.assertz(false, every.fired);
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	t.assertz(true, every.fired);
+	t.asserti(before + 2, s.generation());
+	var complete = s.context().snapshot;
+	t.assert(complete != null && complete.complete, "the queued analysis is complete");
+	s.close();
+}
+// With nothing waiting or running, a request that needs a complete analysis
+// schedules one for a current partial snapshot, and one for an open file
+// needs nothing.
+def test_partial_current_schedules_complete(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C);
+	s.open(t, "A.v3", PARTIAL_A);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	var before = s.generation();
+	t.assert(s.semantic.whenAnalyzed(s.context(), s.listener(), false) == null, "an open file's request needs no analysis");
+	t.assertz(false, s.semantic.busy());
+	var listener = s.listener();
+	t.assert(s.semantic.whenAnalyzed(s.context(), listener, true) == listener, "a complete analysis is scheduled");
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	t.assertz(true, listener.fired);
+	t.asserti(before + 1, s.generation());
+	var snapshot = s.context().snapshot;
+	t.assert(snapshot != null && snapshot.complete, "the snapshot is complete");
+	t.assert(s.semantic.whenAnalyzed(s.context(), s.listener(), true) == null, "a current complete snapshot needs no analysis");
+	t.assertz(false, s.semantic.busy());
+	s.close();
+}
+// An edit to another file coalesces into a waiting complete analysis, which
+// stays complete and urgent, keeps its listener, and analyzes the edit.
+def test_partial_coalesced_edit_keeps_complete(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C);
+	s.open(t, "A.v3", PARTIAL_A);
+	s.open(t, "C.v3", PARTIAL_C);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	var before = s.generation();
+	s.change(t, "A.v3", 2, Strings.format1("%s\n", PARTIAL_A));
+	s.semantic.schedule([s.context()], false);
+	var listener = s.listener();
+	t.assert(s.semantic.whenAnalyzed(s.context(), listener, true) == listener, "the complete request waits behind the running analysis");
+	s.change(t, "C.v3", 2, PARTIAL_C_ERROR);
+	s.semantic.schedule([s.context()], true);
+	t.asserti(1, s.semantic.waitingCount());
+	while (s.generation() == before && s.semantic.busy()) s.poll();
+	t.asserti(before + 1, s.generation());
+	// Urgent, the waiting analysis starts without the debounce.
+	t.assertz(true, s.supervisor.busy());
+	t.assertz(false, listener.fired);
+	s.messages.clear();
+	s.settle();
+	t.assertz(true, listener.fired);
+	t.asserti(before + 2, s.generation());
+	var snapshot = s.context().snapshot;
+	t.assert(snapshot != null && snapshot.complete, "the coalesced analysis stays complete");
+	var diagnostics = published(s.messages.extract(), s.uri("C.v3"));
+	t.assert(diagnostics != null && diagnostics.length == 1, "the complete analysis publishes the edit's diagnostic");
+	if (diagnostics != null && diagnostics.length == 1) {
+		t.assert_string("UnresolvedIdentifier", JsonValue.String.!(field(diagnostics[0], "code")).v);
+		expectPartialRange(t, field(diagnostics[0], "range"), 1, 28, 35);
+	}
+	s.close();
+}
+// A demand analysis after an eviction is complete only if its request needs one.
+def test_partial_demand_kind(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C);
+	s.open(t, "A.v3", PARTIAL_A);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	for (needsComplete in [false, true]) {
+		var ctx = s.context();
+		ctx.snapshot = null;
+		ctx.evicted = true;
+		var listener = s.listener();
+		t.assert(s.semantic.whenAnalyzed(ctx, listener, needsComplete) == listener, "a demand analysis is scheduled");
+		s.settle();
+		t.assertz(true, listener.fired);
+		t.assert(ctx.snapshot != null && ctx.snapshot.complete == needsComplete, "the demand analysis is of the needed kind");
+		t.assertz(false, ctx.evicted);
+	}
+	s.close();
+}
+// A server for project-fixtures/partial-analysis whose client accepts
+// versioned edits, with partial analyses on if {partial}.
+class PartialServerSession(t: Tester, partial: bool) {
+	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
+	def replies = Vector<HashMap<string, JsonValue>>.new();
+	var base: string;
+	var nextId = 100;
+	var version = 1;
+	new() {
+		HostOs.ignoreSigpipe();
+		base = partialBase(t, PARTIAL_C);
+		server.partialAnalyses(partial);
+		server.sendNotification = receive;
+		server.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"rootUri\":\"%s\",\"capabilities\":{\"workspace\":{\"workspaceEdit\":{\"documentChanges\":true}}}}}",
+			ProjectFiles.uri(base)));
+		server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"virgil\",\"version\":1,\"text\":%s}}}",
+			uri("A.v3"), rendered(JsonValue.String(PARTIAL_A))));
+		settle();
+	}
+	def receive(bytes: Array<byte>) {
+		var msg = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
+		if (msg.has("id") && !msg.has("method")) replies.put(msg);
+	}
+	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
+	def snapshot() -> AnalysisSnapshot { return server.projects.forDocument(uri("A.v3")).active.snapshot; }
+	// Appends a line to A.v3, which moves none of its positions.
+	def edit() {
+		version++;
+		var text = PARTIAL_A;
+		for (i = 1; i < version; i++) text = Strings.format1("%s\n", text);
+		server.handle(StringBuilder.new()
+			.put2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"version\":%d},", uri("A.v3"), version)
+			.put1("\"contentChanges\":[{\"text\":%s}]}}", rendered(JsonValue.String(text))).extract());
+	}
+	// Sends {method} with {params} and returns its id. A request answered
+	// at once, such as virgil-lsp/snapshot, has its reply returned.
+	def request(method: string, params: string) -> int {
+		var id = nextId++;
+		var reply = server.handle(Strings.format3("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}", id, method, params));
+		if (reply != null) receive(reply);
+		return id;
+	}
+	// The parameters of a request at {line}:{character} in A.v3, with {rest}.
+	def at(line: int, character: int, rest: string) -> string {
+		return StringBuilder.new()
+			.put1("{\"textDocument\":{\"uri\":\"%s\"},", uri("A.v3"))
+			.put3("\"position\":{\"line\":%d,\"character\":%d}%s}", line, character, rest).extract();
+	}
+	def reply(id: int) -> HashMap<string, JsonValue> {
+		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
+		return null;
+	}
+	def settle() {
+		var fds = Array<int>.new(4);
+		server.onPoll();
+		while (server.analyzing()) {
+			var count = supervisor.pollFds(fds, 0);
+			HostOs.poll(fds, count, server.pollTimeout());
+			server.onPoll();
+		}
+	}
+	def close() { server.close(); }
+}
+// The replies of a session that edits A.v3 before each request of every
+// method that reads every file, and of the prepare requests whose items they
+// take, and, every other time, lets the edit's analysis finish before the
+// request. With partial analyses on, each request of a method that reads
+// every file finds a waiting partial analysis or a current partial snapshot,
+// and waits for a complete analysis.
+def everyFileReplies(t: Tester, partial: bool) -> Array<JsonValue> {
+	var s = PartialServerSession.new(t, partial), results = Vector<JsonValue>.new();
+	var first = s.snapshot();
+	t.assert(first != null && first.complete != partial, "the open document's analysis is partial only with partial analyses on");
+	var last: JsonValue;
+	// Shape's name, area's in Shape, and unit's in Make.
+	var shape = s.at(0, 6, ""), area = s.at(1, 5, ""), unit = s.at(4, 5, "");
+	var steps = [
+		("textDocument/references", s.at(0, 6, ",\"context\":{\"includeDeclaration\":true}")),
+		("textDocument/implementation", area),
+		("textDocument/implementation", shape),
+		("textDocument/prepareTypeHierarchy", shape),
+		("typeHierarchy/subtypes", null),
+		("textDocument/prepareCallHierarchy", unit),
+		("callHierarchy/incomingCalls", null),
+		("textDocument/prepareRename", area),
+		("textDocument/rename", s.at(1, 5, ",\"newName\":\"size\""))
+	];
+	for (i < steps.length) {
+		var params = steps[i].1;
+		// An item request takes the item that the prepare request before it returned.
+		if (params == null) {
+			var items = expectPartialArray(t, last, 1);
+			if (items.length != 1) break;
+			params = Strings.format1("{\"item\":%s}", rendered(items[0]));
+		}
+		s.edit();
+		if (i % 2 == 1) {
+			s.settle();
+			var current = s.snapshot();
+			t.assert(current != null && current.complete != partial, "the edit's analysis is partial only with partial analyses on");
+		}
+		var id = s.request(steps[i].0, params);
+		// Preparing a call hierarchy reads only its open file, which a partial
+		// snapshot has.
+		var waits = !Strings.equal(steps[i].0, "textDocument/prepareCallHierarchy");
+		if (partial && waits) t.assert(s.reply(id) == null, "the request waits for a complete analysis");
+		s.settle();
+		var r = s.reply(id);
+		var succeeded = r != null && r.has("result") && !r.has("error");
+		t.assert(succeeded, Strings.format1("%s returns a result", steps[i].0));
+		if (!succeeded) break;
+		var snapshot = s.snapshot();
+		if (waits) t.assert(snapshot != null && snapshot.complete, "the request was answered from a complete snapshot");
+		last = r["result"];
+		results.put(last);
+	}
+	var replies = results.extract();
+	if (replies.length == steps.length) expectEveryFileResults(t, s, replies);
+	s.close();
+	return replies;
+}
+def expectPartialArray(t: Tester, value: JsonValue, count: int) -> Array<JsonValue> {
+	if (!JsonValue.JArray.?(value)) {
+		t.fail("the result member is not an array");
+		return [];
+	}
+	var items = JsonValue.JArray.!(value).v;
+	t.asserti(count, items.length);
+	return if(items.length == count, items, []);
+}
+def expectPartialRange(t: Tester, range: JsonValue, line: int, begin: int, end: int) {
+	var start = field(range, "start"), stop = field(range, "end");
+	t.assert(field(start, "line") == JsonValue.Int(line) && field(start, "character") == JsonValue.Int(begin), "range start");
+	t.assert(field(stop, "line") == JsonValue.Int(line) && field(stop, "character") == JsonValue.Int(end), "range end");
+}
+def expectPartialLocations(t: Tester, value: JsonValue, expected: Array<(string, int, int, int)>) {
+	var locations = expectPartialArray(t, value, expected.length);
+	for (i < locations.length) {
+		var e = expected[i];
+		t.assert_string(e.0, JsonValue.String.!(field(locations[i], "uri")).v);
+		expectPartialRange(t, field(locations[i], "range"), e.1, e.2, e.3);
+	}
+}
+def expectEveryFileResults(t: Tester, s: PartialServerSession, replies: Array<JsonValue>) {
+	var a = s.uri("A.v3"), b = s.uri("B.v3"), c = s.uri("C.v3");
+	expectPartialLocations(t, replies[0], [(a, 0, 6, 11), (b, 0, 21, 26), (b, 4, 14, 19)]);
+	expectPartialLocations(t, replies[1], [(b, 1, 5, 9)]);
+	expectPartialLocations(t, replies[2], [(b, 0, 6, 12)]);
+	for (e in [(3, a, "Shape"), (4, b, "Square"), (5, a, "unit")]) {
+		for (item in expectPartialArray(t, replies[e.0], 1)) {
+			t.assert_string(e.1, JsonValue.String.!(field(item, "uri")).v);
+			t.assert_string(e.2, JsonValue.String.!(field(item, "name")).v);
+		}
+	}
+	var callers = [(b, "Square", "area", 1, 33), (b, "Use", "total", 4, 53), (c, "Extra", "more", 1, 33)];
+	var calls = expectPartialArray(t, replies[6], callers.length);
+	for (i < calls.length) {
+		var e = callers[i], from = field(calls[i], "from");
+		t.assert_string(e.0, JsonValue.String.!(field(from, "uri")).v);
+		t.assert_string(e.1, JsonValue.String.!(field(field(from, "data"), "container")).v);
+		t.assert_string(e.2, JsonValue.String.!(field(from, "name")).v);
+		for (range in expectPartialArray(t, field(calls[i], "fromRanges"), 1)) expectPartialRange(t, range, e.3, e.4, e.4 + 4);
+	}
+	t.assert_string("area", JsonValue.String.!(field(replies[7], "placeholder")).v);
+	expectPartialRange(t, field(replies[7], "range"), 1, 5, 9);
+	var documents = [(a, JsonValue.Int(s.version), [(1, 5, 9)]), (b, JsonValue.Null, [(1, 5, 9), (4, 39, 43)])];
+	var changes = expectPartialArray(t, field(replies[8], "documentChanges"), documents.length);
+	for (i < changes.length) {
+		var e = documents[i], doc = field(changes[i], "textDocument");
+		t.assert_string(e.0, JsonValue.String.!(field(doc, "uri")).v);
+		t.assert(field(doc, "version") == e.1, "rename document version");
+		var edits = expectPartialArray(t, field(changes[i], "edits"), e.2.length);
+		for (j < edits.length) {
+			var range = e.2[j];
+			t.assert_string("size", JsonValue.String.!(field(edits[j], "newText")).v);
+			expectPartialRange(t, field(edits[j], "range"), range.0, range.1, range.2);
+		}
+	}
+}
+// Every method that reads every file waits for a complete analysis and
+// replies as it does with partial analyses off, including the closed file's
+// reference, implementation, subtype, caller, and override.
+def test_partial_every_file_requests(t: Tester) {
+	var complete = everyFileReplies(t, false), partial = everyFileReplies(t, true);
+	t.asserti(9, complete.length);
+	t.asserti(9, partial.length);
+	for (i < Ints.min(complete.length, partial.length)) {
+		var expected = rendered(complete[i]), actual = rendered(partial[i]);
+		if (!Strings.equal(expected, actual)) {
+			t.fail(Strings.format3("reply %d differs: %s with partial analyses, %s without", i, actual, expected));
+		}
+	}
+}
+// virgil-lsp/snapshot reports whether the last analysis was complete.
+def test_partial_snapshot_reports_complete(t: Tester) {
+	for (partial in [false, true]) {
+		var s = PartialServerSession.new(t, partial);
+		var id = s.request("virgil-lsp/snapshot", "null"), r = s.reply(id);
+		var result = if(r != null && r.has("result"), r["result"], JsonValue.Null);
+		t.assert(field(result, "complete") == JsonValue.Bool(!partial), "the snapshot reports whether it is complete");
+		s.close();
+	}
 }

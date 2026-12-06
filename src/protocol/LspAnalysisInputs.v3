@@ -131,6 +131,16 @@ component LspAnalysisCapture {
 		}
 		return true;
 	}
+	// Whether {s}, a snapshot of {ctx}, is current: its project revision is
+	// current, it analyzed the context's current source list, and every source
+	// matches its stamp. An edit to any file can change what an unchanged
+	// identifier binds to.
+	def current(store: DocumentStore, ctx: ProjectContext, s: AnalysisSnapshot) -> bool {
+		var versions = s.documentVersions;
+		if (!s.matchesProject() || !matchesSources(versions, ctx.sources)) return false;
+		for (v in versions) if (!v.matchesDocument(store)) return false;
+		return true;
+	}
 	// Strings.equal, eight bytes at a time, since a program's URIs can total
 	// 12 MiB. A word is one load, as in AnalysisTables.sipHash.
 	private def equal(a: string, b: string) -> bool {

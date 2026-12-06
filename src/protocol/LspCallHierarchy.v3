@@ -28,7 +28,7 @@ class LspCallHierarchy {
 
 	def register(dispatcher: JsonRpcDispatcher, requests: LspSnapshotRequests) {
 		requests.registerPrepared(dispatcher, "textDocument/prepareCallHierarchy", "call hierarchy", REQUIRES, preparePosition);
-		requests.registerItem(dispatcher, "callHierarchy/incomingCalls", "incoming calls", ITEM_REQUIRES, prepareItem(_, true));
+		requests.registerItem(dispatcher, "callHierarchy/incomingCalls", "incoming calls", ITEM_REQUIRES, prepareItem(_, true)).everyFile = true;
 		requests.registerItem(dispatcher, "callHierarchy/outgoingCalls", "outgoing calls", ITEM_REQUIRES, prepareItem(_, false));
 	}
 	private def preparePosition(params: HashMap<string, JsonValue>) -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply) {
