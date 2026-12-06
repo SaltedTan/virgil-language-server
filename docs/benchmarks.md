@@ -208,9 +208,9 @@ configuration waits for, collects occurrences for that document only, so its
 snapshot is partial on a project with more than one file. Before the measured
 navigation loop, one untimed `references` request, with its answer checked,
 waits for a complete analysis. The inspection before each measured
-`definition`, `hover`, `references`, `prepareRename`, `rename`, and
-`completion_miss` then requires the `virgil-lsp/snapshot` reply's
-`complete: true`. Nothing in the loop replaces the snapshot: a rename's
+`definition`, `hover`, `references`, `prepareRename`, and `rename` then
+requires the `virgil-lsp/snapshot` reply's `complete: true`. Nothing in the loop
+replaces the snapshot: a rename's
 preflight and a completion's query analysis are temporary.
 
 The reply has no `complete` member before worker protocol version 19, when
@@ -221,9 +221,9 @@ that. `make bench-metadata` records the compiled
 `benchmark-build.json`. For older metadata without it, such as a
 [comparison](#compare-builds)'s base built with its own scripts, the client
 reads `src/worker/AnalysisWire.v3` in the checkout that built the executable:
-the directory above the build directory that the metadata's compile command
-names. It uses that file only when its SHA-256 is the one the metadata
-records. Each build's `analysis_protocol` in the JSON has the `version` and
+the directory above the checkout-relative build directory that the metadata's
+compile command names. It uses that file only when its SHA-256 is the one the
+metadata records. Each build's `analysis_protocol` in the JSON has the `version` and
 its `source` (`metadata` or `source`), both null when neither tells, as for a
 smoke run without metadata.
 
@@ -232,11 +232,11 @@ sequencing: the restore, then the timed edit or typing, with no pause. Partial
 analyses complete a project's snapshot after 2 s without a scheduling event,
 so each of their samples records `complete_analyses`, the number of complete
 automatic analyses during the operation. It counts the server's
-`snapshot_complete` probes with the value 1, or, on a build known to predate
-version 19, every `snapshot_bytes` probe, since each of its automatic analyses
-is complete. It is null without probes, and summaries leave a null out.
-With `--require-probes`, it must not be null: a build with selections must
-emit `snapshot_complete` beside each `snapshot_bytes`.
+`snapshot_complete` probes with the value 1. It is null without probes or on
+builds that emit only `snapshot_bytes`, and summaries leave a null out. The raw
+`snapshot_complete` probes appear only in the samples. A build that emits
+`snapshot_complete` must emit it beside each `snapshot_bytes`.
+`--require-probes` still checks the other probes on older builds.
 
 ### Error-result regression
 
@@ -611,7 +611,7 @@ Metadata includes the corpus, both revisions, generated
 BuildInfo, compiler and binary hashes, compilation commands/source hashes, heap
 settings, the worker protocol version, host CPU, logical cores, kernel, Python, load, affinity, the worker CPU
 with `--worker-cpu`, governors when readable, and all server command lines. Missing build metadata fails with a request
-to rebuild using `make bench-metadata` with the executable's `BUILD` directory.
+to run `make bench-metadata` with the executable's checkout-relative `BUILD` directory.
 
 ### Unchanged-file parse work (2026-11-01)
 

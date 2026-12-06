@@ -94,21 +94,6 @@ class ValidationTest(unittest.TestCase):
         source.write_text("component AnalysisWire {\n\tdef PROTOCOL_VERSION = 19;\n}\n")  # Not the built source.
         self.assertEqual(bench.analysis_protocol(exe, older), unknown)
 
-    def test_complete_analyses_count_complete_snapshots(self):
-        def trace(*flags, installed=None):
-            installed = len(flags) if installed is None else installed
-            return bench.probes("BENCH server 0 parser_diagnostics_us 10\n" +
-                                "".join(f"BENCH server {i + 1} snapshot_bytes 100\n" for i in range(installed)) +
-                                "".join(f"BENCH server {i + 1} snapshot_complete {flag}\n" for i, flag in enumerate(flags)))
-        self.assertEqual(bench.complete_analyses(trace(), False), 0)
-        self.assertEqual(bench.complete_analyses(trace(0), False), 0)
-        self.assertEqual(bench.complete_analyses(trace(0, 1), False), 1)
-        self.assertEqual(bench.complete_analyses(trace(1, 1), False), 2)
-        # Snapshots without the flag: unknown on a build with selections, all complete before them.
-        self.assertIsNone(bench.complete_analyses(trace(installed=2), False))
-        self.assertEqual(bench.complete_analyses(trace(installed=2), True), 2)
-        self.assertIsNone(bench.complete_analyses([], True))  # A build without probes.
-
     def test_reused_analysis_must_advance_generation(self):
         self.block.analysis(self.snapshot)
         with self.assertRaises(AssertionError):
@@ -371,7 +356,7 @@ class ValidationTest(unittest.TestCase):
                     "changes", "completion_requests", "completion_names", "completion_keywords_only",
                     "completion_empty_incomplete", "completion_empty", "completion_cancelled", "names_latency_ms",
                     "word_first_names_ms", "hints_ms", "tokens_ms", "diagnostic_latency_ms", "discarded_analyses",
-                    "worker_replacements", "complete_analyses", "request_ids", "probes"})
+                    "worker_replacements", "request_ids", "probes"})
                 self.assertEqual(sample["scenario"], "editor_session")
                 self.assertEqual(sample["keys"], len("\t\tvar benchA = total;\n\t\tvar benchB = benchA;\n"))
                 self.assertEqual((sample["completion_requests"], sample["completion_names"],
@@ -633,6 +618,37 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual((rows["complete_analyses"]["n"], rows["complete_analyses"]["max"]), (2, 1))
         self.assertEqual(rows["latency_ms"]["n"], 3)
 
+    def test_snapshot_probes_are_paired_across_blocks_of_one_build(self):
+        installed = "BENCH server 2 snapshot_bytes 100\n"
+        flagged = installed + "BENCH server 2 snapshot_complete 1\n"
+        warmup = {"scenario": "semantic_diagnostic", "warmup": True, "probes": bench.probes(flagged)}
+        first_semantic = {"scenario": "first_semantic_source_first", "warmup": False, "latency_ms": 1.0,
+                          "probes": bench.probes(flagged)}
+        syntax = {"scenario": "syntax_diagnostic", "warmup": False, "latency_ms": 1.0,
+                  "probes": bench.probes("BENCH server 0 parser_diagnostics_us 10\n")}
+        unprobed = {**syntax, "probes": []}
+        blocks = [{"build": 0, "project": "small", "samples": [warmup]},
+                  {"build": 0, "project": "util", "samples": [syntax]},
+                  {"build": 1, "project": "small", "samples": [unprobed]}]
+
+        bench.record_complete_analyses(blocks)
+        self.assertEqual(warmup["complete_analyses"], 1)
+        self.assertEqual(syntax["complete_analyses"], 0)
+        self.assertIsNone(unprobed["complete_analyses"])
+
+        first_semantic_blocks = [{"build": 0, "project": "small", "samples": [first_semantic]}]
+        bench.record_complete_analyses(first_semantic_blocks)
+        self.assertNotIn("complete_analyses", first_semantic)
+        metrics = {row["metric"] for row in bench.summaries(first_semantic_blocks)}
+        self.assertIn("server.snapshot_bytes", metrics)
+        self.assertNotIn("server.snapshot_complete", metrics)
+
+        for trace in (installed, installed + "BENCH server 3 snapshot_complete 1\n"):
+            with self.subTest(trace=trace), self.assertRaisesRegex(AssertionError, "inconsistent snapshot_complete probes"):
+                blocks[1]["samples"].append({**warmup, "warmup": False, "probes": bench.probes(trace)})
+                bench.record_complete_analyses(blocks)
+            blocks[1]["samples"].pop()
+
     def test_editor_sample_without_completion_requests_cannot_be_summarized(self):
         valid = {"scenario": "editor_session", "warmup": False, "completion_requests": 6, "probes": []}
         for warmup in (False, True):
@@ -645,22 +661,27 @@ class SummaryTest(unittest.TestCase):
         earlier = ("BENCH server 0 parser_diagnostics_us 100\n"
                    "BENCH server 41 request_encode_us 110\n"
                    "BENCH worker 9 result_encode_us 120\n"
-                   "BENCH server 41 roundtrip_us 130\n"
-                   "BENCH server 0 complete_us 140\n")
+                   "BENCH server 41 roundtrip_us 130\n")
+        earlier_end = "BENCH server 41 snapshot_bytes 100\nBENCH server 0 complete_us 140\n"
         final_edit = "BENCH server 0 parser_diagnostics_us 150\n"
         final = ["BENCH server 42 request_encode_us 160\n", "BENCH worker 10 result_encode_us 170\n",
                  "BENCH server 42 roundtrip_us 180\n", "BENCH server 0 complete_us 190\n"]
         argv = ["bench-lsp.py", "--editor-session", "--require-probes", "--cpu", "none", "--project", "small",
                 "--blocks", "1", "--operations", "1", "--warmups", "0", "--key-ms", "400"]
 
-        def capture(trace, **extra):
-            sample = {"scenario": "editor_session", "warmup": False, "changes": 2, "hints_ms": 200,
-                      "discarded_analyses": 0, "completion_names": 1, "completion_requests": 2,
-                      "probes": bench.probes(trace), **extra}
-            with mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "binary_info", return_value={}), \
+        def capture(*traces):
+            def run(block):
+                block.row["samples"].append({
+                    "scenario": "editor_session", "warmup": False, "changes": 2, "hints_ms": 200,
+                    "discarded_analyses": 0, "completion_names": 1, "completion_requests": 2,
+                    "probes": bench.probes(traces[block.row["build"]])})
+
+            executables = [arg for i in range(len(traces)) for arg in ("--exe", f"build/bench-{i}/virgil-lsp")]
+            with mock.patch.object(sys, "argv", argv + executables), \
+                    mock.patch.object(bench, "binary_info", return_value={"analysis_protocol": {"version": 19}}), \
                     mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
                     mock.patch.object(bench.corpus, "generate", return_value=pinned), \
-                    mock.patch.object(bench.Block, "run", lambda block: block.row["samples"].append(sample)), \
+                    mock.patch.object(bench.Block, "run", run), \
                     contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()) as stderr:
                 bench.main()
             return json.loads(stdout.getvalue()), stderr.getvalue()
@@ -668,13 +689,21 @@ class SummaryTest(unittest.TestCase):
         for bad in ("", final_edit, *(final_edit + "".join(final[:index] + final[index + 1:])
                                      for index in range(len(final)))):
             with self.subTest(trace=bad), self.assertRaisesRegex(AssertionError, "missing completed automatic analysis"):
-                capture(earlier + bad)
+                capture(earlier + earlier_end + bad)
 
-        with self.assertRaisesRegex(AssertionError, "can't count complete analyses"):
-            capture(earlier + final_edit + "".join(final), complete_analyses=None)
-        result, stderr = capture(earlier + final_edit + "".join(final), complete_analyses=0)
-        self.assertIn("editor_session complete_analyses: median 0.000", stderr)
-        result, stderr = capture(earlier + final_edit + "".join(final))
+        control = earlier + earlier_end + final_edit + "".join(final[:-1]) + "BENCH server 42 snapshot_bytes 100\n" + final[-1]
+        partial = control.replace("BENCH server 41 snapshot_bytes 100\n",
+                                  "BENCH server 41 snapshot_bytes 100\nBENCH server 41 snapshot_complete 0\n")
+        with self.assertRaisesRegex(AssertionError, "inconsistent snapshot_complete probes"):
+            capture(partial)
+        head = partial.replace("BENCH server 42 snapshot_bytes 100\n",
+                               "BENCH server 42 snapshot_bytes 100\nBENCH server 42 snapshot_complete 1\n")
+        result, stderr = capture(control, head)
+        self.assertIsNone(result["blocks"][0]["samples"][0]["complete_analyses"])
+        sample = result["blocks"][1]["samples"][0]
+        self.assertEqual(sample["complete_analyses"], 1)
+        self.assertIn({"process": "server", "analysis_id": 42, "metric": "snapshot_complete", "value": 1}, sample["probes"])
+        self.assertIn("editor_session complete_analyses: median 1.000", stderr)
         self.assertEqual(result["blocks"][0]["samples"][0]["probes"][-1],
                          {"process": "server", "analysis_id": 0, "metric": "complete_us", "value": 190})
         self.assertIn("worker.result_encode_us", {row["metric"] for row in result["summary"]})

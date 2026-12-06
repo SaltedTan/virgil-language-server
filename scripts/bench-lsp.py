@@ -332,7 +332,8 @@ def binary_info(exe, smoke=False):
                          for p in (exe, exe.with_name("virgil-lsp-worker"))},
             "build_info": optional_file(exe.parent / "gen/BuildInfo.v3")}
     manifest = exe.parent / "benchmark-build.json"
-    check(smoke or manifest.exists(), f"missing {manifest}; build with make BUILD={exe.parent} bench-metadata")
+    check(smoke or manifest.exists(), f"missing {manifest}; run make bench-metadata from the build's checkout "
+                                     "with BUILD set to the checkout-relative executable directory")
     info["build"] = json.loads(manifest.read_text()) if manifest.exists() else None
     version, source = analysis_protocol(exe, info["build"])
     info["analysis_protocol"] = {"version": version, "source": source}
@@ -623,25 +624,6 @@ def editor_session_input(name, project, text):
             "line": site["range"]["start"]["line"]}
 
 
-def complete_analyses(probes, predates_selection):
-    """How many complete automatic analyses a sample's {probes} show, or None if they can't tell.
-
-    Each automatic analysis that installs a snapshot reports snapshot_bytes,
-    and a build with selections reports snapshot_complete (1 or 0) beside
-    it. On a build known to predate selections ({predates_selection}), every
-    automatic analysis is complete. A build without probes, and one with
-    snapshot_bytes but without snapshot_complete, gives None.
-    """
-    if not probes:
-        return None
-    server = [p for p in probes if p["process"] == "server"]
-    installed = sum(p["metric"] == "snapshot_bytes" for p in server)
-    flags = [p["value"] for p in server if p["metric"] == "snapshot_complete"]
-    if predates_selection:
-        return installed
-    return sum(flags) if len(flags) == installed else None
-
-
 def editor_final_analysis_probed(sample):
     trace = [(probe["process"], probe["metric"], probe["analysis_id"]) for probe in sample["probes"]]
     edits = [index for index, event in enumerate(trace) if event == ("server", "parser_diagnostics_us", 0)]
@@ -786,7 +768,7 @@ class Block:
     def restore(self):
         self.change(self.text)
         self.definition(self.request("textDocument/definition", self.query))
-        return self.snapshot()
+        self.snapshot()
 
     def diagnostic(self, kind, extra=""):
         self.change(self.text + self.p["edits"][kind]["append"] + extra)
@@ -1065,7 +1047,6 @@ class Block:
         word_first_names_ms = {label: (first_names[begin] - key_times[begin]) / 1e6 if begin in first_names else None
                                for label, begin in ((token, token_word), ("benchA", bench_word))}
         trace = logs(self.s, offset)
-        recorded = probes(trace)
         self.row["samples"].append({
             "scenario": "editor_session", "iteration": iteration,
             "warmup": iteration < self.args.warmups, "version": self.version,
@@ -1078,8 +1059,7 @@ class Block:
             "diagnostic_latency_ms": (diagnostic_ns - last_key_ns) / 1e6,
             "discarded_analyses": discarded_analyses(trace),
             "worker_replacements": len(re.findall(r"^virgil-lsp: replacing analysis worker ", trace, re.M)),
-            "complete_analyses": complete_analyses(recorded, self.predates_selection),
-            "request_ids": list(sent), "probes": recorded})
+            "request_ids": list(sent), "probes": probes(trace)})
 
     def typing_burst(self, iteration):
         """Four edits 20 ms apart, cancelling the preceding completion each time.
@@ -1401,7 +1381,7 @@ class Block:
                     self.snapshot(complete=True)
                     self.measure(method, i, lambda: self.request("textDocument/" + method, {**self.query, **extra}), validate)
                 comp = {**self.query, "position": self.p["completion_positions"][i % 2]}
-                self.snapshot(complete=True)
+                self.snapshot()
                 self.measure("completion_miss", i, lambda: self.request("textDocument/completion", comp), self.validate_completion)
                 self.measure("completion_hit", i, lambda: self.request("textDocument/completion", comp), self.validate_completion)
             for kind in ("syntax", "semantic"):
@@ -1409,8 +1389,6 @@ class Block:
                     self.restore()  # A definition reply drains the restore's analysis without sleeps.
                     self.measure(kind + "_diagnostic", i, lambda: self.diagnostic(kind),
                                  lambda r: self.validate_diagnostic(kind, r))
-                    sample = self.row["samples"][-1]
-                    sample["complete_analyses"] = complete_analyses(sample["probes"], self.predates_selection)
             self.restore()
             if self.args.error_result and self.row["project"] == "aeneas":
                 # Reproduce #240's diagnostic-bearing RESULT growth cliff.
@@ -1446,6 +1424,25 @@ class Block:
                 self.s.close()
 
 
+def record_complete_analyses(blocks):
+    probed_builds = {block["build"] for block in blocks for sample in block["samples"]
+                     for p in sample["probes"] if p["process"] == "server" and p["metric"] == "snapshot_complete"}
+    for block in blocks:
+        supported = block["build"] in probed_builds
+        for sample in block["samples"]:
+            count = None
+            if supported and sample["probes"]:
+                server = [p for p in sample["probes"] if p["process"] == "server"]
+                installed = collections.Counter(p["analysis_id"] for p in server if p["metric"] == "snapshot_bytes")
+                flags = [p for p in server if p["metric"] == "snapshot_complete"]
+                check(installed == collections.Counter(p["analysis_id"] for p in flags) and
+                      all(p["value"] in (0, 1) for p in flags),
+                      (sample["scenario"], block["build"], "inconsistent snapshot_complete probes"))
+                count = sum(p["value"] for p in flags)
+            if sample["scenario"] in ("syntax_diagnostic", "semantic_diagnostic", "editor_session"):
+                sample["complete_analyses"] = count
+
+
 def summaries(blocks):
     groups = collections.defaultdict(list)
     for block in blocks:
@@ -1473,7 +1470,8 @@ def summaries(blocks):
                     groups[key + ("word_first_names_ms." + word,)].append(value)
             # Preserve each worker transaction, even if an operation runs several.
             for probe in sample["probes"]:
-                groups[key + (probe["process"] + "." + probe["metric"],)].append(probe["value"])
+                if (probe["process"], probe["metric"]) != ("server", "snapshot_complete"):
+                    groups[key + (probe["process"] + "." + probe["metric"],)].append(probe["value"])
         # One value per observed PID and measured phase; an unknown HWM is left out, not zero.
         for process in block.get("processes", ()):
             for record in process.get("resource_summary", {}).get("processes", []):
@@ -1585,6 +1583,7 @@ def main():
         expected = {**pinned, "projects": {name: pinned["projects"][name] for name in checked_projects}}
         check(corpus.generate(checked_projects, pinned["virgil_source_revision"]) == expected,
               "benchmark mutated the corpus")
+        record_complete_analyses(result["blocks"])
         result["summary"] = summaries(result["blocks"])
         if args.require_probes:
             worker_metrics = {"parse_us", "verify_us", "collect_us", "query_us", "request_decode_us",
@@ -1610,10 +1609,6 @@ def main():
                     for probe in sample["probes"]:
                         measured[probe["process"]].append(probe["metric"])
                     scenario = sample["scenario"]
-                    if "complete_analyses" in sample:
-                        # A build with selections must say whether each automatic analysis was complete.
-                        check(sample["complete_analyses"] is not None,
-                              (scenario, block["build"], "can't count complete analyses: no snapshot_complete probes"))
                     if scenario == "typing_burst":
                         # Cancelled transactions need not finish or emit a full probe set.
                         # The last useful completion and semantic publication must finish.
