@@ -906,6 +906,69 @@ worker's 48 MiB retirement threshold, and a forced collection with them live
 took 64.6 ms instead of 4 µs, since the semispace collector copies every live
 object. With a collection before every reply, that costs more than it saves.
 
+#### Lean parsing on by default
+
+Measured on 2026-12-06 on the same host when lean parsing became the default,
+on top of `main` `1e57a2b6`. Both builds were made in one scratch checkout of
+this change, in equal-length `build/leanoff` and `build/leanonn` directories
+with `BENCH=1 all bench-metadata`, the first with `PARSE_REUSE=0`, and
+byte-identical generated BuildInfo text (revision `v1.0.0-53-g575c3061b948`).
+The servers are identical
+(`00889e82f0ef5acc9c845e7554e39d44e4107b56cdb853bd64d6eee6774a88f4`); worker
+SHA-256 hashes: off
+`4eab1a1c3f8d75f859052401bdf61de69ea4a0b1c49351992115e9dd01da0377`, on
+`283ce268846896721b0bb6971b2b93dc04e4d80bf66020011935dc26cdd2af06`. Every
+semantic check passed, with the benchmark script of
+[#696](https://github.com/SaltedTan/virgil-language-server/pull/696), which
+repeated none of the `references_after_edit` restores:
+
+```sh
+flock ~/.t3/scratch-virgil/bench.lock python3 scripts/bench-lsp.py \
+  --exe "$PWD/build/leanoff/virgil-lsp" --exe "$PWD/build/leanonn/virgil-lsp" \
+  --require-probes --project aeneas --cpu 12 --worker-cpu 14 --editor-session --output lean-default.json
+```
+
+Medians over 15 operations in milliseconds, off / on:
+
+| Aeneas | Latency | Worker `parse_us` | Server `roundtrip_us` |
+| --- | ---: | ---: | ---: |
+| `semantic_diagnostic` | 320.6 / 299.0 | 58.2 / 37.3 | 107.1 / 84.7 |
+| `completion_miss` | 111.3 / 90.4 | 53.0 / 33.5 | 102.2 / 82.7 |
+| `references_after_edit` | 246.8 / 231.5 | 51.8 / 32.3 | 240.2 / 225.1 |
+| `rename` | 275.7 / 257.2 | 53.9 / 33.4 | 245.1 / 226.3 |
+| `reused_analysis` | 263.3 / 244.9 | 53.9 / 34.4 | 248.7 / 232.7 |
+| `fresh_analysis` | 309.1 / 321.5 | 80.3 / 83.9 | 299.8 / 310.4 |
+
+In the editor session, diagnostics arrived at 160.7 / 141.3 ms, inlay hints at
+161.7 / 142.1 ms, and completion names at 210.1 / 174.3 ms (60 samples);
+semantic tokens didn't change (247.7 / 248.9 ms), and the median session
+discarded 11 / 3 analyses. A fresh worker has nothing to parse lean: its first
+analysis was 12.4 ms slower in this run, spread over every phase, but not in
+two earlier runs of the same builds that day (308.9 / 308.4 and
+303.5 / 304.5 ms; the first of them failed only the check on how soon each
+worker moved to its CPU). The worker's `live_after_gc_bytes` rose from 196,128
+to 3,356,376 bytes, the collection before sending took 0.49 ms instead of
+0.20 ms for `semantic_diagnostic` and 0.72 instead of 0.44 for
+`completion_miss`, and each analysis allocated 13 to 30 MB less.
+
+A scratch LazyVim session recorder, running the shipped LazyVim configuration
+on the 225-file x86-64 unit-test project of a Wizard engine checkout, compared
+the same builds in two sessions each, in both orders, pinned to CPUs 8 to 15
+under the benchmark lock. Medians off / on, for the two rounds:
+
+| Session | Round 1 | Round 2 |
+| --- | ---: | ---: |
+| Completion reply with names | 123 / 109 | 123 / 108 |
+| `textDocument/inlayHint` | 105 / 92 | 110 / 96 |
+| `textDocument/semanticTokens/full` | 96 / 74 | 91 / 79 |
+| `textDocument/signatureHelp` | 87 / 68 | 67 / 61 |
+| Inlay hints back after a typing burst | 284 / 236 | 278 / 238 |
+| Analyses discarded | 16 / 9 | 20 / 11 |
+| Worker CPU time, seconds | 39.2 / 33.7 | 39.0 / 33.7 |
+
+Each session ran 477 analyses off and 480 on, with four worker replacements in
+each, which these builds made at 100 analyses.
+
 ### Source capture's read and hash (2026-11-01)
 
 Measured on 2026-11-01 for [#413](https://github.com/SaltedTan/virgil-language-server/issues/413),
