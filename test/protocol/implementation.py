@@ -63,14 +63,27 @@ def open_file(s, path, text):
         'uri': path.as_uri(), 'languageId': 'virgil', 'version': 1, 'text': text}}, request=False)
 
 
+def change_params(path, text, version):
+    return {'textDocument': {'uri': path.as_uri(), 'version': version},
+            'contentChanges': [{'text': text}]}
+
+
 def change(s, path, text, version):
-    s.send('textDocument/didChange', {'textDocument': {'uri': path.as_uri(), 'version': version},
-                                    'contentChanges': [{'text': text}]}, request=False)
+    s.send('textDocument/didChange', change_params(path, text, version), request=False)
+
+
+def implementation_params(path, text, needle, skip):
+    return {'textDocument': {'uri': path.as_uri()}, 'position': position(text, needle, skip)}
 
 
 def query(s, path, text, needle, skip=0):
-    return s.result(s.send('textDocument/implementation', {
-        'textDocument': {'uri': path.as_uri()}, 'position': position(text, needle, skip)}))
+    return s.result(s.send('textDocument/implementation', implementation_params(path, text, needle, skip)))
+
+
+def expect_worker_crash(s, request_id):
+    reply = s.reply(request_id)
+    assert reply['error']['code'] == -32803, reply
+    assert reply['error']['message'].startswith('the analysis worker crashed'), reply
 
 
 def substitutions(s):
@@ -81,6 +94,15 @@ def substitutions(s):
 class Session(worker.Session):
     # A failed automatic analysis warns the client once.
     NOTIFICATIONS = ("textDocument/publishDiagnostics", "window/showMessage")
+
+    def send_together(self, *messages):
+        frames = []
+        for fields in messages:
+            msg = {'jsonrpc': '2.0', **fields}
+            self.transcript.append(('send', msg))
+            payload = json.dumps(msg, separators=(',', ':')).encode()
+            frames.append(f'Content-Length: {len(payload)}\r\n\r\n'.encode() + payload)
+        self.raw(b''.join(frames))
 
 
 def run(exe, root):
@@ -160,12 +182,15 @@ def run(exe, root):
         # fails at once with the same reason, until a later edit analyzes
         # again.
         crash = added + 'def x: i32 = 0i;\n'
-        change(s, b, crash, 6)
-        for needle in ('class Shape', 'class Square'):
-            reply = s.reply(s.send('textDocument/implementation', {
-                'textDocument': {'uri': a.as_uri()}, 'position': position(A, needle, 6)}))
-            assert reply['error']['code'] == -32803, reply
-            assert reply['error']['message'].startswith('the analysis worker crashed'), reply
+        crash_id = 'crashing-edit'
+        s.send_together(
+            {'method': 'textDocument/didChange', 'params': change_params(b, crash, 6)},
+            {'id': crash_id, 'method': 'textDocument/implementation',
+             'params': implementation_params(a, A, 'class Shape', 6)},
+        )
+        expect_worker_crash(s, crash_id)
+        latched_id = s.send('textDocument/implementation', implementation_params(a, A, 'class Square', 6))
+        expect_worker_crash(s, latched_id)
         assert 'the analysis worker crashed' in s.logs(), s.logs()
         change(s, b, added, 7)
         assert query(s, a, A, 'class Square', 6) == [location(b, added, 'class Hexagon', 'Hexagon')]

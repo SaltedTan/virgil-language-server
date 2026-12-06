@@ -233,7 +233,11 @@ smoke run without metadata.
 sequencing: the restore, then the timed edit or typing, with no pause.
 [ADR-0021, section 5](decisions/0021-partial-analysis-snapshots.md#5-idle-completion)
 completes a partial snapshot after 2 s without a scheduling event, and the
-timed part of these scenarios leaves no such pause. Each sample records `complete_analyses`, the number of
+timed part of these scenarios leaves no such pause at the default replay cadence.
+A slower editor-session replay with several seconds between keys can leave such a
+pause, so a nonzero `complete_analyses` count is expected when idle completion
+finishes within the sample.
+Each sample records `complete_analyses`, the number of
 complete automatic analyses from the start of the operation through the end of
 its snapshot probe capture, including any that finish after the timer stops
 and before that cutoff. It counts the server's `snapshot_complete` probes
