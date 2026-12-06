@@ -144,8 +144,11 @@ class Session:
         assert not self.waiting, self.waiting
 
     def logs(self):
-        self.err.seek(0)
-        return self.err.read().decode(errors="replace")
+        fd = self.err.fileno()
+        data = bytearray()
+        while chunk := os.pread(fd, 65536, len(data)):
+            data.extend(chunk)
+        return data.decode(errors="replace")
 
     def close_input(self):
         try:

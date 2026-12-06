@@ -114,7 +114,8 @@ def run(exe, root):
         {'name': 'shapes', 'sources': ['A.v3', 'B.v3', 'C.v3']}]}))
     # Retire every completed worker. An unrelated analysis launches
     # and replaces another worker while the context keeps its first snapshot.
-    s = Session(exe, '--worker-max-analyses=1')
+    # Idle completion after 2 seconds of quiet could complete the snapshot before the first request does.
+    s = Session(exe, '--worker-max-analyses=1', '--idle-completion-ms=0')
     try:
         caps = s.result(s.send('initialize', {'rootUri': root.as_uri()}))['capabilities']
         assert caps['implementationProvider'] is True
