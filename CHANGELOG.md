@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The LazyVim configuration hides Virgil inlay hints during Insert mode and restores them on return to Normal mode. See the [Neovim inlay hints guide](editors/nvim/README.md#inlay-hints) for how to keep them visible in Insert mode or use the same autocommands in plain Neovim.
 - For contributors, the performance benchmark (`scripts/bench-lsp.py`) keeps measuring navigation on a complete snapshot when automatic analyses can be partial ([ADR-0021](docs/decisions/0021-partial-analysis-snapshots.md)): an untimed `references` request waits for a complete analysis before the navigation loop, and each request's untimed inspection requires `complete: true`. It accepts a reply without `complete` only from a build known to predate worker protocol version 19, which `make bench-metadata` now records as `analysis_protocol_version`, or, for older metadata, from the build's own `AnalysisWire.v3`. Revision `01226b9b` uses version 19 and predates the `complete` member, so it cannot be used as a comparison build. `syntax_diagnostic`, `semantic_diagnostic`, and `editor_session` samples record `complete_analyses`, counted from a new `snapshot_complete` probe in `BENCH=1` builds ([Complete snapshots](docs/benchmarks.md#complete-snapshots)).
 
+### Fixed
+
+- After an analysis fails, the server notices when a project file with no open editor buffer was replaced on disk without a file event, as it already did after an analysis that completes. Before, workspace symbols could keep listing a file that the new project file leaves out, and the old project's diagnostics stayed, until the next request about a document or the next event ([#682](https://github.com/SaltedTan/virgil-language-server/issues/682)).
+
 ## [1.0.0] - 2026-11-29
 
 ### Changed
