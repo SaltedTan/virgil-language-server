@@ -356,6 +356,7 @@ class AnalysisSourceCoordinates {
 // holds source bytes this way. Paths key ordered maps, as in
 // {AnalysisSourceCoordinates}.
 class AnalysisSourceMaps {
+	private def MAX_PLAIN_COLUMN = 512;
 	private def inputs = OrderedStringMap<Array<byte>>.new();
 	private def maps = OrderedStringMap<AnalysisCoordinates>.new();
 	// The offset of the newline that ends each line of a file but its last,
@@ -414,8 +415,9 @@ class AnalysisSourceMaps {
 		return AnalysisRange.new(token.fileName, line, column, line, column + image.length, begin, end);
 	}
 	// The offset of {line} and {column} in {path}'s {input}, as the replay map
-	// gives it, if the parse's newlines are known (addLines) and only plain
-	// bytes and tabs precede it on its line; otherwise -1. A plain byte is
+	// gives it, if the parse's newlines are known (addLines), the column is at
+	// most MAX_PLAIN_COLUMN, and only plain bytes and tabs precede it on its
+	// line; otherwise -1. A plain byte is
 	// printable ASCII other than a quote or a comment's slash or star, so
 	// that the column advances one for each, and a tab advances it to the
 	// next tab stop, as in the map. The line did not start in a block
@@ -425,6 +427,7 @@ class AnalysisSourceMaps {
 	// built for them: maps of 143 of the 208 files took 8 ms, 8% of
 	// collecting their occurrences.
 	private def plainOffset(path: string, input: Array<byte>, line: int, column: int) -> int {
+		if (column > MAX_PLAIN_COLUMN) return -1;
 		var ends = lineEnds[path];
 		if (ends == null || line < 1 || line - 2 >= ends.length) return -1;
 		var i = 0;

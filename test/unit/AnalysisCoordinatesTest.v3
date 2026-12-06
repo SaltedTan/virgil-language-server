@@ -717,8 +717,11 @@ def test_retrospective_binding_offsets(t: Tester) {
 // are not where the source has them.
 def test_manufactured_plain_lines(t: Tester) {
 	var path = "plain.v3";
-	var text = Strings.format2("%s%s", "class C {\n  new() { }\n\tnew() { }\n\t \t[x] /* x */ new() { }\n  /* a\n b */ new() { }\n",
-		"  x = \"//\"; y = 'a'; z[0] = 1;\r\n  a.b[c] = d[e]; // f[g]\n  q = 1 * 2 / 3;\n  r = \"\xC3\xA9\"; s[0] = 1;");
+	var buf = StringBuilder.new().puts("class C {\n  new() { }\n\tnew() { }\n\t \t[x] /* x */ new() { }\n  /* a\n b */ new() { }\n")
+		.puts("  x = \"//\"; y = 'a'; z[0] = 1;\r\n  a.b[c] = d[e]; // f[g]\n  q = 1 * 2 / 3;\n  r = \"\xC3\xA9\"; s[0] = 1;\n");
+	var indent = 520;
+	for (i < indent) buf.putc(' ');
+	var bracket = buf.length, text = buf.puts("[0];").toString();
 	var map = AnalysisCoordinates.new(text), ends = Vector<int>.new(), wrong = Vector<int>.new();
 	for (i < text.length) if (text[i] == '\n') ends.put(i);
 	for (i < ends.length) wrong.put(if(i == 3, ends[i] - 1, ends[i]));
@@ -728,6 +731,10 @@ def test_manufactured_plain_lines(t: Tester) {
 		maps.add(path, text);
 		if (variant == 0) maps.addLines(path, text, ends);
 		if (variant == 1) maps.addLines(path, text, wrong);
+		var distant = maps.range(Token.new(path, "[", lines, indent + 1));
+		t.asserti(bracket, distant.beginOffset);
+		t.asserti(map.offset(lines, indent + 1, false), distant.beginOffset);
+		t.asserti(bracket + 1, distant.endOffset);
 		for (line = 0; line <= lines + 1; line++) {
 			for (column = 0; column < 40; column++) {
 				t.asserti(map.offset(line, column, false), maps.range(Token.new(path, "[", line, column)).beginOffset);

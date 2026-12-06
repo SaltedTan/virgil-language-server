@@ -947,11 +947,11 @@ component AnalysisDeclarationKeys {
 }
 
 // AnalysisDeclarationKeys.hash, for a program's declarations, which keeps
-// the hashes of the paths that their tokens were last found in
-// (AnalysisTables.hashPath) by the identity of the path, which a file's
-// tokens share: a use's declaration is mostly in its own file or a few
-// others. Hashing each path once, rather than for each of the lookups,
-// took 3 ms, 3%, from collecting the Aeneas sources' occurrences.
+// the hashes of the eight non-null paths it most recently hashed
+// (AnalysisTables.hashPath), by identity, replacing the oldest when it hashes
+// another. A file's tokens share a path, and a use's declaration is mostly in
+// its own file or a few others. Reusing path hashes took 3 ms, 3%, from
+// collecting the Aeneas sources' occurrences.
 class AnalysisDeclarationKeyHash {
 	private def recentPaths = Array<string>.new(RECENT_PATHS);
 	private def recentHashes = Array<u64>.new(RECENT_PATHS);
