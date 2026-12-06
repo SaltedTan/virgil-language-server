@@ -797,12 +797,12 @@ component AnalysisWire {
 	// is sent only if its use is.
 	private def encodeCalls(w: DataWriter, c: AnalysisCallCursor, check: AnalysisCallCheck,
 			occurrences: Array<AnalysisOccurrence>, builtins: Array<AnalysisBuiltinUse>, rank: Array<int>, hints: AnalysisHintEncoding) {
-		var last = 0;
+		var last = 0, uses = AnalysisUseEnds.new(occurrences, builtins);
 		while (c.next()) {
 			var from = c.r.pos;
 			if (!check.sends()) continue;
 			var open = c.open, flags = c.flags & AnalysisCallFlags.CLOSE_GAP;
-			var calleeEnd = if(c.calleeDelta > 0, useEnd(occurrences, builtins, open - c.calleeDelta), -1);
+			var calleeEnd = if(c.calleeDelta > 0, uses.end(open - c.calleeDelta), -1);
 			if (check.labeled) flags |= 3;
 			else if (calleeEnd == open) flags |= AnalysisCallFlags.CALLEE_AT_PAREN;
 			else if (calleeEnd >= 0) flags |= AnalysisCallFlags.CALLEE_OFFSET;
@@ -1081,33 +1081,6 @@ component AnalysisWire {
 	private def stringRef(strings: AnalysisStringTable, text: AnalysisStringTable, s: string) -> int {
 		var i = strings.find(s);
 		return if(i >= 0, i, strings.length() + text.find(s));
-	}
-	// The end offset of the use that starts at {offset} and is sent: an
-	// occurrence or a builtin use that is a token span. Otherwise -1.
-	private def useEnd(occurrences: Array<AnalysisOccurrence>, builtins: Array<AnalysisBuiltinUse>, offset: int) -> int {
-		if (offset < 0) return -1;
-		var low = 0, high = occurrences.length;
-		while (low < high) {
-			var mid = low + (high - low) / 2;
-			if (occurrences[mid].range.beginOffset < offset) low = mid + 1;
-			else high = mid;
-		}
-		for (i = low; i < occurrences.length && occurrences[i].range.beginOffset == offset; i++) {
-			var r = occurrences[i].range;
-			if (r.isTokenSpan()) return r.endOffset;
-		}
-		low = 0;
-		high = builtins.length;
-		while (low < high) {
-			var mid = low + (high - low) / 2;
-			if (builtins[mid].range.beginOffset < offset) low = mid + 1;
-			else high = mid;
-		}
-		for (i = low; i < builtins.length && builtins[i].range.beginOffset == offset; i++) {
-			var r = builtins[i].range;
-			if (r.isTokenSpan()) return r.endOffset;
-		}
-		return -1;
 	}
 	private def putString(w: DataWriter, s: string) {
 		if (s == null) w.put_sleb32(-1);
@@ -1952,6 +1925,62 @@ class AnalysisCallCheck(signatures: int) {
 		closes.put(c.close);
 		previous = c.open;
 		return true;
+	}
+}
+
+// The ends of a file's uses that start at given offsets, for encoding its
+// calls (AnalysisWire.encodeCalls). Calls are ordered by opening parenthesis,
+// so their callees mostly are too, and the uses are in byte order: it walks
+// the uses forward from the last offset asked for, and searches them only
+// for an offset before that. A binary search for each call took 4 ms of the
+// 55 ms that encoding the Aeneas sources' result took.
+class AnalysisUseEnds(occurrences: Array<AnalysisOccurrence>, builtins: Array<AnalysisBuiltinUse>) {
+	// The first occurrence and builtin use that start at or after {previous}.
+	private var occurrence: int;
+	private var builtin: int;
+	private var previous = 0;
+
+	// The end offset of the use that starts at {offset} and is sent: an
+	// occurrence or a builtin use that is a token span. Otherwise -1.
+	def end(offset: int) -> int {
+		if (offset < 0) return -1;
+		if (offset < previous) return search(offset);
+		previous = offset;
+		while (occurrence < occurrences.length && occurrences[occurrence].range.beginOffset < offset) occurrence++;
+		for (i = occurrence; i < occurrences.length && occurrences[i].range.beginOffset == offset; i++) {
+			var r = occurrences[i].range;
+			if (r.isTokenSpan()) return r.endOffset;
+		}
+		while (builtin < builtins.length && builtins[builtin].range.beginOffset < offset) builtin++;
+		for (i = builtin; i < builtins.length && builtins[i].range.beginOffset == offset; i++) {
+			var r = builtins[i].range;
+			if (r.isTokenSpan()) return r.endOffset;
+		}
+		return -1;
+	}
+	private def search(offset: int) -> int {
+		var low = 0, high = occurrences.length;
+		while (low < high) {
+			var mid = low + (high - low) / 2;
+			if (occurrences[mid].range.beginOffset < offset) low = mid + 1;
+			else high = mid;
+		}
+		for (i = low; i < occurrences.length && occurrences[i].range.beginOffset == offset; i++) {
+			var r = occurrences[i].range;
+			if (r.isTokenSpan()) return r.endOffset;
+		}
+		low = 0;
+		high = builtins.length;
+		while (low < high) {
+			var mid = low + (high - low) / 2;
+			if (builtins[mid].range.beginOffset < offset) low = mid + 1;
+			else high = mid;
+		}
+		for (i = low; i < builtins.length && builtins[i].range.beginOffset == offset; i++) {
+			var r = builtins[i].range;
+			if (r.isTokenSpan()) return r.endOffset;
+		}
+		return -1;
 	}
 }
 
