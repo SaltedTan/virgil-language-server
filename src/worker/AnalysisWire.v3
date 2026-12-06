@@ -134,7 +134,15 @@ component AnalysisWire {
 	// see requestSelection.
 	def encodeAnalyze(id: int, flags: int, timeoutMs: int, options: Array<string>, target: string,
 			sources: Array<AnalysisSource>, scope: AnalysisScopeRequest, selection: Array<int>) -> Range<byte> {
-		var w = WorkerFraming.start().putb(ANALYZE);
+		// Sized for the sources at once, since they make a request of up to
+		// 4 MiB that doubling would copy again at each growth.
+		var room = 256L;
+		for (s in sources) {
+			room += 10;
+			if (s.path != null) room += s.path.length;
+			if (s.input != null) room += s.input.length;
+		}
+		var w = WorkerFraming.startSized(int.view(Longs.min(room, WorkerFraming.MAX_PAYLOAD))).putb(ANALYZE);
 		w.put_sleb32(id).put_sleb32(flags).put_sleb32(timeoutMs).put_sleb32(options.length);
 		for (o in options) putString(w, o);
 		w.put_sleb32(target.length).puta(target);
@@ -142,7 +150,8 @@ component AnalysisWire {
 		for (s in sources) {
 			putString(w, s.path);
 			var input = if(s.input == null, Array<byte>.new(0), s.input);
-			w.put_sleb32(input.length).puta(input);
+			w.put_sleb32(input.length);
+			copyBytes(w.acquire(input.length), input);
 		}
 		if (scope != null) {
 			w.put_sleb32(scope.file).put_sleb32(scope.offset).put_sleb32(scope.kinds);
@@ -153,6 +162,14 @@ component AnalysisWire {
 			for (i in selection) w.put_sleb32(i);
 		}
 		return WorkerFraming.finish(w);
+	}
+	// Copies {src} into {dst}, which has its length, eight bytes at a time.
+	// DataWriter.putr and Ranges.dup copy one byte at a time, which for a
+	// request's sources took a few milliseconds at each end of the pipe.
+	def copyBytes(dst: Range<byte>, src: Range<byte>) {
+		var end = src.length - (src.length & 7);
+		for (i = 0; i < end; i += 8) Ref<Layout_u64>.of(dst[i ..+ 8]).val = Ref<Layout_u64>.of(src[i ..+ 8]).val;
+		for (i = end; i < src.length; i++) dst[i] = src[i];
 	}
 	// The selection to send for {selection}, indexes into the distinct paths
 	// of {sources}: null if it is null or holds every distinct path, since a
@@ -1315,7 +1332,12 @@ class AnalysisWireReader {
 	}
 	def readBytes() -> Array<byte> {
 		var n = readCount(1, 1);
-		return if(r.ok, r.readN(n), []);
+		if (!r.ok) return [];
+		// readCount checked that n bytes remain.
+		var bytes = Array<byte>.new(n);
+		AnalysisWire.copyBytes(bytes, r.acquire(n));
+		r.skipN(n);
+		return bytes;
 	}
 	private def reserve(bytes: long) -> bool {
 		if (!r.ok) return false;
