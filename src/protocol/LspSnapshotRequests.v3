@@ -164,7 +164,8 @@ class LspSnapshotWaiters(owner: LspSnapshotRequests) {
 class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, send: Array<byte> -> void) {
 	// Bounds the requests of every method that wait at once. A client rarely
 	// has more than a few outstanding; past this many, the oldest, the one most
-	// likely superseded, is answered through its method's failure policy.
+	// likely superseded, gets its method's empty result or refusal for a document
+	// request, or a search of the complete snapshots held for workspace/symbol.
 	def MAX_WAITING = 256;
 	private def NULL = JsonRpcReply.Result(JsonValue.Null);
 	// Returns the listener of a context's pending analysis, registering the

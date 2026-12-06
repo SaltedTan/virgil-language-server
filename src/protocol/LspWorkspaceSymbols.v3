@@ -55,7 +55,7 @@ class LspWorkspaceSymbols(store: DocumentStore, projects: WorkspaceProjects) {
 	}
 	// The reply to a request for {query}, from the snapshots that the loaded
 	// contexts hold now.
-	def search(query: string) -> JsonRpcReply {
+	private def search(query: string) -> JsonRpcReply {
 		var matches = LspWorkspaceSymbolSearch.new(store, query, MAX_RESULTS)
 			.run(projects.loadedContexts());
 		findContainers(matches);

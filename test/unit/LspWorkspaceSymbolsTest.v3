@@ -981,7 +981,7 @@ def closedSymbols(projects: Array<int>, more: Array<string>) -> Array<string> {
 // their closed files from those. With partial analyses off, the request
 // answers at once and a second request supplies the returned symbols after
 // every analysis has ended.
-def waitScenario(t: Tester, partial: bool, runningComplete: bool) -> Array<string> {
+def waitScenario(t: Tester, partial: bool, runningComplete: bool) -> string {
 	var s = PartialSymbolSession.new(t, partial, 6);
 	prepareWaits(t, s, runningComplete);
 	var kept = s.context(5).snapshot, id = s.request("closed");
@@ -996,12 +996,13 @@ def waitScenario(t: Tester, partial: bool, runningComplete: bool) -> Array<strin
 	while (s.reply(id) == null && s.server.analyzing()) s.poll();
 	// It replied once every analysis it waited for had ended.
 	if (partial) for (n in [1, 2, 3, 4, 6]) t.assertz(true, s.completeCurrent(n));
-	var result = s.symbols(id);
+	expectSymbols(t, closedSymbols([1, 2, 3, 4, 5, 6], []), s.symbols(id));
+	var reply = s.reply(id), result = if(reply != null, reply["result"], JsonValue.Null);
 	s.settle();
 	t.asserti(1, s.replyCount(id));
 	t.assert(s.context(5).snapshot == kept, "p5 was not analyzed again");
 	s.close();
-	return result;
+	return JsonRpcJson.render(StringBuilder.new(), result).toString();
 }
 // The six projects of waitScenario, before its request.
 def prepareWaits(t: Tester, s: PartialSymbolSession, runningComplete: bool) {
@@ -1023,11 +1024,9 @@ def prepareWaits(t: Tester, s: PartialSymbolSession, runningComplete: bool) {
 	s.open(6);
 }
 def test_partial_waits(t: Tester) {
-	var expected = closedSymbols([1, 2, 3, 4, 5, 6], []);
 	for (runningComplete in [false, true]) {
 		var complete = waitScenario(t, false, runningComplete), partial = waitScenario(t, true, runningComplete);
-		expectSymbols(t, expected, complete);
-		expectSymbols(t, complete, partial);
+		t.assert_string(complete, partial);
 	}
 }
 // A context with a running complete analysis and no snapshot, which
@@ -1181,7 +1180,7 @@ def test_partial_long_query(t: Tester) {
 	t.asserti(1, s.replyCount(short));
 	s.close();
 }
-// The search waits for p1 and p2, while the hovers wait for p1's next partial
+// Both searches wait for p1 and p2, while the hovers wait for p1's next partial
 // analysis. p1 retains its previous complete snapshot during the wait.
 def bounded(t: Tester, s: PartialSymbolSession) {
 	s.open(2);
@@ -1190,18 +1189,22 @@ def bounded(t: Tester, s: PartialSymbolSession) {
 	var two = s.context(2).snapshot;
 	t.assert(two != null && !two.complete, "p2 needs completion");
 	s.edit(1);
-	var id = s.request("closed");
+	var first = s.request("Closed1");
 	t.assertz(false, s.immediate);
 	t.assertz(true, s.supervisor.busy());
+	var second = s.request("Closed2");
+	t.assertz(false, s.immediate);
 	s.edit(1);
-	var first = s.nextId;
-	for (i < 255) s.send("textDocument/hover", 1, "");
-	t.assert(s.reply(id) == null, "the search is still waiting with 255 hovers");
+	var firstHover = s.nextId;
+	for (i < 254) s.send("textDocument/hover", 1, "");
+	t.assert(s.reply(first) == null && s.reply(second) == null, "both searches still wait with 254 hovers");
 	s.send("textDocument/hover", 1, "");
-	t.assert(s.reply(first) == null, "the hovers wait");
-	expectSymbols(t, closedSymbols([1], []), s.symbols(id));
+	t.assert(s.reply(second) == null && s.reply(firstHover) == null, "only the oldest search loses its slot");
+	expectSymbols(t, closedSymbols([1], []), s.symbols(first));
 	s.settle();
 	t.assertz(true, s.completeCurrent(2));
-	t.asserti(1, s.replyCount(id));
-	for (h = first; h < s.nextId; h++) t.assert(s.reply(h) != null, "the hovers are answered");
+	expectSymbols(t, closedSymbols([2], []), s.symbols(second));
+	t.asserti(1, s.replyCount(first));
+	t.asserti(1, s.replyCount(second));
+	for (h = firstHover; h < s.nextId; h++) t.assert(s.reply(h) != null, "the hovers are answered");
 }
