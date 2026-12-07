@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Copyright 2026 The Virgil Language Server Authors.
 # SPDX-License-Identifier: Apache-2.0
-"""Opt-in memory soak through default worker retirement and project-cache turnover.
+"""Opt-in long-session memory soak through project-cache turnover.
 
-One server lifetime, with the default worker limits, analyzes three physical
-copies of the pinned Aeneas program in turn under a fixed action schedule,
+One server lifetime analyzes three physical copies of the pinned Aeneas
+program in turn under a fixed action schedule,
 and records per-process memory, worker retirements, and the snapshot and
 parseable-text charges that a BENCH=1 build reports. See
 docs/benchmarks.md#memory-soak.
@@ -27,6 +27,9 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "test/protocol"))
+from worker import default_max_analyses  # noqa: E402
 
 
 def load(name):
@@ -39,7 +42,6 @@ def load(name):
 bench = load("bench-lsp")
 states = load("tolerance-corpus")
 sessions = load("tolerance-sessions")
-ROOT = bench.ROOT
 
 CONTEXTS = ("first", "second", "third")
 WARMUPS, CYCLES = 2, 80
@@ -50,7 +52,9 @@ REQUEST_S, RUN_S = 15, 30 * 60
 # The limits the soak checks, as the server sets them: AnalysisWorkerLimits,
 # ParseableTextCache.MAX_BYTES, WorkspaceProjects.MAX_SNAPSHOT_BYTES, and the
 # project input bounds of ProjectLimits and LspAnalysisCapture.
-MAX_ANALYSES, MAX_UID = 100, 1 << 28
+# At the current default of 1,000, the full soak's about 670 analyses keep one
+# healthy worker. The supervisor and classifier tests exercise count retirement.
+MAX_ANALYSES, MAX_UID = 1000, 1 << 28
 TEXT_CACHE_BYTES = 4 * 1024 * 1024
 SNAPSHOT_BUDGET = 32 * 1024 * 1024
 MAX_PROJECT_FILES, MAX_CAPTURE_BYTES = 1024, 4 * 1024 * 1024
@@ -90,8 +94,8 @@ class DeadlineSession(bench.Session):
     that stops reading can't block the run. The server leads its own process
     group, which its workers join, so that stop_group can end them all."""
 
-    def __init__(self, exe, remaining, *options):
-        super().__init__(exe, *options, start_new_session=True)
+    def __init__(self, exe, remaining):
+        super().__init__(exe, start_new_session=True)
         self.remaining = remaining
         os.set_blocking(self.proc.stdin.fileno(), False)
 
@@ -196,11 +200,11 @@ def expected_counts(cycles):
     return dict(sorted(counts.items()))
 
 
-def due(state, max_analyses=MAX_ANALYSES, max_uid=MAX_UID):
+def due(state, max_analyses):
     """The reason AnalysisSupervisor.retireIfOverLimit gives for {state}, in its order, or None."""
     if state["worker_analyses"] >= max_analyses:
         return "count"
-    if state["worker_uid_next"] >= max_uid:
+    if state["worker_uid_next"] >= MAX_UID:
         return "uid"
     if state["worker_live_bytes"] >= state["worker_live_limit_bytes"]:
         return "live"
@@ -213,7 +217,8 @@ class Workers:
     one the limits give for that worker's last completed analysis, and every
     analysis that reaches a limit must be followed by its retirement."""
 
-    def __init__(self):
+    def __init__(self, max_analyses):
+        self.max_analyses = max_analyses
         self.workers, self.findings = [], []
         self.heap = None
         self.state = {}
@@ -271,7 +276,7 @@ class Workers:
                 if worker["heap_bytes"] is not None and state["worker_live_limit_bytes"] != worker["heap_bytes"] // 8:
                     self.findings.append({"bound": "retirement", "detail": "live limit is not an eighth of the heap",
                                           "pid": worker["pid"], "state": state, "heap_bytes": worker["heap_bytes"]})
-                reason = due(state)
+                reason = due(state, self.max_analyses)
                 if reason:
                     self.pending = (worker, reason)
 
@@ -494,21 +499,21 @@ def input_bounds(project):
 
 
 class Soak:
-    def __init__(self, exe, project, queries, result, deadline, mover=None):
+    def __init__(self, exe, project, queries, result, deadline, mover, max_analyses):
         self.exe, self.p, self.queries, self.result, self.deadline = exe, project, queries, result, deadline
         self.mover = mover
         self.base = project["base"]
         self.config = project["config"]
         self.versions, self.texts = {}, {}
         self.publications = Publications()
-        self.workers = Workers()
+        self.workers = Workers(max_analyses)
         self.oracle = {}
         self.cursor = 0
         self.findings = result["findings"]
         self.cycle_findings = 0
         self.observer_s = 0.0
         self.owned = {}
-        self.s = DeadlineSession(exe, self.remaining)  # The default worker limits: no options.
+        self.s = DeadlineSession(exe, self.remaining)
         self.trace_offset = 0
         self.where = {"cycle": None, "action": "start"}
         self.sampler = bench.ResourceSampler(self.s.proc.pid, "initial", read=self.read,
@@ -948,6 +953,10 @@ def main():
     problem = bench.worker_cpu_problem(args.cpu, args.worker_cpu, [args.exe])
     if problem:
         parser.error(problem)
+    try:
+        max_analyses = default_max_analyses(args.exe)
+    except ValueError as error:
+        parser.error(str(error))
     os.chdir(ROOT)
     args.work_dir.mkdir(parents=True, exist_ok=True)
     affinity = bench.pin_cpu(args.cpu)
@@ -967,7 +976,7 @@ def main():
               "configuration": {"smoke": args.smoke, "contexts": CONTEXTS, "cycles": [n for n, _ in cycles],
                                 "warmups": sum(w for _, w in cycles), "periods": dict(PERIODS),
                                 "server_options": [], "request_deadline_s": REQUEST_S, "run_deadline_s": RUN_S,
-                                "limits": {"max_analyses": MAX_ANALYSES, "max_uid": MAX_UID,
+                                "limits": {"max_analyses": max_analyses, "max_uid": MAX_UID,
                                            "max_live": "heap/8", "text_cache_bytes": TEXT_CACHE_BYTES,
                                            "snapshot_budget_bytes": SNAPSHOT_BUDGET}},
               "expected_counts": expected_counts(cycles), "transitions": [], "findings": [],
@@ -983,7 +992,7 @@ def main():
                                  "inputs": inputs, "queries": queries}
             if not all(v["fits"] for v in inputs.values()):
                 raise Finding(("a context exceeds the project input bound", inputs))
-            soak = Soak(args.exe, project, queries, result, began + RUN_S, mover)
+            soak = Soak(args.exe, project, queries, result, began + RUN_S, mover, max_analyses)
             soak.start()
             if not server_probes(bench.logs(soak.s)):
                 raise Finding("no BENCH probes: build with make bench-build")

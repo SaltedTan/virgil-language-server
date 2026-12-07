@@ -60,13 +60,12 @@ import time
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "test/protocol"))
-from worker import JVM_LAUNCHER_MARKER, Session  # noqa: E402
+from worker import JVM_LAUNCHER_MARKER, Session, default_max_analyses  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("corpus", ROOT / "scripts/bench-corpus.py")
 corpus = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(corpus)
 
-DEFAULT_MAX_ANALYSES = 100  # AnalysisWorkerLimits.maxAnalyses
 TIMEOUT = 120
 FLAGS = ("MaxHeapSize", "InitialHeapSize", "ThreadStackSize", "UseSerialGC", "UseG1GC", "UseParallelGC",
          "ReservedCodeCacheSize", "MaxMetaspaceSize", "CompressedClassSpaceSize", "TieredStopAtLevel",
@@ -365,10 +364,9 @@ def cold_session(config, files):
     return times
 
 
-def boundary_session(config, project, files, args, jars):
+def boundary_session(config, project, files, args, jars, limit):
     """One server driven past the worker's analysis limit; see the module comment."""
-    limit = args.max_analyses or DEFAULT_MAX_ANALYSES
-    options = [f"--worker-max-analyses={args.max_analyses}"] if args.max_analyses else []
+    options = [f"--worker-max-analyses={limit}"] if args.max_analyses else []
     hwm = config["dir"] / "hwm-records"
     shutil.rmtree(hwm, ignore_errors=True)
     hwm.mkdir()
@@ -460,7 +458,8 @@ def main():
     parser.add_argument("--config", action="append", default=[],
                         help="NAME|SERVER FLAGS|WORKER FLAGS, optionally |JAVA (default: --java)")
     parser.add_argument("--project", action="append", choices=["small", "util", "aeneas"])
-    parser.add_argument("--max-analyses", type=int, help="pass --worker-max-analyses (default: the server's own)")
+    parser.add_argument("--max-analyses", type=int,
+                        help="pass --worker-max-analyses for boundary sessions (default: the server's own)")
     parser.add_argument("--analyses", type=int, help="analyses per session (default: the limit plus 5)")
     parser.add_argument("--blocks", type=int, default=1, help="alternating blocks of all configurations")
     parser.add_argument("--startup", type=int, default=0, help="also time N startups per configuration")
@@ -482,10 +481,6 @@ def main():
     if args.smoke:
         args.project, args.max_analyses, args.analyses, args.blocks = ["small"], 3, 5, 1
         args.startup, args.cold = args.startup or 2, args.cold or 1
-    limit = args.max_analyses or DEFAULT_MAX_ANALYSES
-    args.analyses = args.analyses or limit + 5
-    if args.analyses <= limit:
-        parser.error("--analyses must exceed the analysis limit to cross the restart boundary")
     os.chdir(ROOT)
     pinned, _ = corpus.validate(strict=not args.smoke)
     launcher = parse_launcher(args.exe.resolve())
@@ -510,6 +505,20 @@ def main():
                         "worker_options": parts[2].split() + nmt, "java": resolve(parts[3], "java") if len(parts) == 4 else java})
     if args.prepare and not args.work:
         parser.error("--prepare needs --work")
+    limit = args.max_analyses
+    if not limit and args.boundary and not (args.prepare or args.startup_only):
+        config = configs[0]
+        try:
+            limit = default_max_analyses(
+                config["java"], *config["server_options"],
+                f"-Dvirgil.lsp.executable={args.exe.resolve()}", "-jar", launcher["jar"],
+            )
+        except ValueError as error:
+            parser.error(str(error))
+    if limit:
+        args.analyses = args.analyses or limit + 5
+        if args.analyses <= limit:
+            parser.error("--analyses must exceed the analysis limit to cross the restart boundary")
     work = args.work or Path(tempfile.mkdtemp(prefix="jvm-memory-"))
     # SIGTERM, like Ctrl-C, unwinds through the cleanup below.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
@@ -560,7 +569,7 @@ def main():
                         result["cold"].append({"config": c["name"], "project": project, "block": block,
                                                "first_ms": first, "second_ms": second})
                 for c in order if args.boundary else []:
-                    session = boundary_session(c, project, files, args, jars)
+                    session = boundary_session(c, project, files, args, jars, limit)
                     session["block"] = block
                     result["sessions"].append(session)
                 print(f"block {block + 1}, {project}: done", file=sys.stderr)
