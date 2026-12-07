@@ -1,0 +1,34 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+component AnalysisResultTestFrames {
+	// Length, RESULT, ID, analysis count, UID counter, live heap, flags.
+	private def TIMINGS = 4 + 1 + 4 + 4 + 4 + 8 + 1;
+
+	// The frame without its length, its parse and verification times, and, if
+	// {uids}, the count of IDs that the analysis used.
+	def normalize(frame: Array<byte>, uids: bool) -> Array<byte> {
+		var collection = collectionOffset(frame);
+		var out = Vector<byte>.new();
+		out.putr(frame[4 ..+ (TIMINGS - 4)]);
+		if (uids) {
+			var ids = skipLeb(frame, collection);
+			out.putr(frame[collection ..+ (ids - collection)]);
+			out.putr(frame[skipLeb(frame, ids) ...]);
+		} else {
+			out.putr(frame[collection ...]);
+		}
+		return out.extract();
+	}
+	def uidsUsed(frame: Array<byte>) -> int {
+		var ids = skipLeb(frame, collectionOffset(frame));
+		return DataReader.new(frame).at(ids).read_sleb32();
+	}
+	private def collectionOffset(frame: Array<byte>) -> int {
+		return skipLeb(frame, skipLeb(frame, TIMINGS));
+	}
+	private def skipLeb(frame: Array<byte>, at: int) -> int {
+		while ((frame[at] & 0x80) != 0) at++;
+		return at + 1;
+	}
+}
