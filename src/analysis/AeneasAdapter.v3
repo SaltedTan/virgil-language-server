@@ -812,7 +812,12 @@ component AeneasAdapter {
 	}
 	// {analyzeForScope}, for a query in the file at {queryPath} only, whose
 	// syntax index is the only one kept, so that other files can parse lean
-	// (AnalysisParseReuse).
+	// (AnalysisParseReuse), and whose method bodies and field initializers
+	// are checked in full (AnalysisVerification). Errors in skipped bodies
+	// don't count toward the limit. Errors from inferring the other files'
+	// untyped fields and "=>" methods or checking typed literal constants
+	// still count. The result serves only the query; {analyzeForScope} verifies
+	// every body.
 	def analyzeForScopeAt(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool,
 			queryPath: string) -> ProgramAnalysis {
 		return analyze(sources, options, target, collectStats, true, queryPath);
@@ -895,7 +900,11 @@ component AeneasAdapter {
 		// Compilation.compile() skips verification after a parse error, and so
 		// does the adapter: the parser stops at the first error in a file, and
 		// verifying the truncated tree would report spurious errors.
-		var verified = parsed && compilation.verify();
+		// A query analysis checks only its own file's bodies, except that a
+		// field redefinition (-redef-field) checks a field's type, which a
+		// skipped initializer would have inferred.
+		var verified = parsed && if(queryPath == null || prog.vst.fieldRedefs != null, compilation.verify(),
+			AnalysisVerification.verify(configured, prog, queryPath));
 		var t2 = System.ticksUs();
 		resetLanguageOptions();
 		resetTargetOptions();

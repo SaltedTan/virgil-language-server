@@ -29,6 +29,7 @@ def X = [
 	T("AnalysisSupervisor:over_budget_result_keeps_snapshot", test_over_budget_result_keeps_snapshot),
 	T("AnalysisSupervisor:query_over_budget", test_query_over_budget),
 	T("AnalysisSupervisor:target_scope_query", test_target_scope_query),
+	T("AnalysisSupervisor:query_verification", test_query_verification),
 	T("AnalysisSupervisor:select_files", test_select_files),
 	T("AnalysisSupervisor:synthetic_select_files", test_synthetic_select_files),
 	T("AnalysisSupervisor:selection_frame_size", test_selection_frame_size),
@@ -494,6 +495,32 @@ def test_target_scope_query(t: Tester) {
 		t.assertz(target != null, found);
 	}
 	s.close();
+}
+// For a query without occurrences, the real worker type-checks only the
+// query file's bodies (AnalysisVerification), so another file's 16 body
+// errors, which stop a complete verification before the query file, leave
+// the query its answer. With occurrences too, it verifies every body: the
+// result has those errors, and the query has no answer.
+def test_query_verification(t: Tester) {
+	var bad = StringBuilder.new().puts("component Bad {\n");
+	for (i < 16) bad.put1("\tdef m%d() -> int { return \"x\"; }\n", i);
+	bad.puts("}\n");
+	var text = "def main() {\n\tvar local = 1;\n\tvar y = local;\n}\n";
+	var sources = [AnalysisSource.new("bad.v3", bad.toString()), AnalysisSource.new("query.v3", text)];
+	var query = AnalysisScopeRequest.new(1, indexOf(text, "= local") + 2, AnalysisScopeKinds.VALUES, "");
+	var sl = newSupervisor(AnalysisWorkerLimits.new(), WorkerProcesses.defaultPath()), s = sl.0;
+	var only = completed(t, poll(s, s.beginTemporary(sources, [], null, 0, query)));
+	var all = if(only != null, completed(t, poll(s, s.beginTemporary(sources, [], null, AnalysisWire.WANT_OCCURRENCES, query))));
+	s.close();
+	if (only == null || all == null) return;
+	var found = false;
+	if (only.scope != null) {
+		for (k in only.scope.declarations) found |= Strings.equal("local", only.declarations[k].name);
+	}
+	t.assert(found, "the query analysis answers in the query file");
+	t.asserti(0, only.diagnostics.length);
+	t.assert(all.diagnostics.length >= 15, "a query with occurrences verifies every body");
+	t.assert(all.scope == null || all.scope.declarations.length == 0, "a complete verification stops before the query file");
 }
 // The real worker collects the occurrences of the selected files alone. A
 // selection of one file of a program has that file's occurrences, the

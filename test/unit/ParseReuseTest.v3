@@ -79,38 +79,20 @@ def lines(list: Array<string>) -> string {
 // optional scope answer: the frame without its length prefix and without the
 // parse and verification times, which differ from run to run.
 def resultOf(a: ProgramAnalysis, sources: Array<AnalysisSource>, scope: AnalysisScopeAnswer) -> Array<byte> {
-	return normalize(encode(a, sources, scope), false);
+	return AnalysisResultTestFrames.normalize(encode(a, sources, scope), false);
+}
+// The normalized RESULT that the worker sends for a query analysis {a} with
+// the answer {scope}: no occurrences and no diagnostics. Such an analysis
+// skips bodies outside the query file (AnalysisVerification), so it uses
+// fewer IDs.
+def queryResultOf(a: ProgramAnalysis, scope: AnalysisScopeAnswer) -> Array<byte> {
+	var frame = AnalysisWire.encodeResultWithQuery(1, 1, 0, a, 0, -1, [], scope, null, null).extract();
+	return AnalysisResultTestFrames.normalize(frame, true);
 }
 def encode(a: ProgramAnalysis, sources: Array<AnalysisSource>, scope: AnalysisScopeAnswer) -> Array<byte> {
 	var seen = OrderedStringMap<bool>.new(), files = Vector<(string, Array<AnalysisOccurrence>)>.new();
 	for (s in sources) if (seen.add(s.path, true)) files.put((s.path, a.occurrences(s.path)));
 	return AnalysisWire.encodeResultWithQuery(1, 1, 0, a, 0, -1, files.extract(), scope, null, null).extract();
-}
-// The frame without its length, its parse and verification times, and, if
-// {uids}, the count of IDs that the analysis used.
-def normalize(frame: Array<byte>, uids: bool) -> Array<byte> {
-	// Length, RESULT, ID, analysis count, UID counter, live heap, flags.
-	var at = 4 + 1 + 4 + 4 + 4 + 8 + 1;
-	var head = Arrays.range(frame, 4, at);
-	var p = skipLeb(frame, skipLeb(frame, at));
-	var out = Vector<byte>.new();
-	out.puta(head);
-	if (uids) {
-		// The collection time, then the IDs.
-		var q = skipLeb(frame, p);
-		out.putr(frame[p ..+ (q - p)]);
-		p = skipLeb(frame, q);
-	}
-	out.putr(frame[p ...]);
-	return out.extract();
-}
-def uidsUsed(frame: Array<byte>) -> int {
-	var p = skipLeb(frame, skipLeb(frame, skipLeb(frame, 4 + 1 + 4 + 4 + 4 + 8 + 1)));
-	return DataReader.new(frame).at(p).read_sleb32();
-}
-def skipLeb(frame: Array<byte>, at: int) -> int {
-	while ((frame[at] & 0x80) != 0) at++;
-	return at + 1;
 }
 def sources(texts: Array<(string, string)>) -> Array<AnalysisSource> {
 	var result = Array<AnalysisSource>.new(texts.length);
@@ -237,8 +219,8 @@ def test_carriage_returns(t: Tester) {
 	AnalysisParseReuse.clear();
 	var full = encode(AeneasAdapter.analyzeProgram(program, [], null, false), program, null);
 	restore();
-	sameBytes(t, normalize(full, true), normalize(reused, true));
-	t.assert(uidsUsed(reused) < uidsUsed(full), "a lean parse uses fewer IDs");
+	sameBytes(t, AnalysisResultTestFrames.normalize(full, true), AnalysisResultTestFrames.normalize(reused, true));
+	t.assert(AnalysisResultTestFrames.uidsUsed(reused) < AnalysisResultTestFrames.uidsUsed(full), "a lean parse uses fewer IDs");
 }
 // Files past the error limit are not parsed at all.
 def test_error_limit(t: Tester) {
@@ -333,7 +315,7 @@ def test_scope_queries(t: Tester) {
 	var fullScope = full.scopeAt(query, offset, AnalysisScopeKinds.VALUES, "");
 	restore();
 	t.assert(fullScope != null, "the query has an answer");
-	sameBytes(t, resultOf(full, program, fullScope), resultOf(reused, program, reusedScope));
+	sameBytes(t, queryResultOf(full, fullScope), queryResultOf(reused, reusedScope));
 	sameBytes(t, resultOf(full, program, null), resultOf(all, program, null));
 }
 // The memo's comparison, eight bytes at a time and then one by one.
