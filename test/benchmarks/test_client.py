@@ -326,23 +326,73 @@ class ValidationTest(unittest.TestCase):
                 self.assertEqual(inputs["typed"],
                                  indent + b"var benchA = " + token + b";\n" +
                                  indent + b"var benchB = benchA;\n")
+                semantic = project["edits"]["semantic"]
+                self.assertEqual(inputs["append"], semantic["append"].encode())
+                expected = copy.deepcopy(semantic["expected"])
+                for end in ("start", "end"):
+                    expected["range"][end]["line"] += 2
+                self.assertEqual(inputs["expected"], expected)
         with self.assertRaisesRegex(AssertionError, "ASCII"):
             bench.editor_session_input("bad", {**self.project, "query": {**self.project["query"], "token": "é"}},
                                        "é")
 
+    def test_editor_session_body_oracle_puts_the_unresolved_name_inside_the_edited_body(self):
+        projects = json.loads(bench.corpus.MANIFEST.read_text())["projects"]
+        for name, project in projects.items():
+            with self.subTest(project=name):
+                path = ROOT / project["query"]["path"]
+                if not path.exists():
+                    self.skipTest("vendor/virgil is not initialized")
+                text = path.read_text()
+                end = bench.editor_session_input(name, project, text)
+                inputs = bench.editor_session_input(name, project, text, "body")
+                data, line = text.encode(), project["query"]["range"]["start"]["line"]
+                rest = data.splitlines(keepends=True)[line]
+                indent = rest[:len(rest) - len(rest.lstrip(b"\t "))]
+                self.assertEqual((inputs["prefix"], inputs["typed"], inputs["line"]),
+                                 (end["prefix"], end["typed"], end["line"]))
+                self.assertEqual(inputs["append"], b"")
+                oracle = indent + b"var benchMissing = benchUnresolved;\n"
+                self.assertEqual(inputs["suffix"], oracle + end["suffix"])
+                # The diagnostic's range covers the unresolved name in the final text.
+                final = (inputs["prefix"] + inputs["typed"] + inputs["suffix"]).decode().split("\n")
+                expected, semantic = inputs["expected"], project["edits"]["semantic"]["expected"]
+                span = expected["range"]
+                self.assertEqual(span["start"]["line"], line + 2)
+                self.assertEqual(span["end"]["line"], line + 2)
+                self.assertEqual(final[line + 2][span["start"]["character"]:span["end"]["character"]],
+                                 "benchUnresolved")
+                self.assertEqual({k: v for k, v in expected.items() if k != "range"},
+                                 {k: v for k, v in semantic.items() if k != "range"})
+        with self.assertRaisesRegex(AssertionError, "unknown editor oracle"):
+            bench.editor_session_input("small", self.project, (ROOT / self.project["query"]["path"]).read_text(),
+                                       "middle")
+        other = copy.deepcopy(self.project)
+        other["edits"]["semantic"]["append"] = "\ndef benchMissing = benchElsewhere;\n"
+        with self.assertRaisesRegex(AssertionError, "not its unresolved name"):
+            bench.editor_session_input("small", other, (ROOT / self.project["query"]["path"]).read_text(), "body")
+
     def replay_editor_session(self, mode, invalid=None, query_reply=None, *, key_ms=100, events=None,
-                              hint_retry=None, completion_stall=False, contexts=None, write_ms=None):
+                              hint_retry=None, completion_stall=False, contexts=None, write_ms=None,
+                              oracle=None, texts=None):
         block = self.block
-        block.args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", str(key_ms)])
+        argv = ["--editor-session", "--editor-hints", mode, "--key-ms", str(key_ms)]
+        block.args, _ = bench.parse_args(argv + (["--editor-oracle", oracle] if oracle else []))
         block.row = {"project": "small", "samples": []}
         now = 0
         messages, requested, cancelled = [], [], []
         stalled_notification = None
         final_text_sent = False
         empty_final_hint = hint_retry is not None
-        expected = copy.deepcopy(self.project["edits"]["semantic"]["expected"])
-        for end in ("start", "end"):
-            expected["range"][end]["line"] += 2
+        if oracle == "body":
+            final_marker = "\t\tvar benchB = benchA;\n\t\tvar benchMissing = benchUnresolved;\n\t\treturn"
+            expected = {**copy.deepcopy(self.project["edits"]["semantic"]["expected"]), "range": {
+                "start": {"line": 7, "character": 21}, "end": {"line": 7, "character": 36}}}
+        else:
+            final_marker = "\t\tvar benchB = benchA;\n\t\treturn"
+            expected = copy.deepcopy(self.project["edits"]["semantic"]["expected"])
+            for end in ("start", "end"):
+                expected["range"][end]["line"] += 2
 
         def receive(_session, deadline):
             nonlocal now
@@ -364,7 +414,9 @@ class ValidationTest(unittest.TestCase):
             if events is not None:
                 events.append((method, now))
             if method == "textDocument/didChange":
-                if "\t\tvar benchB = benchA;\n\t\treturn" in params["contentChanges"][0]["text"]:
+                if texts is not None:
+                    texts.append(params["contentChanges"][0]["text"])
+                if final_marker in params["contentChanges"][0]["text"]:
                     final_text_sent = True
                     messages.append((now + 25_000_000, {"method": "textDocument/publishDiagnostics", "params": {
                         **params["textDocument"], "diagnostics": [expected]}}))
@@ -455,6 +507,23 @@ class ValidationTest(unittest.TestCase):
                 self.assertEqual(sample["word_first_names_ms"], {"total": None, "benchA": 3000.0})
                 self.assertAlmostEqual(sample["tokens_ms"] - sample["hints_ms"], 200.0)
                 self.assertAlmostEqual(sample["diagnostic_latency_ms"] - sample["hints_ms"], 15.0)
+
+    def test_editor_session_body_oracle_types_beside_the_unresolved_name(self):
+        texts = []
+        sample, requested, _ = self.replay_editor_session("every-change", oracle="body", texts=texts)
+        self.assertEqual(sample["keys"], len("\t\tvar benchA = total;\n\t\tvar benchB = benchA;\n"))
+        self.assertEqual(requested.count("textDocument/inlayHint"), sample["changes"])
+        self.assertIsNotNone(sample["diagnostic_latency_ms"])
+        self.assertEqual(len(texts), sample["changes"])
+        for text in texts:
+            self.assertIn("\t\tvar benchMissing = benchUnresolved;\n\t\treturn", text)
+            self.assertNotIn("def benchMissing", text)
+        # The default oracle's publication doesn't end a session with the body oracle.
+        with self.assertRaises(AssertionError):
+            self.block.validate_diagnostic("semantic", {"uri": self.block.uri, "version": self.block.version,
+                                                        "diagnostics": [self.project["edits"]["semantic"]["expected"]]},
+                                           bench.editor_session_input("small", self.project, self.block.text,
+                                                                      "body")["expected"])
 
     def test_editor_session_coalesces_final_change_unless_the_final_hint_needs_it(self):
         for mode in ("every-change", "after-typing"):
@@ -664,13 +733,18 @@ class SummaryTest(unittest.TestCase):
     def test_editor_session_parses_defaults_and_both_hint_modes(self):
         args, _ = bench.parse_args(["--editor-session"])
         self.assertEqual((args.editor_session, args.editor_hints, args.key_ms), (True, "every-change", 100))
+        self.assertEqual(args.editor_oracle, "end")
+        for oracle in ("end", "body"):
+            args, _ = bench.parse_args(["--editor-session", "--editor-oracle", oracle])
+            self.assertEqual(args.editor_oracle, oracle)
         for mode in ("every-change", "after-typing"):
             args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", "75.5"])
             self.assertEqual((args.editor_session, args.editor_hints, args.key_ms), (True, mode, 75.5))
 
     def test_explicit_editor_options_require_editor_session(self):
         for argv in (["--editor-hints", "after-typing"], ["--key-ms", "75.5"],
-                     ["--editor-hints=every-change"], ["--key-ms=100"]):
+                     ["--editor-hints=every-change"], ["--key-ms=100"], ["--editor-oracle", "body"],
+                     ["--editor-oracle=end"]):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as stderr:
                 with self.assertRaises(SystemExit) as error:
                     bench.parse_args(argv)
