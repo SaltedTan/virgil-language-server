@@ -143,10 +143,30 @@ class LspSnapshotWaiters(owner: LspSnapshotRequests) {
 	// that a partial analysis would not analyze completely, or null
 	// (LspSemanticDiagnostics.completes).
 	var failure: string;
+	// Waiters that the scheduler moved behind these, as an analysis keeps one
+	// listener: notified after these, with their failure
+	// (LspSemanticDiagnostics.completeAfterRefusal).
+	var next: LspSnapshotWaiters;
 	// Called once the analysis completes, fails, or is dropped.
 	def analyzed() {
 		fired = true;
 		owner.answer(this);
+		var n = next;
+		next = null;
+		if (n == null) return;
+		n.failure = failure;
+		n.analyzed();
+	}
+	// Puts {other}, with any waiters behind it, behind these and those
+	// already behind them, unless it is one of them.
+	def append(other: LspSnapshotWaiters) {
+		var w = this;
+		while (true) {
+			if (w == other) return;
+			if (w.next == null) break;
+			w = w.next;
+		}
+		w.next = other;
 	}
 }
 

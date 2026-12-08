@@ -1760,6 +1760,15 @@ def main():
                                   ("missing/duplicate transaction probes", block["build"], block["project"], scenario, role, measured[role]))
                         check(probed or not set(measured["worker"]) & set(PARSE_WORK_METRICS), (scenario, "partial parse-work probes"))
                         check("worker_start_us" not in measured["server"], (scenario, "unexpected worker replacement/start"))
+                    elif scenario == "references_after_edit" and not sample["complete_before"] and any(
+                            p["metric"] == "merged" for p in sample["probes"]):
+                        # The restore left a partial snapshot, which the request
+                        # merged into the context's base (ADR-0022): one merge, for
+                        # the request, and no worker transaction.
+                        merges = [p["value"] for p in sample["probes"] if p["metric"] == "merged"]
+                        check(merges == [2], (scenario, block["build"], "not one merge for the request", merges))
+                        check(not measured["worker"], (scenario, "unexpected worker transaction beside a merge", measured["worker"]))
+                        check("snapshot_complete" not in measured["server"], (scenario, "unexpected analysis beside a merge"))
                     elif scenario == "references_after_edit" and not sample["complete_before"]:
                         # The restore left a partial snapshot: exactly one automatic
                         # analysis transaction, and a complete one.

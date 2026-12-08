@@ -12,15 +12,39 @@ class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAn
 	var listener: LspSnapshotWaiters;
 	// An event scheduled the context after this analysis started.
 	var rescheduled: bool;
+	// A request that needs a complete snapshot waits for this partial
+	// analysis, which could be merged into the context's base when the request
+	// joined it or it started (ADR-0022): its result is merged on arrival, and
+	// if that is refused, or the analysis fails, the listener moves to an
+	// urgent complete analysis without a merge.
+	var needsComplete: bool;
+}
+// The complete snapshot that a partial snapshot may be merged into, and the
+// files whose bytes differ between them, with their outlines in each
+// (docs/decisions/0022-merge-partial-results.md).
+class LspMergePlan(base: AnalysisSnapshot, changed: Array<AnalysisMergedFile>) {
+	def paths() -> Array<string> {
+		var list = Array<string>.new(changed.length);
+		for (i < list.length) list[i] = changed[i].path;
+		return list;
+	}
+	def outlines(after: bool) -> Array<AnalysisBodyOutline> {
+		var list = Array<AnalysisBodyOutline>.new(changed.length);
+		for (i < list.length) list[i] = if(after, changed[i].after, changed[i].before);
+		return list;
+	}
 }
 // A context waiting to be analyzed once {due} (System.ticksMs) has passed. An
 // urgent wait stays due, whatever later changes schedule, and starts before
 // other due contexts. A {complete} wait, which a request made complete, stays
-// complete until it starts, and selects no files.
+// complete until it starts, and selects no files. One that follows a refused
+// or failed merge for a request that needs a complete snapshot is complete
+// and {unmerged}: it has no merge plan (ADR-0022).
 class LspSemanticWait(context: ProjectContext) {
 	var due: int;
 	var urgent: bool;
 	var complete: bool;
+	var unmerged: bool;
 	var listener: LspSnapshotWaiters;
 }
 
@@ -32,6 +56,47 @@ class LspSemanticWait(context: ProjectContext) {
 // supervisor's latest.
 class LspAnalysisJob(begin: AnalysisSupervisor -> AnalysisOutcome, complete: AnalysisOutcome -> void) {
 	var withdrawn: bool;
+}
+
+// What asked for a merge of a context's partial snapshot into its base, as the
+// "merged" probe reports it (ADR-0022).
+component LspMergeTrigger {
+	def IDLE = 1;		// idle completion was due
+	def DEMAND = 2;		// a request that needs a complete snapshot found it current
+	def ARRIVAL = 3;	// the analysis that such a request waited for arrived
+}
+// Why a merge didn't happen, as the "merge_skipped" probe reports it, after
+// 100 times the trigger (docs/benchmarks.md).
+component LspMergeRefusal {
+	def NO_BASE = 1;	// the context has no complete snapshot to merge into
+	def BASE_FREED = 2;	// admission freed it
+	def PARTIAL = 3;	// no partial parsed snapshot to merge
+	def BASE = 4;		// the base is not a parsed complete snapshot
+	def TEXTS = 5;		// a snapshot keeps no sent texts
+	def REVISION = 6;	// another project revision or other paths (A)
+	def CLOSED = 7;		// a file closed in either changed (E)
+	def UNPARSEABLE = 8;	// a changed file doesn't parse alone (E)
+	def OUTSIDE = 9;	// a changed file's bytes outside its bodies, or names, differ (E)
+	def BASE_LIMIT = 10;	// the base reached the error limit (C)
+	def BASE_OUTSIDE = 11;	// a base diagnostic outside the changed bodies (C')
+	def LIMIT = 12;		// the partial snapshot reached the error limit (C)
+	def OUTSIDE_DIAGNOSTIC = 13;	// a diagnostic outside the changed bodies (C')
+	def SAME_DIAGNOSTICS = 14;	// no file changed, but the diagnostics differ
+	def BUDGET = 15;	// admission refused room for the merged snapshot
+	def MERGE = 16;		// AnalysisSnapshotMerge refused
+	// The first reason that the server logs; the earlier ones are routine.
+	def FIRST_LOGGED = BASE_LIMIT;
+	def describe(why: int) -> string {
+		match (why) {
+			BASE_LIMIT => return "the base reached the error limit";
+			BASE_OUTSIDE => return "the base has a diagnostic outside the edited bodies";
+			LIMIT => return "it reached the error limit";
+			OUTSIDE_DIAGNOSTIC => return "it has a diagnostic outside the edited bodies";
+			SAME_DIAGNOSTICS => return "its diagnostics differ from those of the same inputs";
+			BUDGET => return "retained analysis snapshots leave no room for the merged snapshot";
+		}
+		return "the merge criterion refuses it";
+	}
 }
 
 component LspSemanticTiming {
@@ -52,6 +117,16 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// The idle period in use: IDLE_COMPLETION_MS unless a test or the
 	// --idle-completion-ms option sets it, and 0 for no idle completion.
 	var idleCompletionMs = LspSemanticTiming.IDLE_COMPLETION_MS;
+	// After each merge, analyze the same sources completely and log any
+	// difference from the merged snapshot (--merge-check).
+	var mergeCheck: bool;
+	// For tests: the diagnostics of a result that merged() checks, in place of
+	// its own, as a worker that analyzed the same inputs differently would
+	// report them.
+	var mergeResultDiagnostics: Array<AnalysisDiagnostic> -> Array<AnalysisDiagnostic>;
+	// For tests: what admission reserved for the last automatic analysis's
+	// result, which must cover what its snapshot retains.
+	def var lastReservation: long;
 	var warn: string -> void;
 	var info: string -> void;
 	var development: LspDevelopmentAnalysis;
@@ -181,10 +256,12 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// demand analysis, urgent like a waiting one, and returns its listener.
 	// If {needsComplete}, the request needs a complete analysis
 	// (AnalysisSnapshot.complete): it makes the waiting analysis complete; it
-	// waits behind a running partial analysis for an urgent complete one,
-	// rather than joining it; with nothing waiting or running, it schedules an
-	// urgent complete analysis if the context's snapshot is current and
-	// partial; and its demand analysis is complete. Otherwise a demand
+	// joins a running partial analysis whose result could be merged into the
+	// context's base (mergeable, ADR-0022), and otherwise waits behind it for
+	// an urgent complete one; with nothing waiting or running, it merges a
+	// current partial snapshot into the base at once, and returns null, or
+	// schedules an urgent complete analysis; and its demand analysis is
+	// complete. Otherwise a demand
 	// analysis is partial, as any automatic analysis that no request needs
 	// complete is: it collects occurrences only for the open documents of its
 	// context (ADR-0021). Its caller refuses a request that needs a complete
@@ -211,7 +288,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		// Apply configuration changes without starting other due work first.
 		reconcile();
 		var listener = route(ctx, candidate, needsComplete, false);
-		if (listener != null) startNext();
+		// A merge that answered the request queued its check (checkMerge).
+		if (listener != null || (mergeCheck && jobs.length > 0)) startNext();
 		return listener;
 	}
 	// Returns the listeners of the complete analyses that a workspace/symbol
@@ -265,19 +343,38 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			return hurry(w, candidate);
 		}
 		var runs = running != null && running.context == ctx;
-		// A replaced configuration's context gets no new analysis.
-		if (runs && (running.complete || !needsComplete || !ctx.config.current)) {
+		// A replaced configuration's context gets no new analysis. A request
+		// that needs a complete snapshot waits for a running partial analysis
+		// whose result could be merged into the context's base (ADR-0022), and
+		// for a complete one after it if the merge is refused.
+		if (runs && (running.complete || !needsComplete || !ctx.config.current || running.needsComplete
+				|| mergeable(ctx, running.inputs))) {
+			if (needsComplete && !running.complete && ctx.config.current) running.needsComplete = true;
 			if (running.listener == null) running.listener = candidate;
 			return running.listener;
 		}
 		if (!ctx.config.current) return null;
 		var partial = ctx.snapshot != null && !ctx.snapshot.complete;
+		// A current partial snapshot is merged into the context's base at once,
+		// if it can be, and the request is answered from the merged snapshot;
+		// while another analysis or a job runs, whose reservation admission
+		// can't see, the merge waits for it (startNext). Only a request that
+		// needs a complete snapshot looks.
+		var current = false, unmerged = false;
+		if (needsComplete && !runs && partial) {
+			current = LspAnalysisCapture.current(store, ctx, ctx.snapshot);
+			if (current && !supervisor.busy()) {
+				if (mergeNow(ctx, LspMergeTrigger.DEMAND)) return null;
+				unmerged = true;
+			}
+		}
 		var demand = ctx.evicted && ctx.snapshot == null;
-		if (!demand && !(needsComplete && (runs || (partial && (stale || LspAnalysisCapture.current(store, ctx, ctx.snapshot)))))) {
+		if (!demand && !(needsComplete && (runs || (partial && (stale || current))))) {
 			return null;
 		}
 		var w = LspSemanticWait.new(ctx);
 		w.complete = needsComplete;
+		w.unmerged = unmerged;
 		waiting.put(w);
 		return hurry(w, candidate);
 	}
@@ -323,6 +420,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			for (i < waiting.length) { if (waiting[i].context == ctx) wait = waiting[i]; }
 			if (wait == null) waiting.put(wait = LspSemanticWait.new(ctx));
 			wait.due = if(wait.urgent, now, due);
+			// New inputs: whether they can be merged is decided again.
+			wait.unmerged = false;
 		}
 		for (i < dropped.length) finished(dropped[i].listener);
 	}
@@ -359,7 +458,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 					var ctx = nextIdle(now);
 					if (ctx == null) return;
 					pruneIdle(ctx);
-					start(ctx, true);
+					// A partial snapshot that can be merged into the context's
+					// base needs no analysis (ADR-0022).
+					if (!mergeNow(ctx, LspMergeTrigger.IDLE)) start(ctx, true, true);
 					continue;
 				}
 			}
@@ -371,9 +472,21 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			var rest = Vector<LspSemanticWait>.new();
 			for (i < waiting.length) { if (waiting[i] != next) rest.put(waiting[i]); }
 			waiting = rest;
+			// A request that needs a complete snapshot, whose context's partial
+			// snapshot is still current, merges it now that nothing runs, if
+			// it can, and needs no analysis (ADR-0022).
+			var ctx = next.context, s = ctx.snapshot;
+			if (AnalysisSnapshotMerge.enabled && next.complete && !next.unmerged && s != null && !s.complete
+					&& LspAnalysisCapture.current(store, ctx, s)) {
+				if (mergeNow(ctx, LspMergeTrigger.DEMAND)) {
+					finished(next.listener);
+					continue;
+				}
+				next.unmerged = true;
+			}
 			// This analysis recovers from any eviction, or fails to.
-			next.context.evicted = false;
-			var failure = start(next.context, next.complete);
+			ctx.evicted = false;
+			var failure = start(ctx, next.complete, next.unmerged);
 			if (running != null) {
 				running.listener = next.listener;
 			} else {
@@ -432,11 +545,14 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		idle.length = kept;
 	}
 	// Starts an analysis of {ctx}, partial unless it must be {complete}, or
-	// every distinct path is open. Failure to form a source URI or capture
-	// the inputs follows the ordinary failure path because a partial analysis
-	// would fail the same way. After capture, returns the reason if a
-	// completion ({completes}) failed to start, or null.
-	private def start(ctx: ProjectContext, complete: bool) -> string {
+	// every distinct path is open. A complete one that a request asked for,
+	// unless {unmerged}, is partial instead if its result could be merged into
+	// the context's base (mergeable, ADR-0022), and is then merged on arrival.
+	// Failure to form a source URI or capture the inputs follows the ordinary
+	// failure path because a partial analysis would fail the same way. After
+	// capture, returns the reason if a completion ({completes}) failed to
+	// start, or null.
+	private def start(ctx: ProjectContext, complete: bool, unmerged: bool) -> string {
 		// A replaced configuration's context has a current successor.
 		if (!ctx.config.current || ctx.sources.length == 0) return null;
 		var keys = Array<string>.new(ctx.sources.length);
@@ -454,17 +570,185 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			var reason = inputs.substitute(store, ctx, projects.parseableText, parser);
 			if (reason != null) return failed(ctx, reason, completion);
 		}
-		if (!projects.admitSnapshot(ctx, supervisor.snapshot, long.view(AnalysisWire.MAX_RESULT_ALLOCATION) + inputs.snapshotBytes)) {
+		// Its snapshot keeps the bytes sent for its open documents.
+		if (AnalysisSnapshotMerge.enabled) inputs.reserveSentTexts();
+		var reservation = long.view(AnalysisWire.MAX_RESULT_ALLOCATION) + inputs.snapshotBytes;
+		lastReservation = reservation;
+		var merging = complete && !unmerged && open != null && mergeable(ctx, inputs)
+			&& projects.admitMergeable(ctx, supervisor.snapshot, reservation);
+		if (merging) {
+			selection = open;
+			completion = false;
+		} else if (!projects.admitSnapshot(ctx, supervisor.snapshot, reservation)) {
 			return failed(ctx, "retained analysis snapshots exceed the workspace budget", completion);
 		}
 		if (BenchProbe.enabled) BenchProbe.server(0, "prepare_us", long.view(BenchProbe.now() - prepareStart));
 		var outcome = supervisor.begin(inputs.sources, ctx.definition.compilerArgs, ctx.definition.target,
 			AnalysisWire.WANT_OCCURRENCES, selection);
 		match (outcome) {
-			Failed(failure, reason) => return failed(ctx, reason, completion);
-			_ => running = LspSemanticRun.new(ctx, keys, inputs, selection == null, completion);
+			// One that runs partial so that its result can be merged stands for
+			// the complete analysis that a request asked for, and fails as it.
+			Failed(failure, reason) => return failed(ctx, reason, completion || merging);
+			_ => {
+				running = LspSemanticRun.new(ctx, keys, inputs, selection == null, completion);
+				running.needsComplete = merging;
+			}
 		}
 		return null;
+	}
+	// The context's last complete snapshot: its snapshot, if complete, or its
+	// base.
+	private def baseOf(ctx: ProjectContext) -> AnalysisSnapshot {
+		var s = ctx.snapshot;
+		return if(s != null && s.complete, s, ctx.base);
+	}
+	// Whether an analysis of {inputs}, the sources as sent, could be merged
+	// into {ctx}'s base: the criterion's checks that need only the inputs pass
+	// (mergePlan). Only a request that needs a complete snapshot asks, never
+	// an analysis that typing starts.
+	private def mergeable(ctx: ProjectContext, inputs: LspAnalysisInputs) -> bool {
+		var base = baseOf(ctx);
+		if (!AnalysisSnapshotMerge.enabled || base == null || base.sentTexts == null) return false;
+		var texts = Array<Array<byte>>.new(inputs.sources.length), paths = Array<string>.new(texts.length);
+		for (i < texts.length) {
+			paths[i] = inputs.sources[i].path;
+			if (inputs.versions[i].identity != null) texts[i] = inputs.sources[i].input;
+		}
+		return mergePlan(ctx, base, paths, texts, inputs.versions) != null;
+	}
+	// The plan to merge into {base}, a complete snapshot of {ctx}, a later
+	// partial snapshot of the sources {paths}, which sent {texts} for its open
+	// documents and whose {versions} stamp the others, or null, with the reason
+	// in {mergeRefusal}, where the criterion of ADR-0022 refuses it: {base} is
+	// parsed, of the project's current revision, and of the same paths; each
+	// file whose bytes differ was open in both, and parses alone in both with
+	// the same bytes outside its block bodies and the same names
+	// (AeneasAdapter.bodyOutline); every other file has the same length and
+	// hash; and, if any file changed, {base} has fewer diagnostics than the
+	// error limit, all within the bodies of the files that changed. With no
+	// file changed, the later snapshot analyzed {base}'s own inputs, which
+	// resultRefusal confirms.
+	private def mergePlan(ctx: ProjectContext, base: AnalysisSnapshot, paths: Array<string>, texts: Array<Array<byte>>,
+			versions: Array<AnalysisDocumentVersion>) -> LspMergePlan {
+		if (!base.complete || !base.hasOccurrences || !base.parsed) return noPlan(LspMergeRefusal.BASE);
+		if (base.sentTexts == null) return noPlan(LspMergeRefusal.TEXTS);
+		if (base.projectRevision != ctx.config || !ctx.config.current) return noPlan(LspMergeRefusal.REVISION);
+		if (base.paths.length != paths.length || base.documentVersions.length != paths.length || versions.length != paths.length) {
+			return noPlan(LspMergeRefusal.REVISION);
+		}
+		var changed = Vector<AnalysisMergedFile>.new(), options = ctx.definition.compilerArgs;
+		for (i < paths.length) {
+			var path = paths[i];
+			if (path == null || base.paths[i] == null || !Strings.equal(path, base.paths[i])) return noPlan(LspMergeRefusal.REVISION);
+			var old = base.sentTexts[i], text = texts[i];
+			if (old != null && text != null) {
+				if (sameBytes(old, text)) continue;
+				var before = AeneasAdapter.bodyOutline(path, old, options), after = AeneasAdapter.bodyOutline(path, text, options);
+				if (before == null || after == null) return noPlan(LspMergeRefusal.UNPARSEABLE);
+				if (!before.sameOutside(after)) return noPlan(LspMergeRefusal.OUTSIDE);
+				changed.put(AnalysisMergedFile.new(path, before, after));
+				continue;
+			}
+			// A file closed in either: the same length and hash, or a refusal,
+			// since its text isn't kept to compare its bodies.
+			var a = stamp(old, base.documentVersions[i]), b = stamp(text, versions[i]);
+			if (a.0 < 0 || a.0 != b.0 || a.1 != b.1) return noPlan(LspMergeRefusal.CLOSED);
+		}
+		var plan = LspMergePlan.new(base, changed.extract());
+		if (plan.changed.length == 0) return plan;
+		if (base.diagnostics.length >= AeneasAdapter.PROGRAM_MAX_ERRORS) return noPlan(LspMergeRefusal.BASE_LIMIT);
+		if (!AnalysisMergeDiagnostics.withinBodies(base.diagnostics, plan.paths(), plan.outlines(false))) return noPlan(LspMergeRefusal.BASE_OUTSIDE);
+		return plan;
+	}
+	// The length and hash of a source's bytes: {text}'s if it was sent, or its
+	// disk stamp's.
+	private def stamp(text: Array<byte>, v: AnalysisDocumentVersion) -> (int, u64) {
+		if (text != null) return (text.length, LspAnalysisCapture.hash(text));
+		return (v.length, v.hash);
+	}
+	// Why the last plan or merge was refused (LspMergeRefusal), for the probe.
+	private var mergeRefusal: int;
+	private def noPlan(why: int) -> LspMergePlan {
+		mergeRefusal = why;
+		return null;
+	}
+	private def sameBytes(a: Array<byte>, b: Array<byte>) -> bool {
+		if (a == b) return true;
+		if (a.length != b.length) return false;
+		for (i < a.length) if (a[i] != b[i]) return false;
+		return true;
+	}
+	// Why the criterion refuses {part}, the later snapshot of {plan}, or 0:
+	// it must have parsed, with fewer diagnostics than the error limit, all
+	// within the changed files' bodies; or, if no file changed, with exactly
+	// the base's diagnostics, since it analyzed the same inputs.
+	private def resultRefusal(plan: LspMergePlan, part: AnalysisSnapshot) -> int {
+		var diagnostics = part.diagnostics;
+		if (mergeResultDiagnostics != null) diagnostics = mergeResultDiagnostics(diagnostics);
+		if (part.complete || !part.hasOccurrences || !part.parsed) return LspMergeRefusal.PARTIAL;
+		if (plan.changed.length == 0) {
+			return if(!AnalysisMergeDiagnostics.same(diagnostics, plan.base.diagnostics), LspMergeRefusal.SAME_DIAGNOSTICS);
+		}
+		if (diagnostics.length >= AeneasAdapter.PROGRAM_MAX_ERRORS) return LspMergeRefusal.LIMIT;
+		if (!AnalysisMergeDiagnostics.withinBodies(diagnostics, plan.paths(), plan.outlines(true))) return LspMergeRefusal.OUTSIDE_DIAGNOSTIC;
+		return 0;
+	}
+	// Merges {ctx}'s partial snapshot into its base, as {trigger} asks: at
+	// idle, for a request, or on the arrival of the analysis a request waits
+	// for (ADR-0022). Returns false, with a probe of the reason, if there is
+	// no base, the criterion or admission refuses, or the merge does;
+	// otherwise installs the merged snapshot as the context's, and the
+	// supervisor's latest, with the partial snapshot's document versions and
+	// sent texts, and frees the base. The diagnostics are the partial
+	// snapshot's, which were published, and so are the open documents' data.
+	private def mergeNow(ctx: ProjectContext, trigger: int) -> bool {
+		if (!AnalysisSnapshotMerge.enabled) return false;
+		var start = if(BenchProbe.enabled, BenchProbe.now(), 0);
+		var part = ctx.snapshot, base = ctx.base;
+		if (part == null || part.complete) return notMerged(ctx, trigger, LspMergeRefusal.PARTIAL, null);
+		if (base == null) return notMerged(ctx, trigger, if(ctx.baseFreed, LspMergeRefusal.BASE_FREED, LspMergeRefusal.NO_BASE), null);
+		if (part.sentTexts == null) return notMerged(ctx, trigger, LspMergeRefusal.TEXTS, null);
+		var plan = mergePlan(ctx, base, part.paths, part.sentTexts, part.documentVersions);
+		if (plan == null) return notMerged(ctx, trigger, mergeRefusal, null);
+		var why = resultRefusal(plan, part);
+		if (why != 0) return notMerged(ctx, trigger, why, null);
+		// Admission covers the merged snapshot beside the base and the partial
+		// one, which hold no more than both and the merge's lookups.
+		if (!projects.admitMerge(ctx, supervisor.snapshot, mergeBound(base, part))) return notMerged(ctx, trigger, LspMergeRefusal.BUDGET, null);
+		var merged = AnalysisSnapshotMerge.merge(base, part, plan.changed, AnalysisWire.MAX_RESULT_ALLOCATION);
+		if (merged == null) return notMerged(ctx, trigger, LspMergeRefusal.MERGE, AnalysisSnapshotMerge.refusal);
+		merged.recordDocumentVersions(part.documentVersions);
+		merged.recordSentTexts(part.sentTexts);
+		merged.recordProject(ctx);
+		ctx.snapshot = merged;
+		ctx.base = null;
+		ctx.baseFreed = false;
+		supervisor.replaceLatest(part, merged);
+		pruneIdle(ctx);
+		if (BenchProbe.enabled) {
+			BenchProbe.server(merged.generation, "merge_us", long.view(BenchProbe.now() - start));
+			BenchProbe.server(merged.generation, "merged", trigger);
+			BenchProbe.server(merged.generation, "merged_bytes", merged.retainedBytes);
+		}
+		if (mergeCheck) checkMerge(ctx, merged);
+		return true;
+	}
+	// The most a merged snapshot of {base} and {part} retains: both, and the
+	// lookups of the base's tables that the merge builds and keeps.
+	private def mergeBound(base: AnalysisSnapshot, part: AnalysisSnapshot) -> long {
+		var strings = base.stringTable(), signatures = base.signatureTable();
+		var lookups = 64L + 16L * (if(strings != null, strings.length) + if(signatures != null, signatures.count()));
+		if (signatures != null) lookups += signatures.text.length + 12L * signatures.count();
+		return base.retainedBytes + part.retainedBytes + lookups;
+	}
+	private def notMerged(ctx: ProjectContext, trigger: int, why: int, detail: string) -> bool {
+		if (BenchProbe.enabled) BenchProbe.server(0, "merge_skipped", 100 * trigger + why);
+		if (why >= LspMergeRefusal.FIRST_LOGGED) {
+			var s = ctx.snapshot;
+			log(info, Strings.format3("analysis %d of project %s was not merged: %s", if(s != null, s.generation), ctx.definition.name,
+				if(detail != null, detail, LspMergeRefusal.describe(why))));
+		}
+		return false;
 	}
 	// Whether an analysis with {selection}, where a partial analysis selects
 	// {open} (openSources, or null when that is every distinct path), is a
@@ -522,13 +806,28 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		var run = running, ctx = run.context;
 		running = null;
 		match (outcome) {
-			Completed(snapshot) => {
+			Completed(result) => {
 				var completeStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
+				var snapshot = result, previous = ctx.snapshot;
 				snapshot.recordDocumentVersions(run.inputs.versions);
+				// Every snapshot keeps what its open sources were, to compare
+				// a later one with it for a merge (ADR-0022).
+				if (AnalysisSnapshotMerge.enabled) snapshot.recordSentTexts(sentTexts(run.inputs));
 				// Notice a configuration replaced on disk before trusting the result.
 				projects.refresh();
 				run.inputs.cacheCompleted(ctx, projects.parseableText, snapshot);
 				snapshot.recordProject(ctx);
+				// The context's last complete snapshot stays beside a partial
+				// one, as the base to merge it into, until a complete one
+				// replaces it or admission frees it.
+				if (AnalysisSnapshotMerge.enabled) {
+					if (snapshot.complete) {
+						ctx.base = null;
+					} else if (previous != null && previous.complete) {
+						ctx.base = previous;
+						ctx.baseFreed = false;
+					}
+				}
 				ctx.snapshot = snapshot;
 				// Each partial snapshot can start one idle completion.
 				if (idleCompletionMs > 0 && ctx.config.current && !snapshot.complete) {
@@ -542,15 +841,84 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				failureReported = false;
 				publish(run, snapshot);
 				if (BenchProbe.enabled) BenchProbe.server(0, "complete_us", long.view(BenchProbe.now() - completeStart));
+				// The request that waits for it merges it, or follows a
+				// refused merge into an urgent complete analysis.
+				if (run.needsComplete && run.listener != null && ctx.config.current && !mergeNow(ctx, LspMergeTrigger.ARRIVAL)) {
+					completeAfterRefusal(ctx, run.listener);
+					run.listener = null;
+				}
 			}
 			Failed(failure, reason) => {
 				failed(ctx, reason, run.completion && !run.rescheduled);
 				// Its waiters learn why, even when a newer event kept it from latching.
 				if (run.completion && run.listener != null) run.listener.failure = reason;
+				// A request that needed a complete snapshot waits for a complete
+				// analysis, as it waits for one queued after a partial analysis.
+				if (run.needsComplete && run.listener != null && ctx.config.current) {
+					completeAfterRefusal(ctx, run.listener);
+					run.listener = null;
+				}
 			}
 			Pending => ;
 		}
 		finished(run.listener);
+	}
+	// The bytes sent for each source whose document was open, and null for
+	// the others.
+	private def sentTexts(inputs: LspAnalysisInputs) -> Array<Array<byte>> {
+		var texts = Array<Array<byte>>.new(inputs.sources.length);
+		for (i < texts.length) if (inputs.versions[i].identity != null) texts[i] = inputs.sources[i].input;
+		return texts;
+	}
+	// Moves {listener} to an urgent complete analysis of {ctx}, without a
+	// merge plan: the waiting one, made complete, or a new one. If the
+	// waiting analysis has a listener of its own, {listener} goes behind it
+	// (LspSnapshotWaiters.append), so that neither is notified before a
+	// complete analysis ends. The caller no longer notifies it. Its failure
+	// latches and reaches {listener}, as a complete analysis's does.
+	private def completeAfterRefusal(ctx: ProjectContext, listener: LspSnapshotWaiters) {
+		var w: LspSemanticWait;
+		for (i < waiting.length) { if (waiting[i].context == ctx) w = waiting[i]; }
+		if (w == null) waiting.put(w = LspSemanticWait.new(ctx));
+		w.complete = true;
+		w.unmerged = true;
+		w.urgent = true;
+		w.due = System.ticksMs();
+		if (w.listener != null) w.listener.append(listener);
+		else w.listener = listener;
+	}
+	// Analyzes {ctx}'s current sources completely, as a job, and logs any
+	// difference from {merged}, which describes them (--merge-check).
+	private def checkMerge(ctx: ProjectContext, merged: AnalysisSnapshot) {
+		var generation = merged.generation, keys = Array<string>.new(ctx.sources.length);
+		for (i < keys.length) keys[i] = ctx.sources[i].uri;
+		var captured = LspAnalysisCapture.capture(store, keys, true);
+		var inputs = captured.0;
+		if (inputs != null && parser != null && inputs.substitute(store, ctx, projects.parseableText, parser) != null) inputs = null;
+		if (inputs == null || !LspAnalysisCapture.current(store, ctx, merged)) {
+			log(warn, Strings.format1("merge check: the sources of analysis %d could not be captured as they were merged", generation));
+			return;
+		}
+		var sources = inputs.sources;
+		var job = LspAnalysisJob.new(fun (s: AnalysisSupervisor) -> AnalysisOutcome {
+			if (!projects.admitKeeping(ctx, s.snapshot, long.view(AnalysisWire.MAX_RESULT_ALLOCATION) + inputs.snapshotBytes)) {
+				return AnalysisOutcome.Failed(AnalysisFailure.TOO_LARGE, "retained analysis snapshots exceed the workspace budget");
+			}
+			return s.beginTemporary(sources, ctx.definition.compilerArgs, ctx.definition.target, AnalysisWire.WANT_OCCURRENCES, null);
+		}, fun (outcome: AnalysisOutcome) {
+			match (outcome) {
+				Completed(fresh) => {
+					var d = AnalysisSnapshotDiff.first(fresh, merged, false);
+					if (d == null) log(info, Strings.format1("merge check: analysis %d matches a complete analysis", generation));
+					else log(warn, Strings.format2("merge check: analysis %d differs from a complete analysis:\n%s", generation, d));
+				}
+				Failed(failure, reason) => log(warn, Strings.format2("merge check: the complete analysis of %d failed: %s", generation, reason));
+				Pending => ;
+			}
+		});
+		// Queued without starting the next analysis: a merge can happen while a
+		// caller registers waits (whenComplete), which must all exist first.
+		jobs.put(job);
 	}
 	private def publish(run: LspSemanticRun, snapshot: AnalysisSnapshot) {
 		var ctx = run.context, inputs = run.inputs;

@@ -10,6 +10,12 @@ class ProjectContext(config: ProjectRevision, definition: ProjectDefinition) {
 	var hintTargets = OrderedStringMap<LspHintTargetFingerprint>.new();
 	var sources: Array<ProjectSource> = [];
 	var snapshot: AnalysisSnapshot;
+	// While {snapshot} is partial, the context's last complete snapshot, kept
+	// to merge the partial one into (docs/decisions/0022-merge-partial-results.md),
+	// or null. Admission frees it before any context's snapshot, and then sets
+	// {baseFreed}, which the next base clears.
+	var base: AnalysisSnapshot;
+	var baseFreed: bool;
 	// Snapshot admission evicted {snapshot} to make room, and no automatic
 	// analysis of this context has started since. A request that needs the
 	// snapshot may then analyze the context again, once (see
@@ -474,14 +480,28 @@ class WorkspaceProjects(store: DocumentStore) {
 	// reservation of {incomingBytes}. When room is needed, {active}'s own
 	// snapshot is the first candidate to free and isn't marked evicted; see admit.
 	def admitSnapshot(active: ProjectContext, latest: AnalysisSnapshot, incomingBytes: long) -> bool {
-		return admit(active, latest, incomingBytes, true);
+		return admit(active, latest, incomingBytes, true, false, true);
+	}
+	// Admits an analysis whose partial result may be merged into {active}'s
+	// complete snapshot or base, as admitSnapshot does, except that it frees
+	// neither, nor any other context's snapshot: only other bases
+	// (ADR-0022). The caller falls back to admitSnapshot if it refuses.
+	def admitMergeable(active: ProjectContext, latest: AnalysisSnapshot, incomingBytes: long) -> bool {
+		return admit(active, latest, incomingBytes, true, true, false);
+	}
+	// Admits a merge of {active}'s snapshot into its base, whose result
+	// {incomingBytes} bounds, beside both, freeing only other contexts' bases
+	// (ADR-0022): a merge never evicts a snapshot that the analysis it
+	// replaces would leave.
+	def admitMerge(active: ProjectContext, latest: AnalysisSnapshot, incomingBytes: long) -> bool {
+		return admit(active, latest, incomingBytes, false, true, false);
 	}
 	// Admits an analysis that keeps {active}'s snapshot, if any, until it
 	// completes: a completion's or a rename's check, whose result doesn't
 	// replace it, or an explicit analysis request, which requests don't wait
 	// for, so that freeing the snapshot would leave them without one.
 	def admitKeeping(active: ProjectContext, latest: AnalysisSnapshot, incomingBytes: long) -> bool {
-		return admit(active, latest, incomingBytes, false);
+		return admit(active, latest, incomingBytes, false, false, true);
 	}
 	// Why the last refused admission was refused, with its charges.
 	def refusal() -> string {
@@ -492,23 +512,34 @@ class WorkspaceProjects(store: DocumentStore) {
 			.toString();
 	}
 	// Counts {latest}, a rename's pinned original, and every context's
-	// snapshot once each. If they and the reservation exceed the budget, the
-	// snapshots that may be freed are, in order: {active}'s own if {replaces},
-	// then other contexts' least recently used first, but never {latest} or
-	// the pinned original, which freeing would not release. If freeing them
-	// all would not make room, admission is refused and frees nothing;
-	// otherwise it frees them in that order until the reservation fits, and
-	// marks each other context it evicts.
-	private def admit(active: ProjectContext, latest: AnalysisSnapshot, incomingBytes: long, replaces: bool) -> bool {
+	// snapshot and base once each. If they and the reservation exceed the
+	// budget, the snapshots that may be freed are, in order: every context's
+	// base, least recently used first, except {active}'s if {keepBase}; then
+	// {active}'s own snapshot if {replaces}, unless {keepBase} and it is
+	// complete, so that it is the base; then other contexts' snapshots, least
+	// recently used first. Never {latest} or the pinned original, which
+	// freeing would not release. Bases count on both sides, so they never
+	// make admission refuse what it would admit without them. Other contexts'
+	// snapshots are freed only if {evicts}. If freeing them all would not
+	// make room, admission is refused and frees nothing; otherwise it frees
+	// them in that order until the reservation fits, and marks each other
+	// context whose snapshot it evicts.
+	private def admit(active: ProjectContext, latest: AnalysisSnapshot, incomingBytes: long, replaces: bool, keepBase: bool,
+			evicts: bool) -> bool {
 		if (active != null) active.lastUsed = ++nextUse;
 		var original = renameSnapshot;
 		var retained = if(latest != null, latest.retainedBytes, 0L), freeable = 0L;
 		if (original != null && original != latest) retained += original.retainedBytes;
+		var own = if(active != null && replaces && !(keepBase && active.snapshot != null && active.snapshot.complete), active.snapshot);
 		for (i < configs.length) {
 			for (ctx in configs[i].contexts) {
+				if (freeableBase(ctx, latest, original)) {
+					retained += ctx.base.retainedBytes;
+					if (ctx != active || !keepBase) freeable += ctx.base.retainedBytes;
+				}
 				if (ctx.snapshot == null || ctx.snapshot == latest || ctx.snapshot == original) continue;
 				retained += ctx.snapshot.retainedBytes;
-				if (ctx != active || replaces) freeable += ctx.snapshot.retainedBytes;
+				if (if(ctx == active, ctx.snapshot == own, evicts)) freeable += ctx.snapshot.retainedBytes;
 			}
 		}
 		var limit = long.view(snapshotBudget) - incomingBytes;
@@ -531,8 +562,21 @@ class WorkspaceProjects(store: DocumentStore) {
 			refusedIncoming = incomingBytes;
 			return false;
 		}
-		var own = if(active != null && replaces, active.snapshot);
-		if (own != null && own != latest && own != original) {
+		while (retained > limit) {
+			var holder: ProjectContext;
+			for (i < configs.length) {
+				for (ctx in configs[i].contexts) {
+					if (!freeableBase(ctx, latest, original) || (ctx == active && keepBase)) continue;
+					if (holder == null || ctx.lastUsed < holder.lastUsed) holder = ctx;
+				}
+			}
+			if (holder == null) break;
+			retained -= holder.base.retainedBytes;
+			if (BenchProbe.enabled) BenchProbe.server(0, "admit_base_freed_bytes", holder.base.retainedBytes);
+			holder.base = null;
+			holder.baseFreed = true;
+		}
+		if (retained > limit && own != null && own != latest && own != original) {
 			retained -= own.retainedBytes;
 			active.snapshot = null;
 			if (BenchProbe.enabled) BenchProbe.server(0, "admit_own_freed_bytes", own.retainedBytes);
@@ -555,6 +599,12 @@ class WorkspaceProjects(store: DocumentStore) {
 			BenchProbe.server(0, "admit_after_bytes", retained);
 		}
 		return true;
+	}
+	// Whether {ctx}'s base counts beside the other snapshots: it has one, and
+	// it is not one of them.
+	private def freeableBase(ctx: ProjectContext, latest: AnalysisSnapshot, original: AnalysisSnapshot) -> bool {
+		var b = ctx.base;
+		return b != null && b != latest && b != original && b != ctx.snapshot;
 	}
 	private def update(c: WorkspaceConfig, preflight: bool) {
 		var uri = ProjectFiles.uri(c.path), overlay = store.overlay(uri);

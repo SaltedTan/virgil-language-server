@@ -46,6 +46,8 @@ component VirgilLsp {
 		buf.puts("    --idle-completion-ms=<n>\n");
 		buf.puts("                     Complete a project's partial analysis after n ms without\n");
 		buf.put1("                     changes; 0 never does (default %d).\n", LspSemanticTiming.IDLE_COMPLETION_MS);
+		buf.puts("    --merge-check    After each merge of a partial analysis into a complete snapshot,\n");
+		buf.puts("                     analyze the same sources completely and log any difference.\n");
 		buf.puts("  parse <file.v3>... Parse files with Aeneas and print syntax diagnostics.\n");
 		buf.puts("  analyze [options] <file.v3>...\n");
 		buf.puts("                     Parse and verify the files as one program and print diagnostics.\n");
@@ -82,7 +84,7 @@ component VirgilLsp {
 	}
 	def stdio(args: Array<string>) -> int {
 		var maxPayload = LspFraming.DEFAULT_MAX_PAYLOAD;
-		var limits = AnalysisWorkerLimits.new(), idleMs = -1;
+		var limits = AnalysisWorkerLimits.new(), idleMs = -1, mergeCheck = false;
 		for (arg in args) {
 			if (Strings.startsWith(arg, "--max-message-bytes=")) {
 				var start = "--max-message-bytes=".length, p = Ints.parseDecimal(arg, start);
@@ -103,6 +105,8 @@ component VirgilLsp {
 				if ((limits.maxAnalyses = positiveOption(arg, "--worker-max-analyses=")) < 0) return 2;
 			} else if (Strings.startsWith(arg, "--idle-completion-ms=")) {
 				if ((idleMs = decimalOption(arg, "--idle-completion-ms=", 0)) < 0) return 2;
+			} else if (Strings.equal(arg, "--merge-check")) {
+				mergeCheck = true;
 			} else {
 				Log.error2("unknown option '%s'; run '%s --help'", arg, BuildInfo.NAME);
 				return 2;
@@ -114,6 +118,7 @@ component VirgilLsp {
 		supervisor.info = Log.info;
 		var server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor);
 		if (idleMs >= 0) server.idleCompletion(idleMs);
+		if (mergeCheck) server.checkMerges();
 		server.documents.withReader(System.fileLoad).withBoundedReader(AnalysisSourceFiles.load);
 		server.warnDocumentSync = Log.warn;
 		server.warnProject = Log.warn;

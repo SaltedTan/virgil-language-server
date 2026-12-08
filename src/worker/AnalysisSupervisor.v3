@@ -40,6 +40,13 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	var info: string -> void;
 	// Last completed analysis, even after failure or cancellation, or null.
 	def var snapshot: AnalysisSnapshot;
+	// Replaces the latest snapshot, if it is {old}, an automatic analysis's
+	// partial snapshot, with {merged}, the complete snapshot that its project
+	// merged it into (docs/decisions/0022-merge-partial-results.md), which
+	// requests then read and admission counts instead.
+	def replaceLatest(old: AnalysisSnapshot, merged: AnalysisSnapshot) {
+		if (snapshot == old) snapshot = merged;
+	}
 	def var workersStarted: int;
 	private var worker: WorkerProcess;
 	private var heapBytes: long;

@@ -101,6 +101,7 @@ class LspDevelopmentAnalysis(store: DocumentStore, supervisor: AnalysisSuperviso
 					pendingInputs.cacheCompleted(pendingProject, projects.parseableText, snapshot);
 					snapshot.recordProject(pendingProject);
 					pendingProject.snapshot = snapshot;
+					pendingProject.base = null;
 					var current = snapshot.matchesProject() && LspAnalysisCapture.matchesSources(snapshot.documentVersions, pendingProject.sources);
 					for (v in snapshot.documentVersions) current = current && v.matchesDocument(store);
 					if (current && compareOpen != null) compareOpen(pendingProject, snapshot);

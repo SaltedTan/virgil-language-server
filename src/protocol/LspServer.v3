@@ -195,6 +195,13 @@ class LspServer {
 	def idleCompletion(ms: int) -> this {
 		if (semanticDiagnostics != null) semanticDiagnostics.idleCompletionMs = ms;
 	}
+	// After each merge of a partial analysis into a complete snapshot
+	// (ADR-0022), analyzes the same sources completely and logs any
+	// difference (LspSemanticDiagnostics.mergeCheck). For --merge-check and
+	// tests.
+	def checkMerges() -> this {
+		if (semanticDiagnostics != null) semanticDiagnostics.mergeCheck = true;
+	}
 	// True while an analysis runs or waits to run.
 	def analyzing() -> bool {
 		return semanticDiagnostics != null && semanticDiagnostics.busy();

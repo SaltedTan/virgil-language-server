@@ -41,6 +41,7 @@ def X = [
 	T("WorkspaceProjects:snapshot_budget", test_snapshot_budget),
 	T("WorkspaceProjects:rename_snapshot_budget", test_rename_snapshot_budget),
 	T("WorkspaceProjects:snapshot_admission_order", test_snapshot_admission_order),
+	T("WorkspaceProjects:merge_bases", test_merge_bases),
 	T("WorkspaceProjects:watched_configurations", test_watched_configurations),
 	T("WorkspaceProjects:folder_changes", test_folder_changes),
 	T("WorkspaceProjects:affected_contexts", test_affected_contexts),
@@ -1335,4 +1336,51 @@ def test_unrelated_and_excluded_entries(t: Tester) {
 	t.asserti(0, r.diagnostics.length);
 	t.asserti(1, r.sources.length);
 	if (r.sources.length == 1) t.assert_string(ProjectFiles.join(directories, "readable/A.v3"), r.sources[0].path);
+}
+
+// Contexts' merge bases (ADR-0022): admission frees them first, least
+// recently used, before any snapshot; they never make it refuse what it would
+// admit without them; and an admission for a merge frees only other bases,
+// never another context's snapshot, and keeps the active context's base.
+def test_merge_bases(t: Tester) {
+	var base = ProjectTestFiles.repository(ProjectFiles.join(FIXTURES, "two-programs"));
+	var store = DocumentStore.new(null, DocumentLimits.MAX_BYTES), w = WorkspaceProjects.new(store);
+	var path = ProjectFiles.join(base, "snapshot.json");
+	store.open(ProjectFiles.uri(path), "json", 1, projectDefinitions(3));
+	var contexts = w.load(path).contexts, generation = [0];
+	var c0 = contexts[0], c1 = contexts[1], c2 = contexts[2];
+	var make = fun () => occurrenceSnapshot(++generation[0]);
+	var size = make().retainedBytes;
+	for (c in contexts) c.snapshot = make();
+	c0.base = make();
+	c1.base = make();
+	for (c in contexts) t.assertz(true, w.admitKeeping(c, null, 0));
+	w.snapshotBudget = int.view(5 * size + size / 2);
+	// Room for one snapshot: the least recently used base goes.
+	t.assertz(true, w.admitSnapshot(c2, null, size));
+	t.assert(c0.base == null && c0.baseFreed, "the least recently used base is freed first");
+	t.assert(c1.base != null && !c1.baseFreed, "and no more than needed");
+	for (c in contexts) t.assert(c.snapshot != null && !c.evicted, "no snapshot is freed");
+	// A merge for c1 that needs another context's snapshot freed is refused,
+	// and keeps c1's base.
+	t.assertz(false, w.admitMerge(c1, null, 3 * size));
+	for (c in contexts) t.assert(c.snapshot != null && !c.evicted, "a merge evicts no snapshot");
+	t.assert(c1.base != null, "and keeps its own base");
+	// An analysis that a request made mergeable keeps the base too, and is
+	// refused where only an eviction would make room.
+	t.assertz(false, w.admitMergeable(c1, null, 3 * size));
+	t.assert(c1.base != null, "a mergeable admission keeps the base");
+	// Without the protection, the same reservation is admitted as without
+	// bases: the base is freed first, then the active context's own snapshot,
+	// then the least recently used other one.
+	t.assertz(true, w.admitSnapshot(c1, null, 3 * size));
+	t.assert(c1.base == null && c1.baseFreed, "the base is freed first");
+	// Bases never make admission refuse: with both back, the reservation that
+	// fits the snapshots alone exactly is admitted by freeing them.
+	for (c in contexts) if (c.snapshot == null) c.snapshot = make();
+	c0.base = make();
+	c1.base = make();
+	t.assertz(true, w.admitSnapshot(c2, null, 5 * size + size / 2 - 3 * size));
+	t.assert(c0.base == null && c1.base == null, "both bases freed");
+	for (c in contexts) t.assert(c.snapshot != null, "every snapshot kept");
 }

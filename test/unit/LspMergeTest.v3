@@ -1,0 +1,943 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Merging a context's partial snapshot into its base, its last complete
+// snapshot, lazily (ADR-0022): typing analyzes and installs partial snapshots
+// exactly as without merging, keeping the base beside them; at idle, a merge
+// replaces the idle completion's analysis; a request that needs a complete
+// snapshot merges the current one at once, or the analysis it waits for on
+// arrival, and follows a refused or failed merge into a complete analysis; an
+// analysis of the base's own inputs merges whatever the project's
+// diagnostics, if its diagnostics are the base's; admission frees bases
+// first and reserves what snapshots keep; MERGE=0's switch turns merging
+// off; and --merge-check compares each merge with a complete analysis.
+def T = UnitShards.register;
+def X = [
+	T("LspMerge:typing_keeps_base", test_typing_keeps_base),
+	T("LspMerge:idle_merge", test_idle_merge),
+	T("LspMerge:idle_chain", test_idle_chain),
+	T("LspMerge:header_edit_analyzes", test_header_edit_analyzes),
+	T("LspMerge:demand_current", test_demand_current),
+	T("LspMerge:demand_running", test_demand_running),
+	T("LspMerge:demand_waiting", test_demand_waiting),
+	T("LspMerge:running_request_refused", test_running_request_refused),
+	T("LspMerge:disabled", test_disabled),
+	T("LspMerge:check", test_check),
+	T("LspMerge:check_on_demand", test_check_on_demand),
+	T("LspMerge:same_inputs", test_same_inputs),
+	T("LspMerge:error_elsewhere", test_error_elsewhere),
+	T("LspMerge:unchanged_inputs_with_error", test_unchanged_inputs_with_error),
+	T("LspMerge:unchanged_inputs_differ", test_unchanged_inputs_differ),
+	T("LspMerge:fallback_text", test_fallback_text),
+	T("LspMerge:outside_error_body_edit", test_outside_error_body_edit),
+	T("LspMerge:colliding_waiters", test_colliding_waiters),
+	T("LspMerge:failed_merge", test_failed_merge),
+	T("LspMerge:bases_freed_first", test_bases_freed_first),
+	T("LspMerge:sent_text_reservation", test_sent_text_reservation),
+	T("LspMerge:begin_failure", test_begin_failure),
+	T("LspMerge:begin_failure_disabled", test_begin_failure_disabled),
+	T("LspMerge:demand_while_busy", test_demand_while_busy),
+	T("LspMerge:closed_changed_back", test_closed_changed_back),
+	T("LspMerge:closed_changed", test_closed_changed),
+	T("LspMerge:closed_between", test_closed_between),
+	T("LspMerge:development_clears_base", test_development_clears_base),
+	T("LspMerge:new_revision", test_new_revision),
+	T("LspMerge:demand_refused", test_demand_refused),
+	T("LspMerge:unmerged_redecided", test_unmerged_redecided),
+	T("LspMerge:budget_refusal", test_budget_refusal),
+	T("LspMerge:typing_replay", test_typing_replay),
+	()
+];
+
+// The fixture texts of LspSemanticDiagnosticsTest's PartialScheduler, which
+// writes A.v3 and B.v3 as these and C.v3 as given.
+def PARTIAL_A = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def PARTIAL_B = "class Square extends Shape {\n\tdef area() -> int { return Make.unit(); }\n}\ncomponent Use {\n\tdef total(s: Shape) -> int { return s.area() + Make.unit(); }\n}\n";
+def PARTIAL_C = "component Extra {\n\tdef more() -> int { return Make.unit() + 2; }\n}\n";
+def PARTIAL_C_ERROR = "component Extra {\n\tdef more() -> int { return missing; }\n}\n";
+// An error outside every body: a field's initializer names nothing.
+def C_FIELD_ERROR = "component Extra {\n\tvar bad: int = missing;\n\tdef more() -> int { return Make.unit() + 2; }\n}\n";
+// A.v3 with its first body unparseable, which the method-body fallback
+// replaces with the last text that parsed.
+def BODY_BROKEN = "class Shape {\n\tdef area() -> int { return 0 + ; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def IDLE_MS = LspSemanticTiming.IDLE_COMPLETION_MS;
+def BODY_EDIT = "class Shape {\n\tdef area() -> int { var zero = 0; return zero; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def BODY_EDIT2 = "class Shape {\n\tdef area() -> int { var zero = 0; return zero; }\n}\ncomponent Make {\n\tdef unit() -> int { var one = 1; return one; }\n}\n";
+def HEADER_EDIT = "class Shape {\n\tdef area() -> int { return 0; }\n\tdef more() { }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def errors(n: int) -> string {
+	var buf = StringBuilder.new().puts("class Shape {\n\tdef area() -> int {");
+	for (i < n) buf.put1(" var e%d: int = \"s\";", i);
+	return buf.puts(" return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n").toString();
+}
+def offsetOf(text: string, s: string) -> int {
+	for (i = 0; i + s.length <= text.length; i++) {
+		if (Strings.equal(Arrays.range(text, i, i + s.length), s)) return i;
+	}
+	return -1;
+}
+// A scheduler whose context's snapshot is complete, with A.v3 open, and
+// C.v3 as {c}, PARTIAL_C by default. The first automatic analysis is
+// partial, and a request that needs a complete snapshot gets an analysis,
+// since there is no base yet.
+def completeScheduler(t: Tester) -> PartialScheduler {
+	return completeWith(t, PARTIAL_C);
+}
+def completeWith(t: Tester, c: string) -> PartialScheduler {
+	var s = PartialScheduler.new(t, c), semantic = s.semantic;
+	semantic.idleCompletionMs = IDLE_MS;
+	s.open(t, "A.v3", PARTIAL_A);
+	semantic.schedule([s.context()], false);
+	s.settle();
+	t.assert(!s.context().snapshot.complete && s.context().base == null, "the first analysis is partial, without a base");
+	var listener = s.listener();
+	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "a request gets a complete analysis");
+	s.settle();
+	t.assert(s.context().snapshot.complete, "the snapshot is complete");
+	return s;
+}
+// An edit of A.v3 to {text} at {version}, analyzed, and returns the partial
+// snapshot installed.
+def edit(t: Tester, s: PartialScheduler, version: int, text: string) -> AnalysisSnapshot {
+	s.change(t, "A.v3", version, text);
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	return s.context().snapshot;
+}
+// Lets the idle period pass, and settles what it starts.
+def idle(s: PartialScheduler) {
+	s.semantic.advance(10 * IDLE_MS);
+	s.semantic.onPoll();
+	s.settle();
+}
+
+def test_typing_keeps_base(t: Tester) {
+	var s = completeScheduler(t), complete = s.context().snapshot, before = s.generation();
+	var partial = edit(t, s, 2, BODY_EDIT);
+	t.asserti(before + 1, s.generation());
+	t.assert(!partial.complete, "a body edit installs its partial snapshot, as without merging");
+	t.assert(s.context().base == complete, "beside the complete snapshot, as its base");
+	t.assert(partial.sentTexts != null && partial.sentTexts.length == partial.paths.length, "the partial snapshot keeps its sent texts");
+	t.asserti(1, s.semantic.idleCount());
+	// A second edit keeps the same base.
+	edit(t, s, 3, BODY_EDIT2);
+	t.assert(s.context().base == complete && !s.context().snapshot.complete, "the base stays");
+	s.close();
+}
+
+def test_idle_merge(t: Tester) {
+	var s = completeScheduler(t);
+	var partial = edit(t, s, 2, BODY_EDIT), generation = s.generation();
+	idle(s);
+	var snapshot = s.context().snapshot;
+	t.assert(snapshot.complete && snapshot != partial, "idle merges the partial snapshot");
+	t.asserti(generation, s.generation());
+	t.assert(s.context().base == null, "the merged snapshot replaces the base");
+	t.assert(s.hasData("B.v3") && s.hasData("C.v3"), "with every file's data");
+	t.asserti(0, s.semantic.idleCount());
+	t.asserti(-1, s.semantic.pollTimeout());
+	var zero = snapshot.declarationAtOffset(s.path("A.v3"), offsetOf(BODY_EDIT, "zero"));
+	t.assert(zero != null && Strings.equal(zero.name, "zero"), "the edited body's local");
+	t.assert(snapshot.retainedBytes >= snapshot.resultAllocation, "charged at least its allocation");
+	t.assert(LspAnalysisCapture.current(s.store, s.context(), snapshot), "and current");
+	s.close();
+}
+
+// The base and the latest partial snapshot decide, whatever the analyses
+// between them saw: a header edit, reverted before the pause, doesn't stop
+// the merge.
+def test_idle_chain(t: Tester) {
+	var s = completeScheduler(t);
+	edit(t, s, 2, HEADER_EDIT);
+	edit(t, s, 3, BODY_EDIT);
+	edit(t, s, 4, BODY_EDIT2);
+	var generation = s.generation();
+	idle(s);
+	t.assert(s.context().snapshot.complete, "the latest partial snapshot merges");
+	t.asserti(generation, s.generation());
+	// A later edit merges into the merged snapshot.
+	edit(t, s, 5, BODY_EDIT);
+	t.assert(s.context().base != null && !s.context().snapshot.complete, "the merged snapshot is the base");
+	idle(s);
+	t.assert(s.context().snapshot.complete, "a second merge");
+	s.close();
+}
+
+def test_header_edit_analyzes(t: Tester) {
+	var s = completeScheduler(t);
+	edit(t, s, 2, HEADER_EDIT);
+	var generation = s.generation();
+	idle(s);
+	t.asserti(generation + 1, s.generation());
+	t.assert(s.context().snapshot.complete && s.context().base == null, "an edit outside the bodies gets the idle completion's analysis");
+	s.close();
+}
+
+// A request that needs a complete snapshot merges a current partial one at
+// once, and is answered from it.
+def test_demand_current(t: Tester) {
+	var s = completeScheduler(t), semantic = s.semantic;
+	edit(t, s, 2, BODY_EDIT);
+	var generation = s.generation();
+	t.assert(semantic.whenAnalyzed(s.context(), s.listener(), true) == null, "the request waits for nothing");
+	t.assert(s.context().snapshot.complete, "the snapshot was merged");
+	t.asserti(generation, s.generation());
+	t.assertz(false, semantic.busy());
+	s.close();
+}
+
+// A request joins a running partial analysis that could be merged, and the
+// result is merged on arrival.
+def test_demand_running(t: Tester) {
+	var s = completeScheduler(t), semantic = s.semantic, before = s.generation();
+	s.change(t, "A.v3", 2, BODY_EDIT);
+	semantic.schedule([s.context()], false);
+	t.assertz(true, semantic.busy());
+	var listener = s.listener();
+	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request joins the running analysis");
+	s.settle();
+	t.assert(listener.fired && listener.failure == null, "the request's analysis ended");
+	t.asserti(before + 1, s.generation());
+	t.assert(s.context().snapshot.complete, "one merged analysis answers it");
+	s.close();
+}
+
+// A waiting analysis that a request makes complete runs partial, since its
+// result could be merged, and is merged on arrival.
+def test_demand_waiting(t: Tester) {
+	var s = completeScheduler(t), semantic = s.semantic, before = s.generation();
+	s.change(t, "A.v3", 2, BODY_EDIT);
+	semantic.schedule([s.context()], true);
+	t.asserti(1, semantic.waitingCount());
+	var listener = s.listener();
+	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request joins the waiting analysis");
+	s.settle();
+	t.assert(listener.fired && listener.failure == null, "the request's analysis ended");
+	t.asserti(before + 1, s.generation());
+	t.assert(s.context().snapshot.complete, "one merged analysis answers it");
+	s.close();
+}
+
+// A merge refused when the result arrives, at the error limit, sends the
+// request that needs a complete snapshot to an urgent complete analysis.
+def test_running_request_refused(t: Tester) {
+	var s = completeScheduler(t), semantic = s.semantic, before = s.generation();
+	s.change(t, "A.v3", 2, errors(16));
+	semantic.schedule([s.context()], false);
+	t.assertz(true, semantic.busy());
+	var listener = s.listener();
+	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request joins the running analysis");
+	s.settle();
+	t.assert(listener.fired && listener.failure == null, "the request's analysis ended");
+	t.asserti(before + 2, s.generation());
+	t.assert(s.context().snapshot.complete, "a complete analysis followed the refused merge");
+	s.close();
+}
+
+def test_disabled(t: Tester) {
+	AnalysisSnapshotMerge.enabled = false;
+	var s = completeScheduler(t);
+	var partial = edit(t, s, 2, BODY_EDIT);
+	t.assert(s.context().base == null && partial.sentTexts == null, "without merging, no base and no sent texts");
+	var generation = s.generation();
+	idle(s);
+	AnalysisSnapshotMerge.enabled = AnalysisSnapshotMerge.DEFAULT;
+	t.asserti(generation + 1, s.generation());
+	t.assert(s.context().snapshot.complete, "the idle completion analyzes");
+	s.close();
+}
+
+def checkMerge(t: Tester, demand: bool) {
+	var s = completeScheduler(t), semantic = s.semantic, logged = Vector<string>.new();
+	semantic.info = fun (m: string) { logged.put(m); };
+	semantic.warn = fun (m: string) { logged.put(m); };
+	semantic.mergeCheck = true;
+	edit(t, s, 2, BODY_EDIT);
+	if (demand) {
+		t.assert(semantic.whenAnalyzed(s.context(), s.listener(), true) == null, "the merge answers the request");
+		t.assert(s.supervisor.busy(), "the check starts at once");
+		if (!s.supervisor.busy()) return s.close();
+		s.settle();
+	} else {
+		idle(s);
+	}
+	var matched = false;
+	for (i < logged.length) {
+		if (Strings.startsWith(logged[i], "merge check:")) {
+			t.assert(Strings.endsWith(logged[i], "matches a complete analysis"), logged[i]);
+			matched = true;
+		}
+	}
+	t.assert(matched, "the merge was checked");
+	t.assert(s.context().snapshot.complete, "the check does not replace the snapshot");
+	s.close();
+}
+def test_check(t: Tester) { checkMerge(t, false); }
+def test_check_on_demand(t: Tester) { checkMerge(t, true); }
+
+// An analysis of the base's own sources, as opening a document whose text
+// is the file's schedules, merges with no file changed.
+def test_same_inputs(t: Tester) {
+	var s = completeScheduler(t), semantic = s.semantic;
+	s.open(t, "B.v3", PARTIAL_B);
+	semantic.schedule([s.context()], false);
+	s.settle();
+	t.assert(!s.context().snapshot.complete && s.context().base != null, "a partial snapshot of the same sources");
+	var generation = s.generation();
+	idle(s);
+	t.asserti(generation, s.generation());
+	t.assert(s.context().snapshot.complete, "merged with no file changed");
+	s.close();
+}
+
+// A diagnostic in a file the edit didn't change refuses the merge (C'), so
+// idle completion analyzes as without merging.
+def test_error_elsewhere(t: Tester) {
+	var s = completeWith(t, PARTIAL_C_ERROR);
+	t.asserti(1, s.context().snapshot.diagnostics.length);
+	edit(t, s, 2, BODY_EDIT);
+	var generation = s.generation();
+	idle(s);
+	t.asserti(generation + 1, s.generation());
+	t.assert(s.context().snapshot.complete, "the idle completion analyzes");
+	s.close();
+}
+
+// The base's own sources analyzed again in the same worker, in a project
+// with an error outside every body, merge with no file changed (ADR-0022,
+// section 1): the partial snapshot's diagnostics are the base's.
+def test_unchanged_inputs_with_error(t: Tester) {
+	var s = completeWith(t, C_FIELD_ERROR), semantic = s.semantic;
+	t.asserti(1, s.context().snapshot.diagnostics.length);
+	s.open(t, "B.v3", PARTIAL_B);
+	semantic.schedule([s.context()], false);
+	s.settle();
+	var generation = s.generation();
+	idle(s);
+	t.asserti(generation, s.generation());
+	t.assert(s.context().snapshot.complete, "merged with no file changed");
+	t.asserti(1, s.context().snapshot.diagnostics.length);
+	s.close();
+}
+
+// A partial snapshot of the same inputs whose diagnostics differ from the
+// base's, as a test hook makes them, refuses the merge, with the reason
+// logged, and idle completion analyzes.
+def test_unchanged_inputs_differ(t: Tester) {
+	var s = completeWith(t, C_FIELD_ERROR), semantic = s.semantic, logged = Vector<string>.new();
+	semantic.info = fun (m: string) { logged.put(m); };
+	semantic.mergeResultDiagnostics = fun (d: Array<AnalysisDiagnostic>) => Array<AnalysisDiagnostic>.new(0);
+	s.open(t, "B.v3", PARTIAL_B);
+	semantic.schedule([s.context()], false);
+	s.settle();
+	var generation = s.generation();
+	idle(s);
+	t.asserti(generation + 1, s.generation());
+	var refused = false;
+	for (i < logged.length) {
+		if (Strings.endsWith(logged[i], "was not merged: its diagnostics differ from those of the same inputs")) refused = true;
+	}
+	t.assert(refused, "the refusal is logged");
+	s.close();
+}
+
+// Typing that leaves a body unparseable, in a project with an error outside
+// every body, sends the body's last parseable text, the base's, so the
+// partial snapshot merges at idle.
+def test_fallback_text(t: Tester) {
+	var s = completeWith(t, C_FIELD_ERROR), semantic = s.semantic;
+	semantic.parser = LspParserDiagnostics.new(LspDiagnosticLists.new(s.store, s.receive));
+	var partial = edit(t, s, 2, BODY_BROKEN);
+	t.assert(!partial.complete && partial.degraded(), "the fallback's partial snapshot");
+	var generation = s.generation();
+	idle(s);
+	var snapshot = s.context().snapshot;
+	t.asserti(generation, s.generation());
+	t.assert(snapshot.complete, "the fallback text's analysis merges");
+	t.assert(snapshot.degraded(), "with the fallback's substitution");
+	t.asserti(1, snapshot.diagnostics.length);
+	s.close();
+}
+
+// A parseable body edit in that project refuses (C'), since the error lies
+// outside every body.
+def test_outside_error_body_edit(t: Tester) {
+	var s = completeWith(t, C_FIELD_ERROR);
+	edit(t, s, 2, BODY_EDIT);
+	var generation = s.generation();
+	idle(s);
+	t.asserti(generation + 1, s.generation());
+	t.assert(s.context().snapshot.complete, "the idle completion analyzes");
+	s.close();
+}
+
+// A request that needs a complete snapshot joins an analysis whose merge is
+// then refused, at the error limit, while another edit's analysis waits with
+// a listener of its own, which a second such request made complete. Neither
+// is notified before a complete analysis ends (an independent review's case).
+def test_colliding_waiters(t: Tester) {
+	var s = completeScheduler(t).idleCompletion(0), semantic = s.semantic;
+	s.change(t, "A.v3", 2, errors(16));
+	semantic.schedule([s.context()], false);
+	var first = s.listener(), second = s.listener();
+	t.assert(semantic.whenAnalyzed(s.context(), first, true) == first, "the first request joins the running analysis");
+	s.change(t, "A.v3", 3, PARTIAL_A);
+	semantic.schedule([s.context()], true);
+	t.assert(semantic.whenAnalyzed(s.context(), second, true) == second, "the second joins the waiting analysis");
+	while (!first.fired && !second.fired && semantic.busy()) s.poll();
+	t.assert(first.fired && second.fired, "both requests' analysis ended");
+	t.assert(s.context().snapshot.complete, "the snapshot is complete when they are notified");
+	t.assert(first.failure == null && second.failure == null, "without a failure");
+	s.close();
+}
+
+// A request that needs a complete snapshot joins an analysis that could be
+// merged, whose worker stalls past its time limit. The request moves to a
+// complete analysis without a merge, which stalls too: the request gets that
+// failure and it latches, as for a request that waited for a complete
+// analysis (an independent review's case).
+def STALL = "class Shape {\n\tdef area() -> int { /* workerStallsHere */ return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def test_failed_merge(t: Tester) {
+	PartialSchedulerWorker.path = ExecutableFiles.adjacent("stall/virgil-lsp-worker");
+	var s = completeScheduler(t).idleCompletion(0), semantic = s.semantic, supervisor = s.supervisor;
+	PartialSchedulerWorker.path = null;
+	supervisor.limits.timeoutMs = 100;
+	var started = supervisor.workersStarted;
+	s.change(t, "A.v3", 2, STALL);
+	semantic.schedule([s.context()], false);
+	var waiter = s.listener();
+	t.assert(semantic.whenAnalyzed(s.context(), waiter, true) == waiter, "the request joins the analysis that could be merged");
+	while (semantic.busy() && supervisor.workersStarted < started + 3) s.poll();
+	t.assert(waiter.fired, "the request's wait ended");
+	t.assert(waiter.failure != null, "with the complete analysis's failure");
+	t.assert(s.context().completionFailure != null, "which latches");
+	t.assert(supervisor.workersStarted <= started + 2, "after two analyses");
+	s.close();
+}
+
+// Admission frees a context's base before any snapshot, and never refuses
+// what it would admit without bases.
+def test_bases_freed_first(t: Tester) {
+	var s = completeScheduler(t), ctx = s.context();
+	var complete = ctx.snapshot;
+	var partial = edit(t, s, 2, BODY_EDIT);
+	t.assert(ctx.base == complete, "the base");
+	// A budget that the retained snapshots and the next analysis's
+	// reservation, about the last one's, exceed by half the base.
+	var latest = s.supervisor.snapshot;
+	var others = if(latest != null && latest != partial, latest.retainedBytes) + partial.retainedBytes;
+	s.projects.snapshotBudget = int.view(others + complete.retainedBytes / 2 + s.semantic.lastReservation);
+	edit(t, s, 3, BODY_EDIT2);
+	t.assert(ctx.base == null && ctx.baseFreed, "admission freed the base");
+	t.assert(ctx.snapshot != null && !ctx.snapshot.complete, "and admitted the analysis");
+	var generation = s.generation();
+	idle(s);
+	t.assert(ctx.snapshot.complete && s.generation() == generation + 1, "the idle completion analyzed, since there was no base");
+	s.close();
+}
+
+// Admission reserves the bytes that a snapshot keeps for its open documents
+// (an independent review's finding): an analysis of an open document of
+// about a megabyte, whose result is close to the allocation limit, retains no
+// more than admission reserved; and beside a pinned snapshot in a budget
+// that the result alone fills, admission refuses it rather than exceed the
+// budget.
+def SENT_A = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def dense(groups: int) -> string {
+	var d = StringBuilder.new();
+	for (group < groups) {
+		d.put1("def work%d() {\n", group);
+		for (i < 100) d.put1("var value%d = 0;\n", 100 * group + i);
+		d.puts("}\n");
+	}
+	return d.toString();
+}
+def writeC(t: Tester, s: PartialScheduler, text: string) {
+	var fd = System.fileOpen(s.path("C.v3"), false);
+	t.assert(fd >= 0, "C.v3 written");
+	System.fileWriteK(fd, text, 0, text.length);
+	System.fileClose(fd);
+	s.store.diskChanged(s.uri("C.v3"));
+}
+// A complete analysis of {ctx} that a request asks for, and its listener.
+def analyzeComplete(s: PartialScheduler, ctx: ProjectContext) -> LspSnapshotWaiters {
+	s.semantic.schedule([ctx], true);
+	var listener = s.listener();
+	s.semantic.whenAnalyzed(ctx, listener, true);
+	s.settle();
+	return listener;
+}
+def test_sent_text_reservation(t: Tester) {
+	var s = completeScheduler(t).idleCompletion(0), ctx = s.context();
+	// Calibrate the charge of a group of locals.
+	writeC(t, s, dense(100));
+	analyzeComplete(s, ctx);
+	var small = ctx.snapshot.resultAllocation;
+	writeC(t, s, dense(200));
+	analyzeComplete(s, ctx);
+	var large = ctx.snapshot.resultAllocation;
+	var perGroup = (large - small) / 100, fixed = small - 100 * perGroup;
+	t.assert(perGroup > 0, "C.v3's locals are in the results");
+	if (perGroup <= 0) return s.close();
+	var groups = int.view((long.view(AnalysisWire.MAX_RESULT_ALLOCATION) - 400000L - fixed) / perGroup);
+	var b = StringBuilder.new().puts("/*");
+	for (i < 990000) b.putc(' ');
+	b.puts("*/\n").puts(SENT_A);
+	var big = b.toString();
+	// The reservation covers the snapshot.
+	s.change(t, "A.v3", 2, big);
+	writeC(t, s, dense(groups));
+	var listener = analyzeComplete(s, ctx);
+	var replacement = ctx.snapshot;
+	t.assert(listener.fired && listener.failure == null && replacement.complete, "a complete analysis");
+	t.assert(replacement.resultAllocation > long.view(AnalysisWire.MAX_RESULT_ALLOCATION) - 1000000L,
+		Strings.format1("the result is large: %d bytes", replacement.resultAllocation));
+	t.assert(replacement.retainedBytes <= s.semantic.lastReservation,
+		Strings.format2("the snapshot retains %d bytes, of %d reserved", replacement.retainedBytes, s.semantic.lastReservation));
+	// Beside a pinned snapshot, in a budget that leaves no room for the sent
+	// texts, the analysis is refused, and the budget holds.
+	var original = replacement;
+	s.projects.renameSnapshot = original;
+	s.projects.snapshotBudget = AnalysisWire.MAX_RESULT_ALLOCATION + int.view(original.retainedBytes) + 4096;
+	s.change(t, "A.v3", 3, Strings.format1("%s\n", big));
+	listener = analyzeComplete(s, ctx);
+	var retained = original.retainedBytes;
+	if (ctx.snapshot != null && ctx.snapshot != original) retained += ctx.snapshot.retainedBytes;
+	var latest = s.supervisor.snapshot;
+	if (latest != null && latest != original && latest != ctx.snapshot) retained += latest.retainedBytes;
+	t.assert(retained <= s.projects.snapshotBudget, Strings.format2("retains %d bytes against a %d-byte budget", retained, s.projects.snapshotBudget));
+	t.assert(listener.failure != null, "the analysis was refused");
+	s.close();
+}
+
+// A request that needs a complete snapshot makes a waiting analysis complete,
+// which runs partial so that its result can be merged, and the worker can't
+// start. The request gets the failure, which latches, as when the analysis is
+// complete without merging (an independent review's finding).
+def beginFailure(t: Tester, merge: bool) {
+	var copy = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "merge-test-worker");
+	var bytes = System.fileLoad(WorkerProcesses.defaultPath()), fd = System.fileOpen(copy, false);
+	t.assert(bytes != null && fd >= 0, "a copy of the worker");
+	if (bytes == null || fd < 0) return;
+	System.fileWriteK(fd, bytes, 0, bytes.length);
+	HostOs.setMode(fd, 0x1ED);
+	System.fileClose(fd);
+	AnalysisSnapshotMerge.enabled = merge;
+	PartialSchedulerWorker.path = copy;
+	var s = completeScheduler(t), semantic = s.semantic, ctx = s.context();
+	PartialSchedulerWorker.path = null;
+	s.supervisor.limits.maxAnalyses = 1;
+	edit(t, s, 2, BODY_EDIT);
+	t.assert(!ctx.snapshot.complete && merge == (ctx.base != null), "a partial snapshot, with a base when merging");
+	t.asserti(0, HostOs.unlink(copy));
+	s.change(t, "A.v3", 3, BODY_EDIT2);
+	semantic.schedule([ctx], true);
+	var listener = s.listener();
+	t.assert(semantic.whenAnalyzed(ctx, listener, true) == listener, "the request waits");
+	s.settle();
+	AnalysisSnapshotMerge.enabled = AnalysisSnapshotMerge.DEFAULT;
+	t.assert(listener.fired, "the request's wait ended");
+	t.assert(listener.failure != null, "with the analysis's failure");
+	t.assert(ctx.completionFailure != null, "which latches");
+	s.close();
+}
+def test_begin_failure(t: Tester) { beginFailure(t, true); }
+def test_begin_failure_disabled(t: Tester) { beginFailure(t, false); }
+
+// Two contexts. While one's analysis runs, a request that needs a complete
+// snapshot of the other, whose partial snapshot has a base, doesn't merge,
+// since admission can't see the running analysis's reservation; the merge
+// happens once that analysis has ended, and answers the request with no
+// analysis of its own (an independent review's finding).
+class TwoScheduler {
+	def store = DocumentStore.new(null, DocumentLimits.MAX_BYTES);
+	def projects = WorkspaceProjects.new(store);
+	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
+	var semantic: LspSemanticDiagnostics;
+	var requests: LspSnapshotRequests;
+	var base: string;
+	new() {
+		HostOs.ignoreSigpipe();
+		base = ProjectTestFiles.repository("test/fixtures/projects/two-programs");
+		semantic = LspSemanticDiagnostics.new(store, projects, supervisor, LspDiagnosticLists.new(store, receive), receive);
+		requests = LspSnapshotRequests.new(store, projects, receive);
+		var initialize = Strings.newMap<JsonValue>();
+		initialize["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
+		projects.initialize(initialize);
+		semantic.idleCompletionMs = IDLE_MS;
+	}
+	def receive(bytes: Array<byte>) { }
+	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
+	def ctx(name: string) -> ProjectContext { return projects.forDocument(uri(name)).active; }
+	def text(name: string) -> string { return System.fileLoad(ProjectFiles.join(base, name)); }
+	def poll() {
+		var fds = Array<int>.new(4);
+		var count = supervisor.pollFds(fds, 0);
+		HostOs.poll(fds, count, semantic.pollTimeout());
+		semantic.onPoll();
+	}
+	def settle() { while (semantic.busy()) poll(); }
+	def close() {
+		semantic.close();
+		supervisor.close();
+	}
+}
+def replaceOnce(text: string, from: string, to: string) -> string {
+	var at = offsetOf(text, from);
+	if (at < 0) return null;
+	return StringBuilder.new().puts(Arrays.range(text, 0, at)).puts(to).puts(Arrays.range(text, at + from.length, text.length)).toString();
+}
+def test_demand_while_busy(t: Tester) {
+	var s = TwoScheduler.new(), semantic = s.semantic;
+	var clientName = "client/Program.v3", serverName = "server/Program.v3";
+	var client0 = s.text(clientName), server0 = s.text(serverName);
+	t.assert(s.store.open(s.uri(clientName), "virgil", 1, client0) == null, "open the client");
+	t.assert(s.store.open(s.uri(serverName), "virgil", 1, server0) == null, "open the server");
+	var client = s.ctx(clientName), server = s.ctx(serverName);
+	t.assert(client != null && server != null && client != server, "two contexts");
+	if (client == null || server == null) return s.close();
+	semantic.schedule([client, server], false);
+	s.settle();
+	semantic.whenAnalyzed(client, LspSnapshotWaiters.new(s.requests), true);
+	s.settle();
+	t.assert(client.snapshot != null && client.snapshot.complete, "the client's snapshot is complete");
+	var client1 = replaceOnce(client0, "return greeting.length;", "var n = greeting.length; return n;");
+	var server1 = replaceOnce(server0, "return 0;", "var z = 0; return z;");
+	t.assert(client1 != null && server1 != null, "body edits");
+	if (client1 == null || server1 == null) return s.close();
+	t.assert(s.store.change(s.uri(clientName), 2, client1) == null, "change the client");
+	semantic.schedule([client], false);
+	s.settle();
+	t.assert(!client.snapshot.complete && client.base != null, "the client's partial snapshot has a base");
+	var generation = client.snapshot.generation;
+	t.assert(s.store.change(s.uri(serverName), 2, server1) == null, "change the server");
+	semantic.schedule([server], false);
+	t.assertz(true, s.supervisor.busy());
+	var listener = LspSnapshotWaiters.new(s.requests);
+	t.assert(semantic.whenAnalyzed(client, listener, true) == listener, "the request waits while the server's analysis runs");
+	t.assert(!client.snapshot.complete, "and nothing merged yet");
+	s.settle();
+	t.assert(listener.fired && listener.failure == null, "the request's wait ended");
+	t.assert(client.snapshot.complete && client.snapshot.generation == generation, "the client's partial snapshot merged, with no analysis");
+	s.close();
+}
+
+// A closed file changed on disk and changed back between the base and the
+// partial snapshot: the pair has the same bytes, so the merge is allowed.
+def writeAndReport(t: Tester, s: PartialScheduler, name: string, text: string) {
+	var fd = System.fileOpen(s.path(name), false);
+	t.assert(fd >= 0, "file written");
+	System.fileWriteK(fd, text, 0, text.length);
+	System.fileClose(fd);
+	s.store.diskChanged(s.uri(name));
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+}
+def C_EDIT = "component Extra {\n\tdef more() -> int { var two = 2; return Make.unit() + two; }\n}\n";
+def test_closed_changed_back(t: Tester) {
+	var s = completeScheduler(t);
+	edit(t, s, 2, BODY_EDIT);
+	writeAndReport(t, s, "C.v3", C_EDIT);
+	writeAndReport(t, s, "C.v3", PARTIAL_C);
+	t.assert(!s.context().snapshot.complete && s.context().base != null, "partial, with a base");
+	var generation = s.generation();
+	idle(s);
+	t.assert(s.context().snapshot.complete && s.generation() == generation, "merged");
+	s.close();
+}
+
+// A closed file that changed is refused (CLOSED), and idle completion
+// analyzes.
+def test_closed_changed(t: Tester) {
+	var s = completeScheduler(t);
+	edit(t, s, 2, BODY_EDIT);
+	writeAndReport(t, s, "C.v3", C_EDIT);
+	var generation = s.generation();
+	idle(s);
+	t.assert(s.context().snapshot.complete && s.generation() == generation + 1, "analyzed");
+	s.close();
+}
+
+// B.v3 open in the base, as it is on disk, and closed in the partial
+// snapshot: its bytes are the same, so the merge is allowed, with B.v3's
+// data from the base.
+def test_closed_between(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C), semantic = s.semantic;
+	semantic.idleCompletionMs = IDLE_MS;
+	s.open(t, "A.v3", PARTIAL_A);
+	s.open(t, "B.v3", PARTIAL_B);
+	semantic.schedule([s.context()], false);
+	s.settle();
+	semantic.whenAnalyzed(s.context(), s.listener(), true);
+	s.settle();
+	var base = s.context().snapshot;
+	t.assert(base.complete && base.sentTexts != null, "the base");
+	t.assert(s.store.close(s.uri("B.v3")) == null, "close B.v3");
+	edit(t, s, 2, BODY_EDIT);
+	t.assert(!s.context().snapshot.complete && s.context().base == base, "partial, with the base");
+	t.assert(!s.hasData("B.v3"), "without B.v3's data");
+	var generation = s.generation();
+	idle(s);
+	t.assert(s.context().snapshot.complete && s.generation() == generation, "merged");
+	t.assert(s.hasData("B.v3"), "with B.v3's data from the base");
+	s.close();
+}
+
+// A server with every outgoing message recorded, over the PartialScheduler's
+// fixture, without idle completion.
+class MergeServerSession {
+	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
+	def messages = Vector<string>.new();
+	var base: string;
+	var nextId = 100;
+	new(t: Tester, c: string) {
+		base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "project-fixtures/partial-analysis");
+		for (file in [("A.v3", PARTIAL_A), ("B.v3", PARTIAL_B), ("C.v3", c)]) {
+			var fd = System.fileOpen(ProjectFiles.join(base, file.0), false);
+			t.assert(fd >= 0, "fixture source written");
+			if (fd < 0) continue;
+			System.fileWriteK(fd, file.1, 0, file.1.length);
+			System.fileClose(fd);
+		}
+		HostOs.ignoreSigpipe();
+		server.sendNotification = record;
+		var params = Strings.newMap<JsonValue>();
+		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
+		record(server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode()));
+	}
+	def record(bytes: Array<byte>) {
+		if (bytes != null) messages.put(Arrays.dup(bytes));
+	}
+	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
+	def context() -> ProjectContext { return server.projects.forDocument(uri("A.v3")).active; }
+	def notify(method: string, params: HashMap<string, JsonValue>) {
+		record(server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode()));
+	}
+	def open(name: string, version: int, text: string) {
+		var doc = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
+		doc["uri"] = JsonValue.String(uri(name));
+		doc["languageId"] = JsonValue.String(if(Strings.endsWith(name, ".json"), "json", "virgil"));
+		doc["version"] = JsonValue.Int(version);
+		doc["text"] = JsonValue.String(text);
+		params["textDocument"] = JsonValue.JObject(doc);
+		notify("textDocument/didOpen", params);
+	}
+	def change(name: string, version: int, text: string) {
+		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
+		doc["uri"] = JsonValue.String(uri(name));
+		doc["version"] = JsonValue.Int(version);
+		change["text"] = JsonValue.String(text);
+		params["textDocument"] = JsonValue.JObject(doc);
+		params["contentChanges"] = JsonValue.JArray([JsonValue.JObject(change)]);
+		notify("textDocument/didChange", params);
+	}
+	// Sends {method} at the byte {offset} of {text}, the text of {name}; a
+	// references request includes the declaration.
+	def request(method: string, name: string, text: string, offset: int) -> int {
+		var line = 0, start = 0;
+		for (i < offset) if (text[i] == '\n') { line++; start = i + 1; }
+		var doc = Strings.newMap<JsonValue>(), position = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
+		doc["uri"] = JsonValue.String(uri(name));
+		position["line"] = JsonValue.Int(line);
+		position["character"] = JsonValue.Int(offset - start);
+		params["textDocument"] = JsonValue.JObject(doc);
+		params["position"] = JsonValue.JObject(position);
+		if (Strings.equal(method, "textDocument/references")) {
+			var context = Strings.newMap<JsonValue>();
+			context["includeDeclaration"] = JsonValue.Bool(true);
+			params["context"] = JsonValue.JObject(context);
+		}
+		var id = nextId++;
+		record(server.handle(JsonRpcMessage.Request(JsonRpcId.Int(id), method, JsonRpcParams.ByName(params)).encode()));
+		return id;
+	}
+	def analyze(name: string) {
+		var params = Strings.newMap<JsonValue>();
+		params["uri"] = JsonValue.String(uri(name));
+		record(server.handle(JsonRpcMessage.Request(JsonRpcId.Int(nextId++), "virgil-lsp/analyze", JsonRpcParams.ByName(params)).encode()));
+	}
+	def settle() {
+		var fds = Array<int>.new(4);
+		while (server.analyzing()) {
+			var count = supervisor.pollFds(fds, 0);
+			HostOs.poll(fds, count, server.pollTimeout());
+			server.onPoll();
+		}
+	}
+	// The context's snapshot as a line: its generation, whether it is
+	// complete, and which files it has data for.
+	def snapshotLine() -> string {
+		var s = context().snapshot;
+		if (s == null) return "none";
+		var buf = StringBuilder.new().put2("%d complete=%z", s.generation, s.complete);
+		for (name in ["A.v3", "B.v3", "C.v3"]) buf.put2(" %s=%z", name, s.fileIndex(ProjectFiles.join(base, name)) != null);
+		return buf.toString();
+	}
+	def close() { server.close(); }
+}
+
+// A development analysis installs a complete snapshot, which replaces the
+// base.
+def test_development_clears_base(t: Tester) {
+	var s = MergeServerSession.new(t, PARTIAL_C);
+	s.open("A.v3", 1, PARTIAL_A);
+	s.settle();
+	s.request("textDocument/references", "A.v3", PARTIAL_A, offsetOf(PARTIAL_A, "Shape"));
+	s.settle();
+	t.assert(s.context().snapshot.complete, "complete");
+	s.change("A.v3", 2, BODY_EDIT);
+	s.settle();
+	t.assert(!s.context().snapshot.complete && s.context().base != null, "partial, with a base");
+	s.analyze("A.v3");
+	s.settle();
+	t.assert(s.context().snapshot.complete && s.context().base == null, "the development analysis's snapshot replaces the base");
+	s.close();
+}
+
+// A new project revision, here one that changes the sources, is a new
+// context, which has no base: its first request that needs a complete
+// snapshot gets an analysis.
+def test_new_revision(t: Tester) {
+	var s = MergeServerSession.new(t, PARTIAL_C);
+	s.open("A.v3", 1, PARTIAL_A);
+	s.settle();
+	s.request("textDocument/references", "A.v3", PARTIAL_A, offsetOf(PARTIAL_A, "Shape"));
+	s.settle();
+	s.change("A.v3", 2, BODY_EDIT);
+	s.settle();
+	var old = s.context();
+	t.assert(old.base != null, "a base");
+	s.open(".virgil-lsp.json", 1, "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"A.v3\",\"B.v3\"]}]}");
+	s.settle();
+	var ctx = s.context();
+	t.assert(ctx != null && ctx != old && ctx.base == null, "a new context, without a base");
+	if (ctx == null) return s.close();
+	var generation = if(ctx.snapshot != null, ctx.snapshot.generation);
+	s.request("textDocument/references", "A.v3", BODY_EDIT, offsetOf(BODY_EDIT, "Shape"));
+	s.settle();
+	t.assert(ctx.snapshot != null && ctx.snapshot.complete && ctx.snapshot.generation > generation, "an analysis, not a merge");
+	s.close();
+}
+
+// A request that needs a complete snapshot, whose current partial snapshot's
+// merge is refused, gets exactly one complete analysis (an independent
+// review's check).
+def test_demand_refused(t: Tester) {
+	var s = completeWith(t, C_FIELD_ERROR), semantic = s.semantic;
+	edit(t, s, 2, BODY_EDIT);
+	var generation = s.generation(), listener = s.listener();
+	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request waits");
+	s.settle();
+	t.assert(listener.fired && listener.failure == null, "its analysis ended");
+	t.asserti(generation + 1, s.generation());
+	t.assert(s.context().snapshot.complete, "one complete analysis");
+	s.close();
+}
+
+// A request whose merge was refused when its analysis arrived, as if the
+// result reached the error limit, waits behind a job for a complete
+// analysis. An edit made meanwhile decides again: the analysis runs
+// partial, and its result is merged.
+def test_unmerged_redecided(t: Tester) {
+	var s = completeScheduler(t), semantic = s.semantic, ctx = s.context(), plans = [0];
+	semantic.mergeResultDiagnostics = fun (d: Array<AnalysisDiagnostic>) -> Array<AnalysisDiagnostic> {
+		if (plans[0]++ == 0) return Array<AnalysisDiagnostic>.new(AeneasAdapter.PROGRAM_MAX_ERRORS);
+		return d;
+	};
+	s.change(t, "A.v3", 2, BODY_EDIT);
+	semantic.schedule([ctx], false);
+	var listener = s.listener();
+	t.assert(semantic.whenAnalyzed(ctx, listener, true) == listener, "the request joins the running analysis");
+	var started = [false], source = [AnalysisSource.new(s.path("Job.v3"), "component Job { }\n")];
+	var job = LspAnalysisJob.new(
+		fun (supervisor: AnalysisSupervisor) -> AnalysisOutcome {
+			started[0] = true;
+			return supervisor.beginTemporary(source, [], null, AnalysisWire.WANT_OCCURRENCES, null);
+		},
+		fun (outcome: AnalysisOutcome) { });
+	t.assertz(true, semantic.submit(job));
+	while (!started[0]) s.poll();
+	t.assert(!ctx.snapshot.complete && !listener.fired, "the merge was refused, and the request waits behind the job");
+	t.asserti(1, plans[0]);
+	s.change(t, "A.v3", 3, BODY_EDIT2);
+	semantic.schedule([ctx], false);
+	s.settle();
+	t.assert(listener.fired && listener.failure == null, "the request's wait ended");
+	t.assert(ctx.snapshot.complete, "with a complete snapshot");
+	t.asserti(2, plans[0]);
+	s.close();
+}
+
+// A merge that admission refuses, since the merged snapshot doesn't fit
+// beside its base and the partial snapshot, falls back to the idle
+// completion's analysis, whose admission frees the base.
+def test_budget_refusal(t: Tester) {
+	var s = completeScheduler(t), ctx = s.context(), logged = Vector<string>.new();
+	s.semantic.info = fun (m: string) { logged.put(m); };
+	var small = ctx.snapshot.resultAllocation;
+	writeC(t, s, dense(100));
+	analyzeComplete(s, ctx);
+	var perGroup = (ctx.snapshot.resultAllocation - small) / 100;
+	t.assert(perGroup > 0, "C.v3's locals are in the result");
+	if (perGroup <= 0) return s.close();
+	writeC(t, s, dense(int.view((10000000L - small) / perGroup)));
+	analyzeComplete(s, ctx);
+	var base = ctx.snapshot;
+	t.assert(base.complete && base.resultAllocation > 9000000L, Strings.format1("a large base: %d bytes", base.resultAllocation));
+	var partial = edit(t, s, 2, BODY_EDIT);
+	t.assert(ctx.base == base && s.supervisor.snapshot == partial, "partial, with the base");
+	// Room for an analysis once the base is freed, but not for the merged
+	// snapshot beside the base.
+	s.projects.snapshotBudget = int.view(partial.retainedBytes + s.semantic.lastReservation + 4096);
+	var generation = s.generation();
+	idle(s);
+	t.asserti(generation + 1, s.generation());
+	t.assert(ctx.snapshot.complete && ctx.base == null, "the idle completion analyzed");
+	var refused = false;
+	for (m in logged.extract()) refused = refused || Strings.endsWith(m, "retained analysis snapshots leave no room for the merged snapshot");
+	t.assert(refused, "the merge was refused for the budget");
+	s.close();
+}
+
+// Typing, with requests that don't need a complete snapshot, goes exactly as
+// without merging: the same analyses, the same snapshots, and the same
+// messages to the client. Only the base and the sent texts differ.
+def replay(t: Tester, merge: bool) -> (Array<string>, Array<string>, bool) {
+	AnalysisSnapshotMerge.enabled = merge;
+	var s = MergeServerSession.new(t, PARTIAL_C), trace = Vector<string>.new();
+	s.open("A.v3", 1, PARTIAL_A);
+	s.settle();
+	// A complete snapshot first, which would be the base.
+	s.request("textDocument/references", "A.v3", PARTIAL_A, offsetOf(PARTIAL_A, "Shape"));
+	s.settle();
+	trace.put(s.snapshotLine());
+	var steps = [(BODY_EDIT, "zero"), (HEADER_EDIT, "more"), (BODY_BROKEN, "area"), (BODY_EDIT2, "one"), (BODY_EDIT, "zero")];
+	for (i < steps.length) {
+		var text = steps[i].0, at = offsetOf(text, steps[i].1);
+		s.change("A.v3", i + 2, text);
+		s.request("textDocument/hover", "A.v3", text, at);
+		s.settle();
+		trace.put(s.snapshotLine());
+		s.request("textDocument/definition", "A.v3", text, at);
+		s.request("textDocument/hover", "A.v3", text, offsetOf(text, "Make"));
+	}
+	s.open("B.v3", 1, PARTIAL_B);
+	s.settle();
+	trace.put(s.snapshotLine());
+	var kept = s.context().base != null && s.context().snapshot.sentTexts != null;
+	s.close();
+	AnalysisSnapshotMerge.enabled = AnalysisSnapshotMerge.DEFAULT;
+	return (s.messages.extract(), trace.extract(), kept);
+}
+def test_typing_replay(t: Tester) {
+	var on = replay(t, true), off = replay(t, false);
+	t.assert(on.2 && !off.2, "only merging keeps a base and sent texts");
+	t.asserti(off.1.length, on.1.length);
+	for (i < Ints.min(on.1.length, off.1.length)) {
+		if (!Strings.equal(on.1[i], off.1[i])) t.fail2("snapshot differs: %s against %s", on.1[i], off.1[i]);
+	}
+	t.asserti(off.0.length, on.0.length);
+	for (i < Ints.min(on.0.length, off.0.length)) {
+		if (!Strings.equal(on.0[i], off.0[i])) t.fail2("message differs:\n%s\nagainst\n%s", on.0[i], off.0[i]);
+	}
+}
