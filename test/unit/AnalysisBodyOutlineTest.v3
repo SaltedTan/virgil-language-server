@@ -1,0 +1,259 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// The merge criterion's inputs from one file's text (AeneasAdapter.bodyOutline)
+// and its checks that diagnostics lie within edited bodies, or are the same
+// (AnalysisMergeDiagnostics). The programs are the cases that the criterion
+// was tested against; see docs/decisions/0022-merge-partial-results.md.
+def T = UnitShards.register;
+def X = [
+	T("AnalysisBodyOutline:body_edit_keeps_outside", test_body_edit_keeps_outside),
+	T("AnalysisBodyOutline:header_edits_change_outside", test_header_edits_change_outside),
+	T("AnalysisBodyOutline:translate", test_translate),
+	T("AnalysisBodyOutline:names", test_names),
+	T("AnalysisBodyOutline:unparseable", test_unparseable),
+	T("AnalysisBodyOutline:contains", test_contains),
+	T("AnalysisBodyOutline:lambda_body", test_lambda_body),
+	T("AnalysisMergeDiagnostics:within_bodies", test_within_bodies),
+	T("AnalysisMergeDiagnostics:field_initializer", test_field_initializer),
+	T("AnalysisMergeDiagnostics:constructor_parameter", test_constructor_parameter),
+	T("AnalysisMergeDiagnostics:same", test_same),
+	()
+];
+
+def PATH = "/merge/A.v3";
+def BASE = lines([
+	"class C(x: int) {",
+	"\tdef m(a: int) -> int {",
+	"\t\treturn a + x;",
+	"\t}",
+	"\tdef n() => m(1);",
+	"\tdef k: int = 2;",
+	"}",
+	"component K {",
+	"\tnew() {",
+	"\t\tvar y = 1;",
+	"\t}",
+	"\tdef f() { }",
+	"}"
+]);
+def lines(list: Array<string>) -> string {
+	var buf = StringBuilder.new();
+	for (l in list) buf.puts(l).putc('\n');
+	return buf.toString();
+}
+// {text} with {old}, which it holds, replaced by {with}.
+def replace(text: string, old: string, with: string) -> string {
+	for (i = 0; i + old.length <= text.length; i++) {
+		var same = true;
+		for (k < old.length) if (text[i + k] != old[k]) { same = false; break; }
+		if (!same) continue;
+		return Arrays.concat(Arrays.concat(Arrays.range(text, 0, i), with), Arrays.range(text, i + old.length, text.length));
+	}
+	return null;
+}
+def outline(text: string) -> AnalysisBodyOutline {
+	return AeneasAdapter.bodyOutline(PATH, text, []);
+}
+def indexOf(text: string, s: string) -> int {
+	for (i = 0; i + s.length <= text.length; i++) {
+		var same = true;
+		for (k < s.length) if (text[i + k] != s[k]) { same = false; break; }
+		if (same) return i;
+	}
+	return -1;
+}
+
+def test_body_edit_keeps_outside(t: Tester) {
+	var a = outline(BASE);
+	t.assert(a != null, "the base parses");
+	t.asserti(3, a.bodies.length);
+	for (edited in [
+		replace(BASE, "return a + x;", "var b = a; var c = b * 2;\n\t\treturn c + x;"),
+		replace(BASE, "var y = 1;", "var y = 1, z = y; // more"),
+		replace(BASE, "def f() { }", "def f() { var unused = \"s\" + 1; }")
+	]) {
+		var b = outline(edited);
+		t.assert(b != null, "the edited text parses");
+		t.assert(a.sameOutside(b), "a body edit keeps the bytes outside the bodies");
+		t.assert(b.sameOutside(a), "and the other way");
+	}
+}
+
+def test_header_edits_change_outside(t: Tester) {
+	var a = outline(BASE);
+	for (edited in [
+		replace(BASE, "def m(a: int)", "def m(b: int)"),
+		replace(BASE, "def n() => m(1);", "def n() => m(2);"),
+		replace(BASE, "def k: int = 2;", "def k: int = 3;"),
+		replace(BASE, "class C(x: int) {", "class C(x: int) {\n\tdef extra() { }"),
+		replace(BASE, "\tdef f() { }", "\n\tdef f() { }"),
+		replace(BASE, "\tdef f() { }", "\tprivate def f() { }")
+	]) {
+		var b = outline(edited);
+		t.assert(b != null, "the edited text parses");
+		t.assert(!a.sameOutside(b), "an edit outside the bodies changes the outline");
+	}
+	t.assert(!a.sameOutside(null), "no outline is never the same");
+}
+
+def test_translate(t: Tester) {
+	var a = outline(BASE);
+	var edited = replace(BASE, "return a + x;", "var b = a;\n\t\treturn b + x;");
+	var b = outline(edited);
+	t.assert(a.sameOutside(b), "a body edit");
+	// A name before the edited body keeps its offset, and one after it moves
+	// by the bytes inserted.
+	var m = indexOf(BASE, "m(a"), k = indexOf(BASE, "k: int"), f = indexOf(BASE, "f()");
+	t.asserti(m, a.translate(m, b));
+	t.asserti(indexOf(edited, "k: int"), a.translate(k, b));
+	t.asserti(indexOf(edited, "f()"), a.translate(f, b));
+	t.asserti(k, b.translate(indexOf(edited, "k: int"), a));
+	// Inside a body, there is no translation.
+	t.asserti(-1, a.translate(indexOf(BASE, "return"), b));
+	t.asserti(-1, a.translate(a.bodies[0].0, b));
+}
+
+def test_names(t: Tester) {
+	var base = outline(BASE);
+	t.asserti(0, base.names);
+	var pointer = outline(replace(BASE, "var y = 1;", "var Pointer = 1;"));
+	t.asserti(AnalysisDeclaredNameFlags.POINTER, pointer.names);
+	t.assert(!base.sameOutside(pointer), "a local named Pointer changes the outline's names");
+	var voidLocal = outline(replace(BASE, "var y = 1;", "var void = 1;"));
+	t.asserti(AnalysisDeclaredNameFlags.VOID, voidLocal.names);
+	t.assert(!base.sameOutside(voidLocal), "a local named void changes the outline's names");
+	var other = outline(replace(BASE, "var y = 1;", "var z = 1;"));
+	t.assert(base.sameOutside(other), "another local name does not");
+}
+
+def test_unparseable(t: Tester) {
+	t.assert(outline(replace(BASE, "var y = 1;", "var y = 1; @")) == null, "a text that does not parse has no outline");
+	t.assert(outline(replace(BASE, "var y = 1;", "var y = 1; }")) == null, "nor one whose braces no longer match");
+	t.assert(AeneasAdapter.bodyOutline(PATH, null, []) == null, "nor no text");
+}
+
+def test_contains(t: Tester) {
+	var a = outline(BASE);
+	var body = a.bodies[0];
+	t.assert(a.contains(body.0, body.1), "a whole body, braces included");
+	t.assert(a.contains(body.0 + 1, body.1 - 1), "within one");
+	t.assert(!a.contains(body.0 - 1, body.1), "starting before it");
+	t.assert(!a.contains(body.0, body.1 + 1), "ending after it");
+	t.assert(!a.contains(a.bodies[0].0, a.bodies[1].1), "across two");
+	t.assert(!a.contains(-1, -1), "no offsets");
+	t.assert(!a.contains(0, 1), "before every body");
+}
+
+def test_lambda_body(t: Tester) {
+	var options = ["-lang:fun-exprs"];
+	var a = AeneasAdapter.bodyOutline(PATH, BASE, options);
+	var b = AeneasAdapter.bodyOutline(PATH, replace(BASE, "return a + x;", "var k = fun (y: int) => fun (z: int) => y + z;\n\t\treturn k(a)(x);"), options);
+	t.assert(a != null && b != null, "both parse with fun expressions");
+	t.assert(a.sameOutside(b), "a lambda in a body is a body edit");
+}
+
+// Analyzes {files}, pairs of a path and a text, as one program.
+def analyze(files: Array<(string, string)>) -> ProgramAnalysis {
+	var sources = Array<AnalysisSource>.new(files.length);
+	for (i < files.length) sources[i] = AnalysisSource.new(files[i].0, files[i].1);
+	return AeneasAdapter.analyzeProgram(sources, [], null, false);
+}
+
+def test_within_bodies(t: Tester) {
+	var a = analyze([(PATH, replace(BASE, "return a + x;", "var e: int = \"s\";\n\t\treturn a + x;"))]);
+	t.asserti(1, a.diagnostics.length);
+	var o = outline(replace(BASE, "return a + x;", "var e: int = \"s\";\n\t\treturn a + x;"));
+	t.assert(AnalysisMergeDiagnostics.withinBodies(a.diagnostics, [PATH], [o]), "a type error in a body");
+	t.assert(!AnalysisMergeDiagnostics.withinBodies(a.diagnostics, ["/merge/B.v3"], [o]), "a diagnostic in another file");
+	t.assert(!AnalysisMergeDiagnostics.withinBodies(a.diagnostics, [PATH], Array<AnalysisBodyOutline>.new(1)), "a file that has no outline");
+	t.assert(AnalysisMergeDiagnostics.withinBodies([], [PATH], [o]), "no diagnostics");
+	var unplaced = AnalysisDiagnostic.new(null, 0, 0, 0, 0, "Error", "no path");
+	t.assert(!AnalysisMergeDiagnostics.withinBodies([unplaced], [PATH], [o]), "a diagnostic without a path");
+	var noOffsets = AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, "Error", "no offsets");
+	t.assert(!AnalysisMergeDiagnostics.withinBodies([noOffsets], [PATH], [o]), "a diagnostic without offsets");
+}
+
+// The guard of a merge with no file changed: the same diagnostics in the
+// same order, including those of the same program analyzed twice.
+def test_same(t: Tester) {
+	var text = replace(BASE, "return a + x;", "var e: int = \"s\";\n\t\treturn a + x;");
+	var a = analyze([(PATH, text)]), b = analyze([(PATH, text)]);
+	t.asserti(1, a.diagnostics.length);
+	t.assert(AnalysisMergeDiagnostics.same(a.diagnostics, b.diagnostics), "the same program analyzed twice");
+	t.assert(AnalysisMergeDiagnostics.same([], []), "no diagnostics");
+	var d = AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, "Error", "m");
+	d.beginOffset = 10;
+	d.endOffset = 11;
+	t.assert(!AnalysisMergeDiagnostics.same([d], []), "a missing diagnostic");
+	t.assert(!AnalysisMergeDiagnostics.same([], [d]), "an extra diagnostic");
+	var variants = [
+		AnalysisDiagnostic.new("/merge/B.v3", 3, 3, 3, 4, "Error", "m"),
+		AnalysisDiagnostic.new(null, 3, 3, 3, 4, "Error", "m"),
+		AnalysisDiagnostic.new(PATH, 4, 3, 3, 4, "Error", "m"),
+		AnalysisDiagnostic.new(PATH, 3, 4, 3, 4, "Error", "m"),
+		AnalysisDiagnostic.new(PATH, 3, 3, 4, 4, "Error", "m"),
+		AnalysisDiagnostic.new(PATH, 3, 3, 3, 5, "Error", "m"),
+		AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, "Warning", "m"),
+		AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, null, "m"),
+		AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, "Error", "n"),
+		AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, "Error", null),
+		AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, "Error", "m"),
+		AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, "Error", "m"),
+		AnalysisDiagnostic.new(PATH, 3, 3, 3, 4, "Error", "m")
+	];
+	for (v in variants) {
+		v.beginOffset = 10;
+		v.endOffset = 11;
+	}
+	variants[10].beginOffset = 9;
+	variants[11].endOffset = 12;
+	variants[12].omitted = 1;
+	for (i < variants.length) {
+		t.assert(!AnalysisMergeDiagnostics.same([d], [variants[i]]), Strings.format1("variant %d differs", i));
+		t.assert(!AnalysisMergeDiagnostics.same([variants[i]], [d]), Strings.format1("variant %d differs, swapped", i));
+	}
+	var e = AnalysisDiagnostic.new(PATH, 5, 1, 5, 2, "Error", "m");
+	e.beginOffset = 20;
+	e.endOffset = 21;
+	t.assert(AnalysisMergeDiagnostics.same([d, e], [d, e]), "two in order");
+	t.assert(!AnalysisMergeDiagnostics.same([d, e], [e, d]), "the same two in another order");
+}
+
+// The review's case: a body edit that has Aeneas infer a field that names
+// "this" before its own check, which reports errors at the initializer.
+def LIB = lines([
+	"component Lib {",
+	"\tdef kick() { }",
+	"\tdef value: int = 7;",
+	"\tdef copy = this.value;",
+	"\tnew() { }",
+	"}"
+]);
+def test_field_initializer(t: Tester) {
+	var use = ("/merge/B.v3", "def main() { var x = Lib.copy; }\n");
+	var base = analyze([(PATH, LIB), use]);
+	t.asserti(0, base.diagnostics.length);
+	var edited = replace(LIB, "kick() { }", "kick() { var k = Lib.copy; }");
+	var a = outline(LIB), b = outline(edited);
+	t.assert(a.sameOutside(b), "the edit is within a body");
+	var now = analyze([(PATH, edited), use]);
+	t.assert(now.diagnostics.length > 0, "inferring the field early reports an error");
+	t.assert(!AnalysisMergeDiagnostics.withinBodies(now.diagnostics, [PATH], [b]), "at the initializer, outside every body");
+}
+
+// A component constructor's parameter that a field initializer names, which
+// is an error before and after the edit, outside every body.
+def test_constructor_parameter(t: Tester) {
+	var text = lines([
+		"component Lib {",
+		"\tdef kick() { }",
+		"\tdef copy = value;",
+		"\tnew(value: int) { }",
+		"}"
+	]);
+	var other = ("/merge/B.v3", "class value { }\n"), use = ("/merge/C.v3", "def main() { var x = Lib.copy; }\n");
+	var base = analyze([(PATH, text), other, use]);
+	t.assert(base.diagnostics.length > 0, "a component constructor with parameters is an error");
+	t.assert(!AnalysisMergeDiagnostics.withinBodies(base.diagnostics, [PATH], [outline(text)]), "outside every body");
+}
