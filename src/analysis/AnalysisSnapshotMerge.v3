@@ -1,0 +1,966 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// A file whose text an edit changed, for a merge: its outline before and
+// after the edit (AeneasAdapter.bodyOutline), which have the same bytes
+// outside their bodies (AnalysisBodyOutline.sameOutside).
+class AnalysisMergedFile(path: string, before: AnalysisBodyOutline, after: AnalysisBodyOutline) { }
+
+// Lookups that a chain of merges hands on and extends: each string of a
+// snapshot's string table, at its index, and a key for each of its call
+// signatures, at its index. A merge builds them for a base that has none, and
+// a merged snapshot keeps them, extended, for the next merge into it.
+class AnalysisMergeTables {
+	def strings = AnalysisStringTable.new();
+	def signatureKeys = AnalysisStringTable.new();
+	// Whether these are the tables of {s}: its string table and call
+	// signatures have exactly their lengths.
+	def matches(s: AnalysisSnapshot) -> bool {
+		return s.mergeTables == this && strings.length() == s.stringTable().length
+			&& signatureKeys.length() == s.signatureTable().count();
+	}
+	// The bytes that the tables retain beyond the strings, which the
+	// snapshots retain anyway: a slot and a reference for each string, and
+	// each signature key with its slot and reference.
+	def var keyBytes: long;
+	def retainedBytes() -> long {
+		return 64L + 16L * (strings.length() + signatureKeys.length()) + keyBytes;
+	}
+	// The lengths to restore with {rollback}.
+	def mark() -> (int, int, long) {
+		return (strings.length(), signatureKeys.length(), keyBytes);
+	}
+	// Removes what was added since {m}, as a refused merge must.
+	def rollback(m: (int, int, long)) {
+		strings.truncate(m.0);
+		signatureKeys.truncate(m.1);
+		keyBytes = m.2;
+	}
+}
+
+// Merges the snapshot of a partial (selected) automatic analysis into the
+// complete snapshot of the same project that the analysis's edit started
+// from, for an edit that only changed block bodies, producing a new complete
+// snapshot. Neither input changes. The partial result's encoding differs
+// from a complete one's (type-target defaults, signature ranks, and parents
+// are chosen from the files it includes), so the merge reads the values its
+// records mean, not their encoding. See
+// docs/decisions/0022-merge-partial-results.md.
+component AnalysisSnapshotMerge {
+	// MERGE=0 in the Makefile builds a server that never merges, for
+	// benchmarks; see docs/development.md.
+	def DEFAULT = true;
+	var enabled = DEFAULT;
+	// Why the last merge returned null, for logs and tests.
+	var refusal: string;
+
+	// The merge of {part} into {base}, for the edit that changed {changed},
+	// which may be none, as when an analysis of the same inputs follows, or
+	// null if any of its checks fails (refusal says which). Neither input
+	// changes, except that a merged snapshot takes over the lookups that
+	// {base} kept from the merge that made it (AnalysisMergeTables). A
+	// refusal leaves {base} as it was. The checks: {base} is complete
+	// and {part} partial, both parsed, with the same paths; each changed file
+	// has a record in {part}; {base}'s site runs cover its declarations in
+	// file order; each changed file's sites outside its bodies match {base}'s
+	// in order, kind, name, flag, signature, comment, and position after the
+	// edit; no other file's record or parent refers to a changed file's
+	// declaration inside a body; and the merged snapshot's allocation charge
+	// (AnalysisSnapshotCharges) is at most {budget}.
+	def merge(base: AnalysisSnapshot, part: AnalysisSnapshot, changed: Array<AnalysisMergedFile>, budget: long) -> AnalysisSnapshot {
+		refusal = null;
+		var m = AnalysisSnapshotMerger.new(base, part, changed);
+		var merged = m.run(budget);
+		m.finish(merged != null);
+		if (merged == null) refusal = m.reason;
+		return merged;
+	}
+	// The tables of {s}: those it keeps, if they match it, or new ones,
+	// which neither {s} keeps nor is charged for.
+	def tablesOf(s: AnalysisSnapshot) -> AnalysisMergeTables {
+		var t = s.mergeTables;
+		if (t != null && t.matches(s)) return t;
+		t = AnalysisMergeTables.new();
+		var strings = s.stringTable(), signatures = s.signatureTable();
+		t.strings.reserve(strings.length);
+		for (x in strings) t.strings.add(x);
+		var reader = AnalysisSignatureReader.new(signatures);
+		t.signatureKeys.reserve(signatures.count());
+		for (i < signatures.count()) {
+			var key = signatureKey(reader[i]);
+			t.keyBytes += key.length;
+			t.signatureKeys.add(key);
+		}
+		// A table with repeats would not number them as the snapshot does.
+		if (t.strings.length() != s.stringTable().length || t.signatureKeys.length() != signatures.count()) return null;
+		return t;
+	}
+	// The skipped uses (AnalysisSnapshotStats) that a fresh complete analysis
+	// would count, from the base's {base} and the partial analysis's {part},
+	// for a merge that changed {changed} files: with none changed, the
+	// base's; if the base skipped none, the partial analysis's, which are the
+	// changed files', since its other files' are the base's; otherwise
+	// unknown (-1), since snapshots don't keep each file's count.
+	def skippedUses(base: int, part: int, changed: int) -> int {
+		if (base < 0 || part < 0) return -1;
+		if (changed == 0) return base;
+		return if(base == 0, part, -1);
+	}
+	// The text that identifies {s}: its label, where its first parameter
+	// starts, and its parameters, separated by zero bytes.
+	def signatureKey(s: AnalysisSignature) -> string {
+		var buf = StringBuilder.new().puts(s.label).putc('\x00').putd(s.start);
+		for (p in s.params) buf.putc('\x00').puts(p);
+		return buf.toString();
+	}
+}
+
+class AnalysisSnapshotMerger(base: AnalysisSnapshot, part: AnalysisSnapshot, changed: Array<AnalysisMergedFile>) {
+	def var reason: string;
+	private var tables: AnalysisMergeTables;
+	// The lengths of {tables} before the merge added to them.
+	private var tablesMark: (int, int, long);
+	// The merged index of each of {base}'s and {part}'s declarations, or -1.
+	private var baseMap: Array<int>;
+	private var partMap: Array<int>;
+	private var merged: Array<AnalysisDeclaration>;
+	// For each of {part}'s declarations that is a changed file's outline
+	// site, the base declaration it pairs with, or -1.
+	private var pairs: Array<int>;
+	private var files: AnalysisSnapshotFiles;
+	private var edits: Array<AnalysisMergedFile>;
+	// Where {base}'s site runs end and its other declarations start.
+	private var tail: int;
+	// For each of {base}'s other declarations of a changed file, its range
+	// after the edit, or null; and whether it is inside an edited body.
+	private var tailRange: Array<AnalysisRange>;
+	private var dropped: Array<bool>;
+	// For each of {part}'s declarations outside the changed files' runs that
+	// is one of {base}'s other declarations, its index there, or -1; and
+	// whether it is new to the merged snapshot.
+	private var partTail: Array<int>;
+	private var fresh: Array<bool>;
+	// Which of {base}'s other declarations, and which new ones of {part}'s,
+	// the merged snapshot names, and those still to visit for what they name.
+	private var named: Array<bool>;
+	private var namedPart: Array<bool>;
+	private def work = Vector<int>.new();
+	// The merged string index of each of {part}'s strings, once mapped, or -1.
+	private var partStrings: Array<int>;
+	// The merged signature index of each of {part}'s signatures, once mapped, or -1.
+	private var partSignatures: Array<int>;
+	private var partReader: AnalysisSignatureReader;
+	// The signatures and signature text that the merge adds, encoded as the
+	// snapshot keeps them.
+	private def newRecords = DataWriter.new();
+	private def newOffsets = Vector<int>.new();
+	private def newText = DataWriter.new();
+	private def newTextOffsets = Vector<int>.new();
+	private def textIds = AnalysisStringTable.new();
+
+	def run(budget: long) -> AnalysisSnapshot {
+		if (base == null || part == null) return fail("no snapshot");
+		if (!base.complete || !base.hasOccurrences || !base.parsed) return fail("the base snapshot is not a complete parsed analysis");
+		if (part.complete || !part.hasOccurrences || !part.parsed) return fail("the new snapshot is not a partial parsed analysis");
+		if (base.scope != null || base.members != null || base.queriedCall != null || part.scope != null || part.members != null || part.queriedCall != null) {
+			return fail("a snapshot answers a query");
+		}
+		if (base.paths.length != part.paths.length) return fail("the paths differ");
+		for (i < base.paths.length) if (!same(base.paths[i], part.paths[i])) return fail("the paths differ");
+		var files = base.fileTable(), partFiles = part.fileTable();
+		if (files == null || partFiles == null || base.signatureTable() == null || part.signatureTable() == null) return fail("a snapshot has no file indexes");
+		var distinct = files.paths, n = distinct.length;
+		// Each distinct path's changed file, or null.
+		var edits = Array<AnalysisMergedFile>.new(n);
+		for (c in changed) {
+			var k = files.indexOf(c.path);
+			if (k < 0 || edits[k] != null || c.before == null || c.after == null || !c.before.sameOutside(c.after)) return fail("an invalid changed file");
+			if (partFiles[c.path] == null) return fail("the new snapshot has no record for a changed file");
+			edits[k] = c;
+		}
+		// The base's site runs, in file order, then the other declarations.
+		var expected = 0;
+		for (k < n) {
+			var f = files[distinct[k]];
+			if (f == null || f.firstSite != expected) return fail("the base's site runs are not in file order");
+			expected += f.siteCount;
+		}
+		var tail = expected, count = base.declarations.length;
+		if (tail > count) return fail("the base's site runs pass its declarations");
+		tables = AnalysisSnapshotMerge.tablesOf(base);
+		if (tables == null) return fail("the base's tables repeat an entry");
+		tablesMark = tables.mark();
+		// The merged layout: the same runs, each changed file's resized.
+		var first = Array<int>.new(n), cursor = 0;
+		for (k < n) {
+			first[k] = cursor;
+			cursor += if(edits[k] != null, partFiles[distinct[k]].siteCount, files[distinct[k]].siteCount);
+		}
+		var mergedTail = cursor;
+		baseMap = Array<int>.new(count);
+		partMap = Array<int>.new(part.declarations.length);
+		for (i < partMap.length) partMap[i] = -1;
+		// Pair each changed file's outline sites with the base's.
+		var paired = Array<int>.new(count);
+		for (i < count) paired[i] = -1;
+		pairs = Array<int>.new(part.declarations.length);
+		for (i < pairs.length) pairs[i] = -1;
+		for (k < n) {
+			var f = files[distinct[k]];
+			if (edits[k] == null) {
+				for (i < f.siteCount) baseMap[f.firstSite + i] = first[k] + i;
+				continue;
+			}
+			var p = partFiles[distinct[k]];
+			for (i < f.siteCount) baseMap[f.firstSite + i] = -1;
+			for (j < p.siteCount) partMap[p.firstSite + j] = first[k] + j;
+			if (!pairOutlines(edits[k], f, p, first[k], paired)) return null;
+		}
+		this.files = files;
+		this.edits = edits;
+		this.tail = tail;
+		// The declarations after the site runs, which uses and resolved types
+		// name: the base's and the new snapshot's, each kept only if something
+		// in the merged snapshot names it, as a fresh result keeps them. One of
+		// a changed file takes its range after the edit, from the new
+		// snapshot's copy or from the site that shares its name, as a data
+		// type's case shares its type's; one inside an edited body goes.
+		tailRange = Array<AnalysisRange>.new(count);
+		dropped = Array<bool>.new(count);
+		for (i = tail; i < count; i++) {
+			var d = base.declarations[i], e = editOf(d.range.path);
+			if (e != null && e.before.contains(d.range.beginOffset, d.range.endOffset)) dropped[i] = true;
+		}
+		partTail = Array<int>.new(partMap.length);
+		fresh = Array<bool>.new(partMap.length);
+		for (j < partMap.length) {
+			partTail[j] = -1;
+			if (partMap[j] >= 0) continue;
+			var d = part.declarations[j], r = d.range, e = editOf(r.path);
+			if (e != null) {
+				var at = e.after.translate(r.beginOffset, e.before);
+				var i = if(at >= 0, findTail(d, at), -1);
+				if (i >= 0 && !dropped[i]) {
+					partTail[j] = i;
+					tailRange[i] = r;
+				} else {
+					fresh[j] = true;
+				}
+				continue;
+			}
+			var i = findInBase(d, tail);
+			if (i >= 0 && i < tail) {
+				if (baseMap[i] < 0) return fail("a declaration of the new snapshot is inside an edited body in the base");
+				partMap[j] = baseMap[i];
+			} else if (i >= 0) {
+				partTail[j] = i;
+			} else {
+				fresh[j] = true;
+			}
+		}
+		for (i = tail; i < count; i++) {
+			if (dropped[i] || tailRange[i] != null) continue;
+			var d = base.declarations[i], e = editOf(d.range.path);
+			if (e == null) continue;
+			var at = e.before.translate(d.range.beginOffset, e.after), p = partFiles[d.range.path];
+			var site = if(at >= 0, p.siteAt(part.declarations, at), -1);
+			if (site < 0) continue;
+			var s = part.declarations[site].range;
+			if (s.beginOffset == at && s.endOffset - s.beginOffset == d.range.endOffset - d.range.beginOffset) tailRange[i] = s;
+		}
+		if (!markNamed(n, partFiles, distinct)) return null;
+		cursor = mergedTail;
+		for (i = tail; i < count; i++) {
+			if (!named[i]) {
+				baseMap[i] = -1;
+				continue;
+			}
+			if (editOf(base.declarations[i].range.path) != null && tailRange[i] == null) return fail("a changed file's declaration has no range after the edit");
+			baseMap[i] = cursor++;
+		}
+		var appended = Vector<int>.new();
+		for (j < partMap.length) {
+			if (partTail[j] >= 0) partMap[j] = baseMap[partTail[j]];
+			else if (namedPart[j]) {
+				partMap[j] = cursor++;
+				appended.put(j);
+			}
+		}
+		// The merged declarations.
+		merged = Array<AnalysisDeclaration>.new(cursor);
+		for (i < count) {
+			var m = baseMap[i];
+			if (m < 0) continue;
+			var d = base.declarations[i];
+			if (paired[i] >= 0) continue; // a changed file's outline site, below
+			var code = mapCode(d.typeTarget, baseMap);
+			if (code < 0) return fail("a declaration's resolved type is inside an edited body");
+			if (i < tail || tailRange[i] == null) {
+				merged[m] = if(code == d.typeTarget, d, copy(d, d.range, code));
+				continue;
+			}
+			// A changed file's other declaration moves with the edit, and so
+			// does its comment.
+			var c = copy(d, tailRange[i], code);
+			if (!moveComment(c, editOf(d.range.path))) return fail("a declaration's comment is inside an edited body");
+			merged[m] = c;
+		}
+		for (k < n) {
+			if (edits[k] == null) continue;
+			var p = partFiles[distinct[k]];
+			for (j < p.siteCount) {
+				var pj = p.firstSite + j, d = part.declarations[pj], code: int;
+				var b = pairs[pj];
+				// An outline site keeps the base's resolved-type default, which
+				// other files' records are encoded against.
+				code = if(b >= 0, mapCode(base.declarations[b].typeTarget, baseMap), mapCode(d.typeTarget, partMap));
+				if (code < 0) return fail("a changed file's declaration has an unmapped resolved type");
+				merged[first[k] + j] = copy(d, d.range, code);
+				tables.strings.add(d.name);
+				if (d.signature != null) tables.strings.add(d.signature);
+			}
+		}
+		for (j in appended.extract()) {
+			var d = part.declarations[j], code = mapCode(d.typeTarget, partMap);
+			if (code < 0) return fail("a declaration has an unmapped resolved type");
+			merged[partMap[j]] = copy(d, d.range, code);
+			tables.strings.add(d.name);
+			if (d.signature != null) tables.strings.add(d.signature);
+		}
+		for (i < merged.length) if (merged[i] == null) return fail("a merged declaration is missing");
+		// Parents: the base's, which a body edit leaves as they were.
+		var parents = Array<int>.new(merged.length), hasParent = false;
+		for (i < count) {
+			var p = base.parentOf(i);
+			if (p < 0) continue;
+			var at = if(baseMap[i] >= 0, baseMap[i], -1);
+			if (at < 0) continue; // a changed file's body declaration has none
+			if (baseMap[p] < 0) return fail("a parent is inside an edited body");
+			parents[at] = baseMap[p] + 1;
+			hasParent = true;
+		}
+		// The files.
+		partStrings = Array<int>.new(part.stringTable().length);
+		for (i < partStrings.length) partStrings[i] = -1;
+		partSignatures = Array<int>.new(part.signatureTable().count());
+		for (i < partSignatures.length) partSignatures[i] = -1;
+		partReader = AnalysisSignatureReader.new(part.signatureTable());
+		var mergedFiles = AnalysisSnapshotFiles.new(base.paths);
+		for (k < n) {
+			var path = distinct[k], f: AnalysisSnapshotFile;
+			if (edits[k] != null) f = changedFile(partFiles[path], first[k]);
+			else f = reusedFile(files[path], first[k]);
+			if (f == null) return null;
+			mergedFiles.add(k, f);
+		}
+		// The tables, with what the changed files added.
+		var strings = Array<string>.new(tables.strings.length()), baseStrings = base.stringTable();
+		for (i < baseStrings.length) strings[i] = baseStrings[i];
+		for (i = baseStrings.length; i < strings.length; i++) strings[i] = tables.strings[i];
+		var s = AnalysisSnapshot.new(part.generation, part.paths, part.parsed, part.verified, part.diagnostics,
+			stats(), true, merged);
+		s.setStrings(strings);
+		s.setSignatures(signatures());
+		s.setFiles(mergedFiles);
+		s.setParents(if(hasParent, parents));
+		s.mergeTables = tables;
+		s.resultAllocation = AnalysisSnapshotCharges.merged(s);
+		if (s.resultAllocation > budget) return fail("the merged snapshot exceeds the allocation budget");
+		s.retainedBytes += s.resultAllocation + tables.retainedBytes();
+		return s;
+	}
+	// After run: a merged snapshot takes over {base}'s tables; a refusal
+	// removes what it added to them.
+	def finish(merged: bool) {
+		if (tables == null || tables != base.mergeTables) return;
+		if (merged) base.mergeTables = null;
+		else tables.rollback(tablesMark);
+	}
+	// The changed file at {path}, or null.
+	private def editOf(path: string) -> AnalysisMergedFile {
+		var k = if(path != null, files.indexOf(path), -1);
+		return if(k >= 0, edits[k]);
+	}
+	// The base's other declaration that {d}, a declaration of a changed file,
+	// is, at offset {at} before the edit, or -1.
+	private def findTail(d: AnalysisDeclaration, at: int) -> int {
+		var r = d.range;
+		for (i = tail; i < base.declarations.length; i++) {
+			var b = base.declarations[i], x = b.range;
+			if (b.kind == d.kind && Strings.equal(b.name, d.name) && same(x.path, r.path) && x.beginOffset == at
+				&& x.endOffset - x.beginOffset == r.endOffset - r.beginOffset) return i;
+		}
+		return -1;
+	}
+	// Marks which other declarations the merged snapshot names: those that
+	// the unchanged files' uses and resolved types name, those that the
+	// changed files' new records resolve to, and the resolved-type defaults
+	// and parents of every declaration it keeps, transitively. False, with a
+	// reason, if one is inside an edited body.
+	private def markNamed(n: int, partFiles: AnalysisSnapshotFiles, distinct: Array<string>) -> bool {
+		var count = base.declarations.length;
+		named = Array<bool>.new(count);
+		namedPart = Array<bool>.new(part.declarations.length);
+		for (k < n) {
+			if (edits[k] != null) {
+				var p = partFiles[distinct[k]];
+				for (j < p.siteCount) {
+					var pj = p.firstSite + j, b = pairs[pj];
+					if (b >= 0) markBase(base.declarations[b].typeTarget - 1);
+					else markPart(part.declarations[pj].typeTarget - 1);
+				}
+				for (t in p.targets) markPart(t & int.max);
+				var offsets = Vector<int>.new();
+				for (i < p.targets.length) offsets.put(p.occurrenceBegin(i));
+				for (i < p.builtinCount()) offsets.put(p.builtins[5 * i + 2]);
+				for (j < p.siteCount) offsets.put(part.declarations[p.firstSite + j].range.beginOffset);
+				for (x in offsets.extract()) markPart(resolved(part.declarations, p, x, true).1 - 1);
+				continue;
+			}
+			var f = files[distinct[k]];
+			for (i < f.siteCount) markBase(base.declarations[f.firstSite + i].typeTarget - 1);
+			for (t in f.targets) markBase(t & int.max);
+			if (f.typeTargets != null) {
+				var r = DataReader.new(f.typeTargets.data);
+				while (r.ok && !r.done()) {
+					r.read_sleb32();
+					markBase(r.read_sleb32() - 1);
+				}
+			}
+		}
+		for (i < tail) {
+			if (baseMap[i] >= 0) markBase(base.parentOf(i));
+		}
+		while (work.length > 0) {
+			var x = work[work.length - 1];
+			work.length--;
+			if (x >= 0) {
+				markBase(base.declarations[x].typeTarget - 1);
+				markBase(base.parentOf(x));
+			} else {
+				markPart(part.declarations[~x].typeTarget - 1);
+			}
+		}
+		for (i = tail; i < count; i++) {
+			if (named[i] && dropped[i]) {
+				reason = "a declaration inside an edited body is named elsewhere";
+				return false;
+			}
+		}
+		return true;
+	}
+	private def markBase(i: int) {
+		if (i < tail || i >= named.length || named[i]) return;
+		named[i] = true;
+		work.put(i);
+	}
+	private def markPart(j: int) {
+		if (j < 0 || j >= namedPart.length || partMap[j] >= 0) return;
+		if (partTail[j] >= 0) {
+			markBase(partTail[j]);
+		} else if (fresh[j] && !namedPart[j]) {
+			namedPart[j] = true;
+			work.put(~j);
+		}
+	}
+	private def fail(why: string) -> AnalysisSnapshot {
+		reason = why;
+		return null;
+	}
+	private def same(a: string, b: string) -> bool {
+		if (a == null || b == null) return a == b;
+		return Strings.equal(a, b);
+	}
+	// Pairs each site of base record {f} outside {e}'s bodies with a site of
+	// new record {p} outside them, in order, recording each pair's new index
+	// in {paired} at the base index. False, with a reason, if they don't match.
+	private def pairOutlines(e: AnalysisMergedFile, f: AnalysisSnapshotFile, p: AnalysisSnapshotFile, mergedFirst: int,
+			paired: Array<int>) -> bool {
+		var i = 0, j = 0, endB = f.firstSite + f.siteCount, endP = p.firstSite + p.siteCount;
+		while (true) {
+			while (i < f.siteCount && inside(e.before, base.declarations[f.firstSite + i])) i++;
+			while (j < p.siteCount && inside(e.after, part.declarations[p.firstSite + j])) j++;
+			if (i == f.siteCount || j == p.siteCount) break;
+			var b = base.declarations[f.firstSite + i], d = part.declarations[p.firstSite + j];
+			if (!sameOutline(e, b, d)) {
+				reason = Strings.format2("the declarations outside the bodies of %s differ at %s", e.path, d.name);
+				return false;
+			}
+			paired[f.firstSite + i] = p.firstSite + j;
+			pairs[p.firstSite + j] = f.firstSite + i;
+			baseMap[f.firstSite + i] = mergedFirst + j;
+			i++;
+			j++;
+		}
+		if (i < f.siteCount || j < p.siteCount) {
+			reason = Strings.format1("the declarations outside the bodies of %s differ in number", e.path);
+			return false;
+		}
+		return true;
+	}
+	private def inside(o: AnalysisBodyOutline, d: AnalysisDeclaration) -> bool {
+		return o.contains(d.range.beginOffset, d.range.endOffset);
+	}
+	private def sameOutline(e: AnalysisMergedFile, b: AnalysisDeclaration, d: AnalysisDeclaration) -> bool {
+		if (b.kind != d.kind || !Strings.equal(b.name, d.name) || b.flagged() != d.flagged() || !same(b.signature, d.signature)) return false;
+		var rb = b.range, rd = d.range;
+		if (e.before.translate(rb.beginOffset, e.after) != rd.beginOffset || rd.endOffset - rd.beginOffset != rb.endOffset - rb.beginOffset) return false;
+		if (AnalysisDocumentedDeclaration.?(b) != AnalysisDocumentedDeclaration.?(d)) return false;
+		if (AnalysisDocumentedDeclaration.?(b)) {
+			var x = AnalysisDocumentedDeclaration.!(b), y = AnalysisDocumentedDeclaration.!(d);
+			if (rb.beginOffset - x.commentEnd != rd.beginOffset - y.commentEnd || x.commentEnd - x.commentBegin != y.commentEnd - y.commentBegin) return false;
+		}
+		return true;
+	}
+	// The base declaration of {part} declaration {j}, by its path, kind, name,
+	// and range, among the base's sites and then its other declarations from
+	// {tail}, or -1.
+	private def findInBase(d: AnalysisDeclaration, tail: int) -> int {
+		var r = d.range;
+		if (r.path != null) {
+			var f = base.fileIndex(r.path);
+			if (f != null) {
+				var i = f.siteAt(base.declarations, r.beginOffset);
+				if (i >= 0 && sameDeclaration(base.declarations[i], d)) return i;
+			}
+		}
+		for (i = tail; i < base.declarations.length; i++) {
+			if (sameDeclaration(base.declarations[i], d)) return i;
+		}
+		return -1;
+	}
+	private def sameDeclaration(a: AnalysisDeclaration, b: AnalysisDeclaration) -> bool {
+		var x = a.range, y = b.range;
+		return a.kind == b.kind && Strings.equal(a.name, b.name) && same(x.path, y.path) && x.beginOffset == y.beginOffset
+			&& x.endOffset == y.endOffset && x.beginLine == y.beginLine && x.beginColumn == y.beginColumn
+			&& a.flagged() == b.flagged() && same(a.signature, b.signature);
+	}
+	// A declaration index plus one, or zero, through {map}; -1 if unmapped.
+	private def mapCode(code: int, map: Array<int>) -> int {
+		if (code <= 0) return 0;
+		if (code > map.length || map[code - 1] < 0) return -1;
+		return map[code - 1] + 1;
+	}
+	// Moves the comment span of {d}, a copy of a declaration of the changed
+	// file {e}, from its text before the edit to its text after. False if the
+	// comment is inside a body, as no declaration's outside a body is.
+	private def moveComment(d: AnalysisDeclaration, e: AnalysisMergedFile) -> bool {
+		if (!AnalysisDocumentedDeclaration.?(d)) return true;
+		var c = AnalysisDocumentedDeclaration.!(d);
+		if (c.commentEnd < c.commentBegin) return false;
+		var begin = e.before.translate(c.commentBegin, e.after);
+		var end = if(c.commentEnd > c.commentBegin, e.before.translate(c.commentEnd - 1, e.after) + 1, begin);
+		if (begin < 0 || end <= 0) return false;
+		c.commentBegin = begin;
+		c.commentEnd = end;
+		return true;
+	}
+	private def copy(d: AnalysisDeclaration, range: AnalysisRange, typeTarget: int) -> AnalysisDeclaration {
+		var c: AnalysisDeclaration;
+		if (AnalysisDocumentedDeclaration.?(d)) {
+			var x = AnalysisDocumentedDeclaration.!(d);
+			var y = if(d.flagged(), AnalysisFlaggedDocumentedDeclaration.new(d.kind, d.name, range), AnalysisDocumentedDeclaration.new(d.kind, d.name, range));
+			y.commentBegin = x.commentBegin;
+			y.commentEnd = x.commentEnd;
+			c = y;
+		} else {
+			c = if(d.flagged(), AnalysisFlaggedDeclaration.new(d.kind, d.name, range), AnalysisDeclaration.new(d.kind, d.name, range));
+		}
+		c.signature = d.signature;
+		c.typeTarget = typeTarget;
+		return c;
+	}
+	// The statistics of the partial analysis, with the skipped uses that a
+	// fresh complete analysis would count: with no file changed, the base's;
+	// if the base skipped none, the partial analysis's, which are the changed
+	// files', since its other files' are the base's; otherwise unknown (-1),
+	// since snapshots don't keep each file's count. No program known skips
+	// any (AnalysisSnapshotStats).
+	private def stats() -> AnalysisSnapshotStats {
+		var p = part.stats, b = base.stats;
+		if (p == null) return null;
+		var skipped = AnalysisSnapshotMerge.skippedUses(if(b != null, b.skippedUses, -1), p.skippedUses, changed.length);
+		return AnalysisSnapshotStats.new(p.parseUs, p.verifyUs, p.collectUs, p.uidsUsed, p.uidNext, p.globalTypesAdded,
+			p.globalTypeTotal, skipped);
+	}
+	// An unchanged file's base record, with its declaration indexes merged.
+	// The record itself when none moves.
+	private def reusedFile(f: AnalysisSnapshotFile, first: int) -> AnalysisSnapshotFile {
+		var targets = f.targets, moved = first != f.firstSite;
+		for (i < targets.length) {
+			var t = targets[i] & int.max, m = baseMap[t];
+			if (m < 0) {
+				reason = "a file uses a declaration inside an edited body";
+				return null;
+			}
+			if (m != t) {
+				moved = true;
+				break;
+			}
+		}
+		var typeTargets = remapTypeTargets(f.typeTargets);
+		if (typeTargets == null && f.typeTargets != null) return null;
+		var hints = remapHints(f.hints, f.hintCount, baseMap, null);
+		if (hints == null) return null;
+		if (!moved && typeTargets == f.typeTargets && hints == f.hints) return f;
+		var mapped = Array<int>.new(targets.length);
+		for (i < targets.length) {
+			var t = targets[i], m = baseMap[t & int.max];
+			if (m < 0) {
+				reason = "a file uses a declaration inside an edited body";
+				return null;
+			}
+			mapped[i] = (t & int.min) | m;
+		}
+		var g = AnalysisSnapshotFile.new(f.ranges, mapped, f.typed, f.builtins, first, f.siteCount);
+		g.compactCoordinates = f.compactCoordinates;
+		g.typeTargets = typeTargets;
+		g.setHints(f.hintCount, hints);
+		g.setCalls(f.callCount, f.calls);
+		return g;
+	}
+	// {t} with each target mapped through the base map; {t} itself if none
+	// moves; null with a reason if one is inside an edited body.
+	private def remapTypeTargets(t: AnalysisSnapshotTypeTargets) -> AnalysisSnapshotTypeTargets {
+		if (t == null) return null;
+		var r = DataReader.new(t.data), moved = false;
+		while (r.ok && !r.done()) {
+			r.read_sleb32();
+			var code = r.read_sleb32(), m = mapCode(code, baseMap);
+			if (m < 0) {
+				reason = "a resolved type is inside an edited body";
+				return null;
+			}
+			if (m != code) moved = true;
+		}
+		if (!moved) return t;
+		r = DataReader.new(t.data);
+		var w = TypeTargetWriter.new();
+		while (r.ok && !r.done()) {
+			var key = r.read_sleb32(), code = r.read_sleb32();
+			w.putRaw(key, mapCode(code, baseMap));
+		}
+		return w.finish();
+	}
+	// Hint records {data} with each local mapped through {map} and each label
+	// through {labels}, or through nothing if null; {data} itself if nothing
+	// moves; null with a reason if a local is unmapped.
+	private def remapHints(data: Array<byte>, count: int, map: Array<int>, labels: int -> int) -> Array<byte> {
+		if (count == 0) return data;
+		var r = DataReader.new(data), w = DataWriter.new().grow(data.length + 8), moved = false;
+		for (i < count) {
+			var delta = r.read_sleb32(), length = r.read_sleb32(), local = r.read_sleb32(), label = r.read_sleb32();
+			var m = mapCode(local, map);
+			if (m <= 0) {
+				reason = "a hint names an unmapped local";
+				return null;
+			}
+			var l = if(labels != null, labels(label), label);
+			if (l < 0) {
+				reason = "a hint has an unmapped label";
+				return null;
+			}
+			if (m != local || l != label) moved = true;
+			w.put_sleb32(delta).put_sleb32(length).put_sleb32(m).put_sleb32(l);
+		}
+		return if(moved, w.extract(), data);
+	}
+	// A changed file's record, from the new snapshot's, with its declarations,
+	// strings, and signatures merged and its resolved-type overrides encoded
+	// against the merged declarations' defaults.
+	private def changedFile(p: AnalysisSnapshotFile, first: int) -> AnalysisSnapshotFile {
+		var targets = Array<int>.new(p.targets.length);
+		for (i < targets.length) {
+			var t = p.targets[i], m = partMap[t & int.max];
+			if (m < 0) return none("a use's declaration is unmapped");
+			targets[i] = (t & int.min) | m;
+		}
+		var typed = Array<int>.new(p.typed.length);
+		for (i = 0; i < typed.length; i += 2) {
+			typed[i] = p.typed[i];
+			typed[i + 1] = mapString(p.typed[i + 1]);
+		}
+		var builtins = Array<int>.new(p.builtins.length);
+		for (i < builtins.length) builtins[i] = p.builtins[i];
+		for (i = 4; i < builtins.length; i += 5) builtins[i] = mapString(p.builtins[i]);
+		var g = AnalysisSnapshotFile.new(p.ranges, targets, typed, builtins, first, p.siteCount);
+		g.compactCoordinates = p.compactCoordinates;
+		var hints = remapHints(p.hints, p.hintCount, partMap, mapString);
+		if (hints == null) return null;
+		g.setHints(p.hintCount, hints);
+		var calls = remapCalls(p);
+		if (calls == null) return null;
+		g.setCalls(p.callCount, calls);
+		g.typeTargets = encodeTypeTargets(p, g);
+		if (reason != null) return null;
+		return g;
+	}
+	private def none(why: string) -> AnalysisSnapshotFile {
+		reason = why;
+		return null;
+	}
+	// The merged index of {part}'s string {i}.
+	private def mapString(i: int) -> int {
+		if (i < 0 || i >= partStrings.length) return -1;
+		if (partStrings[i] < 0) partStrings[i] = tables.strings.add(part.stringTable()[i]);
+		return partStrings[i];
+	}
+	// The merged index of {part}'s signature {i}, appending it if the merged
+	// table lacks it.
+	private def signature(i: int) -> int {
+		if (partSignatures[i] >= 0) return partSignatures[i];
+		var s = partReader[i], key = AnalysisSnapshotMerge.signatureKey(s);
+		var k = tables.signatureKeys.find(key);
+		if (k < 0) {
+			k = tables.signatureKeys.add(key);
+			tables.keyBytes += key.length;
+			newOffsets.put(newRecords.pos);
+			newRecords.put_sleb32(signatureRef(s.label)).put_sleb32(s.start).put_sleb32(s.params.length);
+			for (x in s.params) newRecords.put_sleb32(signatureRef(x));
+		}
+		partSignatures[i] = k;
+		return k;
+	}
+	// A reference to {s} as the base's signature table names strings: its
+	// index in the string table that the table was decoded with, or past it,
+	// an index into the signature text, to which it is added if new.
+	private def signatureRef(s: string) -> int {
+		var table = base.signatureTable(), i = tables.strings.find(s);
+		if (i >= 0 && i < table.strings.length) return i;
+		var baseTexts = table.textOffsets.length - 1, t = textIds.find(s);
+		if (t < 0) {
+			t = textIds.add(s);
+			newTextOffsets.put(newText.pos);
+			newText.puta(s);
+		}
+		return table.strings.length + baseTexts + t;
+	}
+	// The merged call signatures: the base's, and those that the changed
+	// files added after them.
+	private def signatures() -> AnalysisSnapshotSignatures {
+		var b = base.signatureTable();
+		if (newOffsets.length == 0) return b;
+		var records = Array<byte>.new(b.records.length + newRecords.pos);
+		for (i < b.records.length) records[i] = b.records[i];
+		var added = newRecords.extract();
+		for (i < added.length) records[b.records.length + i] = added[i];
+		var offsets = Array<int>.new(b.offsets.length + newOffsets.length);
+		for (i < b.offsets.length) offsets[i] = b.offsets[i];
+		for (i < newOffsets.length) offsets[b.offsets.length + i] = b.records.length + newOffsets[i];
+		var text = b.text, textOffsets = b.textOffsets;
+		if (newTextOffsets.length > 0) {
+			var extra = newText.extract();
+			text = Array<byte>.new(b.text.length + extra.length);
+			for (i < b.text.length) text[i] = b.text[i];
+			for (i < extra.length) text[b.text.length + i] = extra[i];
+			var baseTexts = b.textOffsets.length - 1;
+			textOffsets = Array<int>.new(b.textOffsets.length + newTextOffsets.length);
+			for (i < b.textOffsets.length) textOffsets[i] = b.textOffsets[i];
+			for (i < newTextOffsets.length) textOffsets[baseTexts + 1 + i] = b.text.length + if(i + 1 < newTextOffsets.length, newTextOffsets[i + 1], extra.length);
+		}
+		return AnalysisSnapshotSignatures.new(b.strings, text, textOffsets, records, offsets);
+	}
+	// {p}'s calls, as AnalysisCallCursor reads them, with each signature and
+	// argument label merged.
+	private def remapCalls(p: AnalysisSnapshotFile) -> Array<byte> {
+		if (p.callCount == 0) return p.calls;
+		var c = AnalysisCallCursor.new(DataReader.new(p.calls), p.callCount), w = DataWriter.new().grow(p.calls.length + 16), last = 0;
+		while (c.next()) {
+			var open = c.open, flags = c.flags, labeled = c.hasHints();
+			putU(w, open - last);
+			putU(w, c.argCount * 8 + flags);
+			if ((flags & AnalysisCallFlags.CALLEE_OFFSET) != 0) putU(w, c.calleeDelta);
+			var s = c.signature;
+			if (s > 0) {
+				if (s > partSignatures.length) {
+					reason = "a call names an unknown signature";
+					return null;
+				}
+				s = signature(s - 1) + 1;
+			}
+			putU(w, s);
+			var end = open + 1;
+			for (i < c.argCount) {
+				if (!c.nextArg()) {
+					reason = "a call's arguments do not read";
+					return null;
+				}
+				var gap = c.argBegin - end;
+				putU(w, 4 * (c.argEnd - c.argBegin) + if(gap < 3, gap, 3));
+				if (gap >= 3) putU(w, gap);
+				if (labeled) {
+					var label = c.argHint;
+					if (label > 0) {
+						label = mapString(label - 1);
+						if (label < 0) {
+							reason = "a call has an unknown label";
+							return null;
+						}
+						label++;
+					}
+					putU(w, label);
+				}
+				end = c.argEnd;
+			}
+			if (!c.finish()) {
+				reason = "a call's end does not read";
+				return null;
+			}
+			if ((flags & AnalysisCallFlags.CLOSE_GAP) != 0) putU(w, c.close - 1 - end);
+			last = open;
+		}
+		return w.extract();
+	}
+	private def putU(w: DataWriter, value: int) {
+		w.put_uleb32(u32.view(value));
+	}
+	// The resolved-type overrides of changed record {g}, which has {p}'s
+	// sites, uses, and builtin uses: at each name, the target that {part}
+	// resolves there (AnalysisSnapshot.typeDefinitionAtOffset), merged, where
+	// it differs from what the merged declarations' defaults give.
+	private def encodeTypeTargets(p: AnalysisSnapshotFile, g: AnalysisSnapshotFile) -> AnalysisSnapshotTypeTargets {
+		var keys = Vector<int>.new();
+		for (j < p.siteCount) keys.put(part.declarations[p.firstSite + j].range.beginOffset);
+		for (i < p.targets.length) keys.put(p.occurrenceBegin(i));
+		for (i < p.builtinCount()) keys.put(p.builtins[5 * i + 2]);
+		var sorted = AnalysisTables.sort(keys.extract(), fun (a: int, b: int) => a < b);
+		var w = TypeTargetWriter.new(), previous = -1;
+		for (x in sorted) {
+			var was = resolved(part.declarations, p, x, true);
+			if (was.0 < 0 || was.0 == previous) continue;
+			if (was.0 < previous) {
+				reason = "names out of order";
+				return null;
+			}
+			previous = was.0;
+			var target = mapCode(was.1, partMap);
+			if (target < 0) {
+				reason = "a resolved type is unmapped";
+				return null;
+			}
+			var now = resolved(merged, g, x, false);
+			if (now.0 != was.0) {
+				reason = "a name moved";
+				return null;
+			}
+			if (now.1 != target) w.putAbsolute(was.0, target);
+		}
+		return w.finish();
+	}
+	// The name at {offset} of record {f} among {declarations}, as
+	// typeDefinitionAtOffset finds it: its begin, and its resolved type's
+	// declaration index plus one, or zero: the override at its begin if
+	// {overrides} and {f} has one, or else the default of its declaration,
+	// and zero for a builtin use. Its begin is -1 if there is no name there.
+	private def resolved(declarations: Array<AnalysisDeclaration>, f: AnalysisSnapshotFile, offset: int,
+			overrides: bool) -> (int, int) {
+		var declaration = f.siteAt(declarations, offset), begin = -1;
+		if (declaration >= 0) {
+			begin = declarations[declaration].range.beginOffset;
+		} else {
+			var use = f.findOffset(offset);
+			if (use >= 0) {
+				begin = f.occurrenceBegin(use);
+				declaration = f.target(use);
+			} else {
+				var builtin = f.findBuiltin(offset);
+				if (builtin >= 0) begin = f.builtins[5 * builtin + 2];
+			}
+		}
+		if (begin < 0) return (-1, 0);
+		var target = if(overrides && f.typeTargets != null, f.typeTargets.find(begin), -1);
+		if (target < 0) target = if(declaration >= 0, declarations[declaration].typeTarget);
+		return (begin, target);
+	}
+}
+
+// Writes resolved-type overrides as AnalysisSnapshotTypeTargets keeps them:
+// pairs of a byte offset, absolute every 32nd and otherwise the difference
+// from the previous one, and a target, with a checkpoint at every 32nd of
+// its absolute offset and the position of its target.
+class TypeTargetWriter {
+	private def w = DataWriter.new();
+	private def checkpoints = Vector<int>.new();
+	private var count: int;
+	private var at: int;
+	// Adds an override at absolute offset {offset}.
+	def putAbsolute(offset: int, target: int) {
+		var key = if(count % 32 == 0, offset, offset - at);
+		at = offset;
+		if (count % 32 == 0) checkpoints.put(offset);
+		w.put_sleb32(key);
+		if (count % 32 == 0) checkpoints.put(w.pos);
+		w.put_sleb32(target);
+		count++;
+	}
+	// Adds an override whose key is {key} as an existing record encodes it.
+	def putRaw(key: int, target: int) {
+		putAbsolute(if(count % 32 == 0, key, at + key), target);
+	}
+	// The overrides, or null if there are none.
+	def finish() -> AnalysisSnapshotTypeTargets {
+		if (count == 0) return null;
+		return AnalysisSnapshotTypeTargets.new(w.extract(), checkpoints.extract());
+	}
+}
+
+// The allocation that AnalysisWire.decodeResultWithin charges a result with
+// the contents of a snapshot (AnalysisSnapshot.resultAllocation), from those
+// contents, with the decoder's charges, which AnalysisSnapshotMerge:charges
+// checks. Shared arrays count in full in each snapshot that holds them. Only
+// results without a query answer, as automatic analyses have, are counted
+// exactly.
+component AnalysisSnapshotCharges {
+	// A merged snapshot's charge: what the decoder would charge a result
+	// that decodes to its tables and records, and 1/64 and 1 KiB more. A
+	// fresh analysis of the same program encodes the same answers with its
+	// own numbering: its string order, signature ranks, and resolved-type
+	// defaults can make it larger, by at most 75 bytes, or 1.8% of a 4 KB
+	// program, in the corpus that ADR-0022 measured, which the extra covers.
+	def merged(s: AnalysisSnapshot) -> long {
+		var bytes = of(s);
+		return bytes + (bytes >> 6) + 1024;
+	}
+	def of(s: AnalysisSnapshot) -> long {
+		var bytes = 64L + 2056L * s.diagnostics.length;
+		for (d in s.diagnostics) bytes += string32(d.path) + string32(d.kind) + string32(d.message);
+		if (!s.hasOccurrences) return bytes;
+		var strings = s.stringTable();
+		bytes += 64L + 8L * strings.length;
+		for (x in strings) bytes += 64L + x.length;
+		bytes += 64L + 128L * s.declarations.length;
+		var sig = s.signatureTable();
+		if (sig != null) {
+			var texts = sig.textOffsets.length - 1;
+			bytes += 256L + 4L * texts + sig.text.length + 4L * sig.offsets.length + sig.records.length;
+		}
+		var files = s.fileTable();
+		if (files != null) {
+			var named = 0;
+			for (path in files.paths) {
+				var f = files[path];
+				if (f == null) continue;
+				named++;
+				bytes += file(f);
+			}
+			bytes += 64L + 256L * named;
+		}
+		return bytes;
+	}
+	// A diagnostic string's charge: 64 bytes and 32 for each byte, or nothing
+	// for null.
+	private def string32(s: string) -> long {
+		return if(s != null, 64L + 32L * s.length);
+	}
+	// A file record's charges.
+	def file(f: AnalysisSnapshotFile) -> long {
+		var bytes = 64L + long.view(f.targets.length) * if(f.compactCoordinates, 16, 20);
+		bytes += 64L + 8L * (f.typed.length / 2);
+		bytes += 64L + 20L * (f.builtins.length / 5);
+		var t = f.typeTargets;
+		if (t != null) bytes += 64L + 8L * (t.checkpoints.length / 2) + 64L + t.data.length;
+		bytes += 64L + f.calls.length;
+		if (f.hintCount > 0) bytes += 64L + f.hints.length;
+		return bytes;
+	}
+}

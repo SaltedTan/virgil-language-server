@@ -324,6 +324,20 @@ class AnalysisStringTable {
 		while (size / 2 < count && size < (1 << 29)) size *= 2;
 		if (size > slots.length) resize(size);
 	}
+	// Removes the strings from index {length} on. A string's slot is the
+	// first free one on its probe sequence when it was added, after every
+	// string with a smaller index, so removing the last added first leaves
+	// the others' sequences as they were.
+	def truncate(length: int) {
+		var mask = slots.length - 1;
+		for (j = strings.length - 1; j >= length; j--) {
+			var t = strings[j], i = AnalysisTables.hashString(t, t.length) & mask;
+			while (slots[i] != j + 1) i = (i + 1) & mask;
+			slots[i] = 0;
+			strings[j] = null;
+		}
+		if (length < strings.length) strings.resize(length);
+	}
 	private def insert(slot: int, s: string) -> int {
 		var index = strings.length;
 		strings.put(s);
