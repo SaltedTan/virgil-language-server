@@ -269,7 +269,9 @@ navigation inspection, a missing member counts as complete only on a build
 known to predate version 19.
 With `--require-probes`, a sample whose snapshot was partial must
 show exactly one worker transaction, an automatic
-analysis whose `snapshot_complete` is 1, with no worker start. A sample whose
+analysis whose `snapshot_complete` is 1, with no worker start, or, on a build
+that merges ([ADR-0022](decisions/0022-merge-partial-results.md)), one merge
+for the request (`merged` 2) and no worker transaction. A sample whose
 snapshot was complete must show no transaction. This covers a build that
 predates version 19, a build with partial analyses off, and a project whose
 every file is open, where the automatic analysis selects every file and is
@@ -588,6 +590,15 @@ previous whole-program parse is parsed again without the adapter's per-token
 bookkeeping. [Lean parsing of unchanged files](#lean-parsing-of-unchanged-files-2026-12-06)
 has its design and measurements.
 
+`MERGE=0`, also for a separate build directory, builds a server that never
+merges a context's partial snapshot into its base, its last complete snapshot
+(`AnalysisSnapshotMerge.DEFAULT=false`), and keeps neither bases nor sent
+texts, as every other build does after edits inside method bodies, at idle and
+for requests that need a complete snapshot
+([ADR-0022](decisions/0022-merge-partial-results.md)).
+[Merging partial analyses](#merging-partial-analyses-2026-12-07) has its
+measurements.
+
 Each sample retains individual `BENCH` records with process role and analysis
 number; each process also retains its whole stderr trace. Time metrics end in
 `_us`; protocol `latency_ms` uses Python's monotonic `perf_counter_ns`. Internal
@@ -604,6 +615,9 @@ phase clocks use the existing `System.ticksUs` wall clock. Interpret phases as:
 | server `rename_capture_us` | Capture and edit the analyzed source bytes for a rename's preflight; excludes the earlier reference/edit planning. |
 | server `request_encode_us`, worker `request_decode_us` | Binary worker-request encoding and decoding. |
 | worker `result_encode_us`, server `result_decode_us` | Binary worker-result encoding and decoding. These are not JSON-only serialization timings. |
+| server `merge_us`, `merged`, `merged_bytes` | A merge of a context's partial snapshot into its base: its time, with the criterion's checks; what asked for it: 1 idle completion, 2 a request that found the partial snapshot current, 3 the arrival of the analysis that such a request waited for; and the merged snapshot's charge. Only in a build that merges. A merge isn't an analysis, so it emits no `snapshot_bytes` or `snapshot_complete`, and `complete_analyses` doesn't count it. |
+| server `merge_skipped` | A merge that didn't happen: 100 times what asked for it, as for `merged`, plus why (`LspMergeRefusal`): 1 no base, 2 a base that admission freed, 3 no partial parsed snapshot, 4 a base that isn't a parsed complete snapshot, 5 no sent texts, 6 another revision or other paths, 7 a changed file closed in either, 8 a changed file that doesn't parse alone, 9 different bytes or names outside the bodies, 10 or 12 the base's or the partial snapshot's error limit, 11 or 13 a diagnostic of either outside the changed bodies, 14 the same inputs with other diagnostics, 15 no room in the budget, 16 the merge's own refusal. |
+| server `admit_base_freed_bytes` | A base that admission freed, before any context's snapshot. |
 | server `worker_start_us`, `roundtrip_us` | Process start to HELLO, and supervisor admission through result decoding. Startup overlaps request encoding, and roundtrip excludes source capture. |
 | worker `gc_count`, `allocated_bytes` | Collections and allocation from request decoding through result encoding; exclude the explicit collections before and after sending. Allocation is the pinned runtime's cumulative allocated bytes plus current-cycle allocation delta. |
 | server `gc_count`, `allocated_bytes` | Corresponding deltas from supervisor admission through result decoding; exclude capture and later LSP response rendering. |
@@ -1077,6 +1091,115 @@ were identical, and 6,062 had an answer (2,917 scope, 1,900 member, and 1,245
 call answers). Built without giving the other files' `=>` methods and untyped
 fields their types, the probe found 655 different answers (10 percent; up to
 17 percent of a file's).
+
+### Merging partial analyses (2026-12-07)
+
+Measured on 2026-12-08 on the i7-14700KF host of the [reference baseline](#reference-baseline)
+for [ADR-0022](decisions/0022-merge-partial-results.md), which merges a
+context's partial snapshot into its base, its last complete snapshot, at idle
+and when a request needs a complete snapshot, and leaves typing as without
+merging. Both builds were made in this physical checkout from revision
+`b4e2028a`, in equal-length `build/mrg0` and `build/mrg1` directories with
+`BENCH=1 all bench-metadata`, the first with `MERGE=0`, and byte-identical
+generated BuildInfo text (revision `v1.0.0-61-gb4e2028a300c`). The workers
+are identical
+(`5450ee47ad55dee392bb429e497ad1650525f7d15fc4ce1c097c3e8bfdb97895`); server
+SHA-256 hashes: off
+`292ba8a5b327a230d932e7252c9ec90718aa8fb245693930fcd1aa7186a50afc`, on
+`660555ddb9e2c97c81c629b8ba5ff09dbd9650737e62f708eaa3d8d035c32b34`. Four runs
+replayed the editor session with each [`--editor-oracle`](#editor-session), at
+the default cadence and with about 1.5 seconds between keys, so that most
+gaps exceed the 1,000 ms idle period. Every semantic check passed:
+
+```sh
+for oracle in end body; do
+  flock ~/.t3/scratch-virgil/bench.lock python3 scripts/bench-lsp.py \
+    --exe "$PWD/build/mrg0/virgil-lsp" --exe "$PWD/build/mrg1/virgil-lsp" \
+    --require-probes --project aeneas --cpu 12 --worker-cpu 14 --editor-session \
+    --editor-oracle $oracle --output merge-$oracle.json
+  flock ~/.t3/scratch-virgil/bench.lock python3 scripts/bench-lsp.py \
+    --exe "$PWD/build/mrg0/virgil-lsp" --exe "$PWD/build/mrg1/virgil-lsp" \
+    --require-probes --project aeneas --cpu 12 --worker-cpu 14 --editor-session \
+    --editor-oracle $oracle --key-ms 1500 --operations 3 --warmups 1 --output merge-$oracle-pauses.json
+done
+```
+
+Medians per editor session, off / on, over 15 sessions at the default
+cadence and 9 with pauses; worker time is the worker's phase clocks
+(decoding, the adapter, collecting, encoding, and the two forced
+collections), and idle completions are the analyses it ran in pauses:
+
+| Per session | Default, `end` | Default, `body` | Pauses, `end` | Pauses, `body` |
+| --- | ---: | ---: | ---: | ---: |
+| Diagnostics after the last key, ms | 147.2 / 140.4 | 148.5 / 149.5 | 95.7 / 94.1 | 96.4 / 96.4 |
+| Inlay hints after the last key, ms | 148.1 / 141.4 | 149.4 / 150.5 | 96.6 / 95.0 | 97.3 / 97.3 |
+| Semantic tokens, ms | 249.9 / 248.5 | 254.2 / 256.6 | 202.1 / 200.7 | 201.8 / 201.5 |
+| Completion names, ms | 142.3 / 141.3 | 144.8 / 142.5 | 154.2 / 152.3 | 159.7 / 158.9 |
+| Discarded analyses | 8 / 7 | 7 / 6 | 7 / 3 | 7 / 0 |
+| Idle completions | 0 / 0 | 0 / 0 | 47 / 7 | 47 / 0 |
+| Merges | 0 / 0 | 0 / 0 | 0 / 40 | 0 / 47 |
+| Worker analyses | 43 / 43 | 42 / 42 | 103 / 63 | 103 / 56 |
+| Worker time, ms | 3,498 / 3,475 | 3,466 / 3,407 | 15,056 / 6,231 | 15,314 / 4,717 |
+| Worker forced-collection CPU, ms | 294 / 296 | 296 / 287 | 875 / 462 | 887 / 390 |
+
+Typing replies didn't change: the analyses after each key are the same, and
+no merge falls between them. At the default cadence nothing pauses, so
+nothing merges. With pauses, the first pause of each session runs the idle
+completion, since the context has no base yet, and later pauses merge the
+latest partial snapshot into it. With `end`, the corpus's unresolved name
+is appended at the end of the file, an error outside every body, so a pause
+after a key whose text parses is refused (C', `merge_skipped` 111, 7 a
+session) and runs the idle completion; a pause after a key that leaves the
+body unparseable merges the fallback text's snapshot, which has the base's
+own inputs. With `body`, every pause after the first merged. A merge at idle
+took a median of 8.3 ms (`end`) and 8.5 ms (`body`), at the 90th percentile
+16.7 and 16.5 ms, and at most 40.6 and 33.7 ms, besides the request path.
+
+The other scenarios, medians over 15 operations in milliseconds, off / on, of
+the `end` and `body` runs at the default cadence:
+
+| Aeneas | `end` | `body` |
+| --- | ---: | ---: |
+| `references_after_edit` | 225.2 / 5.0 | 233.6 / 5.0 |
+| `reused_analysis` | 242.3 / 234.5 | 239.3 / 234.7 |
+| `semantic_diagnostic` | 299.9 / 300.9 | 299.4 / 301.7 |
+| `fresh_analysis` | 311.4 / 308.3 | 308.4 / 313.0 |
+| `rename` | 252.8 / 256.0 | 247.1 / 254.9 |
+| `completion_miss` | 56.9 / 56.2 | 59.0 / 58.9 |
+
+Each `references_after_edit` restore leaves a partial snapshot, and from the
+second sample of each block on, when the context has a base, the timed request
+merged it into the base at once instead of waiting for a complete analysis: a
+median of 4.1 ms of the server's time in both runs (at most 9.0 and 9.1 ms),
+with no worker analysis. The first sample of each block, with no base yet,
+waited for an analysis, as without merging.
+
+A scratch probe profiled the merge on CPU 12 under the benchmark lock, five
+times for each of 28 body edits of the Aeneas sources and of the 225-file
+x86-64 unit-test project of a Wizard engine checkout, as a first merge into a
+fresh complete snapshot and as a merge into a merged one. Medians in
+milliseconds:
+
+| Phase | Aeneas, first | Aeneas, merged base | 225 files, first | 225 files, merged base |
+| --- | ---: | ---: | ---: | ---: |
+| Whole merge (p50 / p90 / max) | 9.1 / 12.8 / 17.4 | 3.7 / 5.5 / 7.5 | 9.2 / 10.8 / 16.6 | 4.4 / 5.0 / 6.4 |
+| Lookups of the base's tables | 4.66 | 0 | 4.24 | 0 |
+| The files' records | 1.68 | 1.10 | 1.37 | 0.98 |
+| Declarations after the site runs (`findTail`, `findInBase`) | 0.29 | 0.52 | 1.31 | 1.51 |
+| Marking the declarations named | 0.85 | 0.65 | 0.77 | 0.58 |
+
+Building the lookups is half of a first merge, and no linear scan dominates,
+so the merge was left as it is. The maxima of a server's merges, 40.6 ms
+above, are larger than the probe's, from collections on the server.
+
+This decision's first version (policy P) merged every eligible automatic
+analysis as it arrived. In the same benchmark, with `--editor-oracle body` and
+pauses, it ran no idle completion either and 56 worker analyses a session,
+and `references_after_edit` took 0.86 ms, since the snapshot stayed
+complete. But the merge, about 4 ms on the Aeneas sources, and its plan at
+capture fell on the typing path, and LazyVim recordings on a workspace of
+several projects showed typing replies 5 to 25 ms slower than with
+`MERGE=0`, which the alternatives of ADR-0022 record.
 
 ### Source capture's read and hash (2026-11-01)
 
