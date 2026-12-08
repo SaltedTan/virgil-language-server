@@ -1663,6 +1663,14 @@ def parse_args(argv=None):
     return args, executables
 
 
+def configuration(args):
+    return {"blocks": args.blocks, "operations": args.operations, "warmups": args.warmups,
+            "error_result": args.error_result, "typing_burst": args.typing_burst,
+            "inlay_refresh": args.inlay_refresh, "first_semantic": args.first_semantic,
+            "parse_work": args.parse_work, "editor_session": args.editor_session,
+            "editor_hints": args.editor_hints, "editor_oracle": args.editor_oracle, "key_ms": args.key_ms}
+
+
 def main():
     args, executables = parse_args()
     os.chdir(ROOT)
@@ -1675,12 +1683,7 @@ def main():
               "git_status": corpus.git_revision(ROOT, "status", "--short"),
               "host": host_info(affinity, mover.info if mover else None),
               "corpus_sha256": corpus.sha256(corpus.MANIFEST.read_bytes()), "corpus": pinned,
-              "configuration": {"blocks": args.blocks, "operations": args.operations, "warmups": args.warmups,
-                                "error_result": args.error_result, "typing_burst": args.typing_burst,
-                                "inlay_refresh": args.inlay_refresh, "first_semantic": args.first_semantic,
-                                "parse_work": args.parse_work, "editor_session": args.editor_session,
-                                "editor_hints": args.editor_hints, "editor_oracle": args.editor_oracle,
-                                "key_ms": args.key_ms},
+              "configuration": configuration(args),
               "builds": [binary_info(p, args.smoke) for p in executables], "blocks": []}
     try:
         try:

@@ -741,6 +741,17 @@ class SummaryTest(unittest.TestCase):
             args, _ = bench.parse_args(["--editor-session", "--editor-hints", mode, "--key-ms", "75.5"])
             self.assertEqual((args.editor_session, args.editor_hints, args.key_ms), (True, mode, 75.5))
 
+    def test_editor_session_configuration_records_the_editor_options(self):
+        for argv, expected in ((["--editor-session"], ("every-change", "end", 100)),
+                               (["--editor-session", "--editor-oracle", "end"], ("every-change", "end", 100)),
+                               (["--editor-session", "--editor-oracle", "body", "--editor-hints", "after-typing",
+                                 "--key-ms", "75.5"], ("after-typing", "body", 75.5))):
+            with self.subTest(argv=argv):
+                args, _ = bench.parse_args(argv)
+                recorded = json.loads(json.dumps(bench.configuration(args)))
+                self.assertTrue(recorded["editor_session"])
+                self.assertEqual((recorded["editor_hints"], recorded["editor_oracle"], recorded["key_ms"]), expected)
+
     def test_explicit_editor_options_require_editor_session(self):
         for argv in (["--editor-hints", "after-typing"], ["--key-ms", "75.5"],
                      ["--editor-hints=every-change"], ["--key-ms=100"], ["--editor-oracle", "body"],
