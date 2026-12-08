@@ -21,6 +21,8 @@ def X = [
 	T("LspMerge:demand_running", test_demand_running),
 	T("LspMerge:demand_waiting", test_demand_waiting),
 	T("LspMerge:running_request_refused", test_running_request_refused),
+	T("LspMerge:partial_waiters_answered", test_partial_waiters_answered),
+	T("LspMerge:stale_arrival", test_stale_arrival),
 	T("LspMerge:disabled", test_disabled),
 	T("LspMerge:check", test_check),
 	T("LspMerge:check_on_demand", test_check_on_demand),
@@ -185,15 +187,16 @@ def test_demand_current(t: Tester) {
 	s.close();
 }
 
-// A request joins a running partial analysis that could be merged, and the
-// result is merged on arrival.
+// A request that arrives while typing's partial analysis runs waits behind
+// it, as without merging, for an urgent complete analysis, which merges the
+// partial result, then current, instead of analyzing.
 def test_demand_running(t: Tester) {
 	var s = completeScheduler(t), semantic = s.semantic, before = s.generation();
 	s.change(t, "A.v3", 2, BODY_EDIT);
 	semantic.schedule([s.context()], false);
 	t.assertz(true, semantic.busy());
 	var listener = s.listener();
-	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request joins the running analysis");
+	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request waits behind the running analysis");
 	s.settle();
 	t.assert(listener.fired && listener.failure == null, "the request's analysis ended");
 	t.asserti(before + 1, s.generation());
@@ -217,19 +220,42 @@ def test_demand_waiting(t: Tester) {
 	s.close();
 }
 
-// A merge refused when the result arrives, at the error limit, sends the
-// request that needs a complete snapshot to an urgent complete analysis.
+// A merge refused at the error limit, after the running analysis that a
+// request waited behind, leaves the request that needs a complete snapshot
+// to its urgent complete analysis.
 def test_running_request_refused(t: Tester) {
 	var s = completeScheduler(t), semantic = s.semantic, before = s.generation();
 	s.change(t, "A.v3", 2, errors(16));
 	semantic.schedule([s.context()], false);
 	t.assertz(true, semantic.busy());
 	var listener = s.listener();
-	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request joins the running analysis");
+	t.assert(semantic.whenAnalyzed(s.context(), listener, true) == listener, "the request waits behind the running analysis");
 	s.settle();
 	t.assert(listener.fired && listener.failure == null, "the request's analysis ended");
 	t.asserti(before + 2, s.generation());
 	t.assert(s.context().snapshot.complete, "a complete analysis followed the refused merge");
+	s.close();
+}
+
+// A hover, then a references request, while typing's partial analysis runs,
+// whose result reaches the error limit and can't be merged: the hover is
+// answered when that partial result arrives, as without merging, and the
+// references request after one complete analysis.
+def test_partial_waiters_answered(t: Tester) {
+	var s = completeScheduler(t).idleCompletion(0), semantic = s.semantic, ctx = s.context(), before = s.generation();
+	s.change(t, "A.v3", 2, errors(16));
+	semantic.schedule([ctx], false);
+	t.assertz(true, semantic.busy());
+	var hover = s.listener(), references = s.listener();
+	t.assert(semantic.whenAnalyzed(ctx, hover, false) == hover, "the hover joins the running analysis");
+	t.assert(semantic.whenAnalyzed(ctx, references, true) == references, "the references request waits for an analysis of its own");
+	while (!hover.fired && semantic.busy()) s.poll();
+	t.assert(hover.fired && !references.fired, "the hover is answered first");
+	t.assert(!ctx.snapshot.complete && s.generation() == before + 1, "from the partial result");
+	s.settle();
+	t.assert(references.fired && references.failure == null, "the references request's analysis ended");
+	t.asserti(before + 2, s.generation());
+	t.assert(ctx.snapshot.complete, "one complete analysis answers it");
 	s.close();
 }
 
@@ -370,16 +396,17 @@ def test_outside_error_body_edit(t: Tester) {
 	s.close();
 }
 
-// A request that needs a complete snapshot joins an analysis whose merge is
-// then refused, at the error limit, while another edit's analysis waits with
-// a listener of its own, which a second such request made complete. Neither
-// is notified before a complete analysis ends (an independent review's case).
+// A request that needs a complete snapshot starts an analysis that could be
+// merged, while another edit's analysis comes to wait with a listener of its
+// own, which a second such request made complete. Neither is notified before
+// a complete snapshot is installed (an independent review's case).
 def test_colliding_waiters(t: Tester) {
 	var s = completeScheduler(t).idleCompletion(0), semantic = s.semantic;
 	s.change(t, "A.v3", 2, errors(16));
-	semantic.schedule([s.context()], false);
+	semantic.schedule([s.context()], true);
 	var first = s.listener(), second = s.listener();
-	t.assert(semantic.whenAnalyzed(s.context(), first, true) == first, "the first request joins the running analysis");
+	t.assert(semantic.whenAnalyzed(s.context(), first, true) == first, "the first request starts the analysis");
+	t.assertz(true, s.supervisor.busy());
 	s.change(t, "A.v3", 3, PARTIAL_A);
 	semantic.schedule([s.context()], true);
 	t.assert(semantic.whenAnalyzed(s.context(), second, true) == second, "the second joins the waiting analysis");
@@ -390,11 +417,12 @@ def test_colliding_waiters(t: Tester) {
 	s.close();
 }
 
-// A request that needs a complete snapshot joins an analysis that could be
-// merged, whose worker stalls past its time limit. The request moves to a
-// complete analysis without a merge, which stalls too: the request gets that
-// failure and it latches, as for a request that waited for a complete
-// analysis (an independent review's case).
+// A request that needs a complete snapshot makes a waiting analysis
+// complete, which runs partial since it could be merged, and whose worker
+// stalls past its time limit. The request moves to a complete analysis
+// without a merge, which stalls too: the request gets that failure and it
+// latches, as for a request that waited for a complete analysis (an
+// independent review's case).
 def STALL = "class Shape {\n\tdef area() -> int { /* workerStallsHere */ return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
 def test_failed_merge(t: Tester) {
 	PartialSchedulerWorker.path = ExecutableFiles.adjacent("stall/virgil-lsp-worker");
@@ -403,9 +431,9 @@ def test_failed_merge(t: Tester) {
 	supervisor.limits.timeoutMs = 100;
 	var started = supervisor.workersStarted;
 	s.change(t, "A.v3", 2, STALL);
-	semantic.schedule([s.context()], false);
+	semantic.schedule([s.context()], true);
 	var waiter = s.listener();
-	t.assert(semantic.whenAnalyzed(s.context(), waiter, true) == waiter, "the request joins the analysis that could be merged");
+	t.assert(semantic.whenAnalyzed(s.context(), waiter, true) == waiter, "the request starts the analysis that could be merged");
 	while (semantic.busy() && supervisor.workersStarted < started + 3) s.poll();
 	t.assert(waiter.fired, "the request's wait ended");
 	t.assert(waiter.failure != null, "with the complete analysis's failure");
@@ -773,7 +801,41 @@ class MergeServerSession {
 		for (name in ["A.v3", "B.v3", "C.v3"]) buf.put2(" %s=%z", name, s.fileIndex(ProjectFiles.join(base, name)) != null);
 		return buf.toString();
 	}
+	// The response to {id}, or null if none has arrived.
+	def reply(id: int) -> HashMap<string, JsonValue> {
+		for (i < messages.length) {
+			var m = JsonValue.JObject.!(JsonRpcJsonParser.new(messages[i]).parseDocument()).v;
+			if (m.has("id") && m["id"] == JsonValue.Int(id)) return m;
+		}
+		return null;
+	}
 	def close() { server.close(); }
+}
+
+// A references request starts an analysis that could be merged, and B.v3,
+// open too, changes in a body while it runs: its result is not merged on
+// arrival, since it is stale. The request waits for the analysis of the
+// newest inputs, which is merged, and gets references, not a stale refusal.
+def B_EDIT = "class Square extends Shape {\n\tdef area() -> int { var u = Make.unit(); return u; }\n}\ncomponent Use {\n\tdef total(s: Shape) -> int { return s.area() + Make.unit(); }\n}\n";
+def test_stale_arrival(t: Tester) {
+	var s = MergeServerSession.new(t, PARTIAL_C);
+	s.open("A.v3", 1, PARTIAL_A);
+	s.open("B.v3", 1, PARTIAL_B);
+	s.settle();
+	s.request("textDocument/references", "A.v3", PARTIAL_A, offsetOf(PARTIAL_A, "Shape"));
+	s.settle();
+	var ctx = s.context();
+	t.assert(ctx.snapshot.complete, "complete");
+	s.change("A.v3", 2, BODY_EDIT);
+	var id = s.request("textDocument/references", "A.v3", BODY_EDIT, offsetOf(BODY_EDIT, "Make"));
+	t.assert(s.supervisor.busy() && s.reply(id) == null, "the request's analysis runs");
+	s.change("B.v3", 2, B_EDIT);
+	s.settle();
+	var r = s.reply(id);
+	t.assert(r != null && r.has("result") && !r.has("error"), "the request gets references");
+	t.assert(ctx.snapshot.complete && ctx.base == null, "from a merged snapshot");
+	t.assert(LspAnalysisCapture.current(s.server.documents, ctx, ctx.snapshot), "of the newest inputs");
+	s.close();
 }
 
 // A development analysis installs a complete snapshot, which replaces the
@@ -845,9 +907,10 @@ def test_unmerged_redecided(t: Tester) {
 		return d;
 	};
 	s.change(t, "A.v3", 2, BODY_EDIT);
-	semantic.schedule([ctx], false);
+	semantic.schedule([ctx], true);
 	var listener = s.listener();
-	t.assert(semantic.whenAnalyzed(ctx, listener, true) == listener, "the request joins the running analysis");
+	t.assert(semantic.whenAnalyzed(ctx, listener, true) == listener, "the request starts the analysis that could be merged");
+	t.assertz(true, s.supervisor.busy());
 	var started = [false], source = [AnalysisSource.new(s.path("Job.v3"), "component Job { }\n")];
 	var job = LspAnalysisJob.new(
 		fun (supervisor: AnalysisSupervisor) -> AnalysisOutcome {

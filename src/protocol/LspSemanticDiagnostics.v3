@@ -12,11 +12,13 @@ class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAn
 	var listener: LspSnapshotWaiters;
 	// An event scheduled the context after this analysis started.
 	var rescheduled: bool;
-	// A request that needs a complete snapshot waits for this partial
-	// analysis, which could be merged into the context's base when the request
-	// joined it or it started (ADR-0022): its result is merged on arrival, and
-	// if that is refused, or the analysis fails, the listener moves to an
-	// urgent complete analysis without a merge.
+	// A request that needs a complete snapshot made this analysis complete,
+	// and it runs partial since its result could be merged into the context's
+	// base when it started (ADR-0022): its result is merged on arrival. If an
+	// event scheduled the context while it ran, or its snapshot is no longer
+	// current, the listener moves to the context's waiting analysis, made
+	// complete and urgent; if the merge is refused, or the analysis fails, to
+	// an urgent complete analysis without a merge.
 	var needsComplete: bool;
 }
 // The complete snapshot that a partial snapshot may be merged into, and the
@@ -256,9 +258,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// demand analysis, urgent like a waiting one, and returns its listener.
 	// If {needsComplete}, the request needs a complete analysis
 	// (AnalysisSnapshot.complete): it makes the waiting analysis complete; it
-	// joins a running partial analysis whose result could be merged into the
-	// context's base (mergeable, ADR-0022), and otherwise waits behind it for
-	// an urgent complete one; with nothing waiting or running, it merges a
+	// joins a running partial analysis only if a request that needs a complete
+	// snapshot started it (LspSemanticRun.needsComplete, ADR-0022), and
+	// otherwise waits behind it for an urgent complete one, which may merge
+	// instead (startNext); with nothing waiting or running, it merges a
 	// current partial snapshot into the base at once, and returns null, or
 	// schedules an urgent complete analysis; and its demand analysis is
 	// complete. Otherwise a demand
@@ -344,12 +347,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		}
 		var runs = running != null && running.context == ctx;
 		// A replaced configuration's context gets no new analysis. A request
-		// that needs a complete snapshot waits for a running partial analysis
-		// whose result could be merged into the context's base (ADR-0022), and
-		// for a complete one after it if the merge is refused.
-		if (runs && (running.complete || !needsComplete || !ctx.config.current || running.needsComplete
-				|| mergeable(ctx, running.inputs))) {
-			if (needsComplete && !running.complete && ctx.config.current) running.needsComplete = true;
+		// that needs a complete snapshot joins a running partial analysis only
+		// if such a request started it, to be merged (ADR-0022).
+		if (runs && (running.complete || !needsComplete || !ctx.config.current || running.needsComplete)) {
 			if (running.listener == null) running.listener = candidate;
 			return running.listener;
 		}
@@ -842,10 +842,15 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				publish(run, snapshot);
 				if (BenchProbe.enabled) BenchProbe.server(0, "complete_us", long.view(BenchProbe.now() - completeStart));
 				// The request that waits for it merges it, or follows a
-				// refused merge into an urgent complete analysis.
-				if (run.needsComplete && run.listener != null && ctx.config.current && !mergeNow(ctx, LspMergeTrigger.ARRIVAL)) {
-					completeAfterRefusal(ctx, run.listener);
-					run.listener = null;
+				// refused merge into an urgent complete analysis. One whose
+				// inputs are no longer current waits for the newer inputs'
+				// analysis, which may merge.
+				if (run.needsComplete && run.listener != null && ctx.config.current) {
+					var current = !run.rescheduled && LspAnalysisCapture.current(store, ctx, snapshot);
+					if (!current || !mergeNow(ctx, LspMergeTrigger.ARRIVAL)) {
+						completeAfterRefusal(ctx, run.listener, current);
+						run.listener = null;
+					}
 				}
 			}
 			Failed(failure, reason) => {
@@ -855,7 +860,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				// A request that needed a complete snapshot waits for a complete
 				// analysis, as it waits for one queued after a partial analysis.
 				if (run.needsComplete && run.listener != null && ctx.config.current) {
-					completeAfterRefusal(ctx, run.listener);
+					completeAfterRefusal(ctx, run.listener, true);
 					run.listener = null;
 				}
 			}
@@ -871,17 +876,17 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		return texts;
 	}
 	// Moves {listener} to an urgent complete analysis of {ctx}, without a
-	// merge plan: the waiting one, made complete, or a new one. If the
-	// waiting analysis has a listener of its own, {listener} goes behind it
-	// (LspSnapshotWaiters.append), so that neither is notified before a
-	// complete analysis ends. The caller no longer notifies it. Its failure
-	// latches and reaches {listener}, as a complete analysis's does.
-	private def completeAfterRefusal(ctx: ProjectContext, listener: LspSnapshotWaiters) {
+	// merge plan if {unmerged}: the waiting one, made complete, or a new one.
+	// If the waiting analysis has a listener of its own, {listener} goes
+	// behind it (LspSnapshotWaiters.append), so that neither is notified
+	// before a complete analysis ends. The caller no longer notifies it. Its
+	// failure latches and reaches {listener}, as a complete analysis's does.
+	private def completeAfterRefusal(ctx: ProjectContext, listener: LspSnapshotWaiters, unmerged: bool) {
 		var w: LspSemanticWait;
 		for (i < waiting.length) { if (waiting[i].context == ctx) w = waiting[i]; }
 		if (w == null) waiting.put(w = LspSemanticWait.new(ctx));
 		w.complete = true;
-		w.unmerged = true;
+		if (unmerged) w.unmerged = true;
 		w.urgent = true;
 		w.due = System.ticksMs();
 		if (w.listener != null) w.listener.append(listener);
