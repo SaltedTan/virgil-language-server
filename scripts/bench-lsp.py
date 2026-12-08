@@ -626,14 +626,21 @@ EDITOR_SEED = 20261205
 EDITOR_NUMERIC_METRICS = ("keys", "changes", "completion_requests", "completion_names",
                           "completion_keywords_only", "completion_empty_incomplete", "completion_empty",
                           "completion_cancelled", "hints_ms", "tokens_ms")
+# --editor-oracle body: the statement, inside the edited body, whose unresolved
+# name, the corpus semantic edit's, makes the final diagnostic observable.
+EDITOR_BODY_ORACLE = (b"var benchMissing = ", b"benchUnresolved", b";\n")
 
 
-def editor_session_input(name, project, text):
+def editor_session_input(name, project, text, oracle="end"):
     """The lines --editor-session inserts before the query anchor, and their split.
 
     The caller types {typed} at byte {prefix}; the final text is
-    prefix + typed + suffix, with the project's semantic edit appended. All
-    three corpus tokens are ASCII, so a byte index is also a key index.
+    prefix + typed + suffix + append. With {oracle} "end", {append} is the
+    project's semantic edit, at the end of the file; with "body", it is empty,
+    and {suffix} starts with EDITOR_BODY_ORACLE's statement, at the anchor
+    line's indentation, after the typed text and inside the same body.
+    {expected} is the final text's one semantic diagnostic. All three corpus
+    tokens are ASCII, so a byte index is also a key index.
     """
     site, token, begin = project["query"], project["query"]["token"], project["query"]["offset"]
     check(token and token.isascii(), (name, "editor-session needs an ASCII query token", token))
@@ -642,8 +649,26 @@ def editor_session_input(name, project, text):
     line_start = data.rfind(b"\n", 0, begin) + 1
     indent = re.match(rb"[ \t]*", data[line_start:])[0]
     typed = (indent + f"var benchA = {token};\n".encode() + indent + b"var benchB = benchA;\n")
-    return {"prefix": data[:line_start], "suffix": data[line_start:], "typed": typed,
-            "line": site["range"]["start"]["line"]}
+    semantic = project["edits"]["semantic"]
+    expected = json.loads(json.dumps(semantic["expected"]))
+    suffix, append = data[line_start:], semantic["append"].encode()
+    if oracle == "end":
+        for end in ("start", "end"):
+            expected["range"][end]["line"] += typed.count(b"\n")
+    else:
+        check(oracle == "body", (name, "unknown editor oracle", oracle))
+        head, unresolved, tail = EDITOR_BODY_ORACLE
+        span = expected["range"]
+        check(append.count(unresolved) == 1 and span["start"]["line"] == span["end"]["line"] and
+              span["end"]["character"] - span["start"]["character"] == len(unresolved),
+              (name, "the semantic edit's diagnostic is not its unresolved name", semantic))
+        line = site["range"]["start"]["line"] + typed.count(b"\n")
+        character = len(indent) + len(head)
+        expected["range"] = {"start": {"line": line, "character": character},
+                             "end": {"line": line, "character": character + len(unresolved)}}
+        suffix, append = indent + head + unresolved + tail + suffix, b""
+    return {"prefix": data[:line_start], "suffix": suffix, "typed": typed, "append": append,
+            "expected": expected, "line": site["range"]["start"]["line"]}
 
 
 def editor_final_analysis_probed(sample):
@@ -816,12 +841,8 @@ class Block:
             if params["uri"] == self.uri and params.get("version") == self.version and params["diagnostics"]:
                 return params
 
-    def validate_diagnostic(self, kind, result, line_shift=0):
-        expected = self.p["edits"][kind]["expected"]
-        if line_shift:
-            expected = json.loads(json.dumps(expected))
-            for end in ("start", "end"):
-                expected["range"][end]["line"] += line_shift
+    def validate_diagnostic(self, kind, result, expected=None):
+        expected = expected or self.p["edits"][kind]["expected"]
         check(result == {"uri": self.uri, "version": self.version,
                          "diagnostics": [expected]}, (kind, result))
 
@@ -843,9 +864,8 @@ class Block:
     def editor_session(self, iteration):
         """Replay the typing pattern described in docs/benchmarks.md#editor-session."""
         self.restore()
-        inputs = editor_session_input(self.row["project"], self.p, self.text)
-        typed, prefix, suffix = inputs["typed"], inputs["prefix"], inputs["suffix"]
-        append = self.p["edits"]["semantic"]["append"].encode()
+        inputs = editor_session_input(self.row["project"], self.p, self.text, self.args.editor_oracle)
+        typed, prefix, suffix, append = inputs["typed"], inputs["prefix"], inputs["suffix"], inputs["append"]
         token = self.p["query"]["token"]
         token_word, bench_word = typed.find(token.encode()), typed.rfind(b"benchA")
         check(token_word >= 0 and bench_word >= 0 and token != "benchA",
@@ -956,7 +976,7 @@ class Block:
                 params = msg["params"]
                 if (final_change_sent() and params["uri"] == self.uri and
                         params.get("version") == self.version and params["diagnostics"]):
-                    self.validate_diagnostic("semantic", params, line_shift=typed.count(b"\n"))
+                    self.validate_diagnostic("semantic", params, inputs["expected"])
                     if diagnostic_ns is None:
                         diagnostic_ns = received
                 return
@@ -1606,6 +1626,10 @@ def parse_args(argv=None):
                         help="with --editor-session: inlay hints after every change, or one after typing")
     parser.add_argument("--key-ms", type=float,
                         help="with --editor-session: mean milliseconds between typed keys (default 100)")
+    parser.add_argument("--editor-oracle", choices=("end", "body"),
+                        help="with --editor-session: the unresolved name that makes the final diagnostic "
+                             "observable, appended at the end of the file (end, the default) or on its own "
+                             "line inside the edited body, after the typed text (body)")
     parser.add_argument("--first-semantic", action="store_true",
                         help="instead time fresh launches to the first semantic diagnostic, in both open orders (#338)")
     parser.add_argument("--parse-work", action="store_true",
@@ -1620,10 +1644,13 @@ def parse_args(argv=None):
         parser.error("--first-semantic runs alone; measure the other workloads separately")
     if args.parse_work and (args.error_result or args.typing_burst or args.inlay_refresh or args.editor_session):
         parser.error("--parse-work runs alone; measure the other workloads separately")
-    if not args.editor_session and (args.editor_hints is not None or args.key_ms is not None):
-        parser.error("--editor-hints and --key-ms require --editor-session")
+    if not args.editor_session and (args.editor_hints is not None or args.key_ms is not None or
+                                    args.editor_oracle is not None):
+        parser.error("--editor-hints, --editor-oracle, and --key-ms require --editor-session")
     if args.editor_hints is None:
         args.editor_hints = "every-change"
+    if args.editor_oracle is None:
+        args.editor_oracle = "end"
     if args.key_ms is None:
         args.key_ms = 100
     if not math.isfinite(args.key_ms) or args.key_ms <= 0:
@@ -1634,6 +1661,14 @@ def parse_args(argv=None):
         args.blocks, args.operations, args.warmups, args.project = 1, 1, 0, ["small"]
     check(args.blocks > 0 and args.operations > 0 and args.warmups >= 0, "invalid sample counts")
     return args, executables
+
+
+def configuration(args):
+    return {"blocks": args.blocks, "operations": args.operations, "warmups": args.warmups,
+            "error_result": args.error_result, "typing_burst": args.typing_burst,
+            "inlay_refresh": args.inlay_refresh, "first_semantic": args.first_semantic,
+            "parse_work": args.parse_work, "editor_session": args.editor_session,
+            "editor_hints": args.editor_hints, "editor_oracle": args.editor_oracle, "key_ms": args.key_ms}
 
 
 def main():
@@ -1648,11 +1683,7 @@ def main():
               "git_status": corpus.git_revision(ROOT, "status", "--short"),
               "host": host_info(affinity, mover.info if mover else None),
               "corpus_sha256": corpus.sha256(corpus.MANIFEST.read_bytes()), "corpus": pinned,
-              "configuration": {"blocks": args.blocks, "operations": args.operations, "warmups": args.warmups,
-                                "error_result": args.error_result, "typing_burst": args.typing_burst,
-                                "inlay_refresh": args.inlay_refresh, "first_semantic": args.first_semantic,
-                                "parse_work": args.parse_work, "editor_session": args.editor_session,
-                                "editor_hints": args.editor_hints, "key_ms": args.key_ms},
+              "configuration": configuration(args),
               "builds": [binary_info(p, args.smoke) for p in executables], "blocks": []}
     try:
         try:

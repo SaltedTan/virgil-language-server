@@ -342,8 +342,18 @@ fixed-seed generator moves each scheduled key by up to 30% of that gap.
 `--editor-hints` chooses whether every change is followed by an inlay-hint
 request (`every-change`, the default) or only the last key is
 (`after-typing`, for an editor that hides hints in Insert mode).
+`--editor-oracle` chooses where the unresolved name that makes the final
+diagnostic observable goes. With `end`, the default, every change carries the
+corpus's semantic edit, `def benchMissing = benchUnresolved;`, appended at the
+end of the file, outside every body. With `body`, every change instead carries
+`var benchMissing = benchUnresolved;` on its own line after the typed text, at
+the anchor line's indentation, inside the same method body, and the final
+diagnostic is expected there, on the line after the typed text. The default
+keeps runs comparable with earlier ones; `body` keeps every error of the
+session inside the body being edited.
 `--editor-session` can't be combined with `--first-semantic`, `--parse-work`,
-or `--smoke`. The two editor options apply only to this scenario. The replay
+or `--smoke`. The three editor options apply only to this scenario, and each
+run's `configuration` records them. The replay
 uses a separate server session in each block that advertises completion context
 and inlay-hint refresh support.
 
@@ -368,7 +378,7 @@ After the last key and any held change, the operation waits for exactly one
 reply to every request, a nonempty inlay-hint reply for the final text, a
 successful reply to the semantic-tokens request sent after the last change, and
 the final version's exact semantic diagnostic. As in the other edit scenarios, the
-corpus's appended unresolved name makes that diagnostic observable, and an
+unresolved name, appended or in the body, makes that diagnostic observable, and an
 empty parser publication cannot finish the interval. After an empty hint reply
 for the final text, the client retries once a `workspace/inlayHint/refresh`
 has arrived or 50 ms have elapsed since sending the hint request.
