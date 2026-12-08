@@ -13,6 +13,7 @@ def T = UnitShards.register;
 def X = [
 	T("AnalysisTables:reserved_indexes", test_reserved_indexes),
 	T("AnalysisTables:reserved_strings", test_reserved_strings),
+	T("AnalysisTables:string_table_truncate", test_string_table_truncate),
 	T("AnalysisTables:reserved_strings_huge", test_reserved_strings_huge),
 	T("AnalysisTables:siphash_vectors", test_siphash_vectors),
 	T("AnalysisTables:colliding_strings", test_colliding_strings),
@@ -554,4 +555,25 @@ def test_sort_prefix_runs(t: Tester) {
 	var same = true;
 	for (i < 40) if (sorted[i] != expected[i]) same = false;
 	t.assert(same, "sortPrefix sorts runs of one");
+}
+
+// Truncating a string table, as a refused merge does, removes the strings
+// added since, across the table's growth, and leaves the others' indexes.
+def test_string_table_truncate(t: Tester) {
+	var table = AnalysisStringTable.new();
+	for (i < 50) table.add(Strings.format1("kept%d", i));
+	var mark = table.length();
+	for (i < 500) table.add(Strings.format1("added%d", i));
+	table.add("kept7");
+	t.asserti(550, table.length());
+	table.truncate(mark);
+	t.asserti(50, table.length());
+	for (i < 50) t.asserti(i, table.find(Strings.format1("kept%d", i)));
+	for (i < 500) t.asserti(-1, table.find(Strings.format1("added%d", i)));
+	t.asserti(50, table.add("added3"));
+	t.asserti(3, table.add("kept3"));
+	table.truncate(0);
+	t.asserti(0, table.length());
+	t.asserti(-1, table.find("kept3"));
+	t.asserti(0, table.add("kept3"));
 }

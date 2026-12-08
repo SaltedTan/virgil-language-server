@@ -574,6 +574,21 @@ component AeneasAdapter {
 		if (errors.numErrors > 0) return (null, errors.firstTokenEnd);
 		return (AnalysisMethodBodies.new(file, syntax).collect(), -1);
 	}
+	// What the merge criterion reads from {input} (AnalysisBodyOutline): a
+	// parse of it alone with language options {options}, as the worker parses
+	// it in its program, without normalizing line terminators. Null if it does
+	// not parse, or has too many tokens to parse (AnalysisParseBudget).
+	def bodyOutline(path: string, input: Array<byte>, options: Array<string>) -> AnalysisBodyOutline {
+		if (input == null || !AnalysisParseBudget.admits(input)) return null;
+		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
+		setLanguageOptions(options);
+		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
+		resetLanguageOptions();
+		if (errors.numErrors > 0) return null;
+		var names = AnalysisDeclaredNames.new([file]);
+		var flags = if(names.declaresVoid(), AnalysisDeclaredNameFlags.VOID) | if(names.declaresPointer(), AnalysisDeclaredNameFlags.POINTER);
+		return AnalysisBodyOutlines.of(input, AnalysisMethodBodies.new(file, syntax).collect(), flags);
+	}
 	// The outline of {input}, as {outline} gives it, but with no symbols for a
 	// text with too many tokens to parse, as for one that fails to parse.
 	def documentSymbols(path: string, input: Array<byte>, options: Array<string>) -> Array<AnalysisDocumentSymbol> {

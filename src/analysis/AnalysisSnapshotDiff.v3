@@ -1,0 +1,237 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Compares two snapshots of the same program by what they answer, in a form
+// that leaves out how their tables happen to be numbered and encoded:
+// declarations as their fields, and strings as text. A merged snapshot
+// (AnalysisSnapshotMerge) must compare equal to a fresh complete analysis's;
+// the equivalence tests and the server's merge check (--merge-check) use
+// this. See docs/decisions/0022-merge-partial-results.md.
+//
+// It leaves out only what differs between two analyses of the same program
+// by design: the generation, the statistics other than skipped uses, the
+// retained and allocation charges, and the server's records of the inputs
+// (document versions, sent texts, project); a declaration's worker-only
+// source type, which snapshots don't keep; and its resolved-type default
+// (typeTarget), which is how the encoder stores resolved types, not one: a
+// site, use, builtin use, or hint resolves to its file's override if it has
+// one and to the default otherwise, so two snapshots can choose different
+// defaults with different overrides and answer alike, as a merged snapshot
+// keeps the base's (ADR-0022). The resolved type is compared at every
+// site, use, builtin use, and hint instead, where snapshots read it.
+component AnalysisSnapshotDiff {
+	// The first difference between {a} and {b}, as a line of each, or null
+	// if they answer alike: their paths, flags, diagnostics, skipped uses,
+	// and queries; every declaration with every field that answers
+	// something (kind, name, range, flag, signature, comment span, and
+	// parent), whatever their order in the table; then for each file, its
+	// sites with their resolved types; its uses with their declarations, use
+	// types, and resolved types; its builtin uses with theirs; its calls with
+	// their callees, signatures, and arguments; and its hints with their
+	// labels and resolved types. A record names a
+	// declaration by its kind, name, and range, and by every field when
+	// another declaration of the snapshot has the same ones. With {deep},
+	// also every reply that a declaration or a name gives: references,
+	// implementations, override families, subtypes, highlight kinds,
+	// definitions, use types, and the call at each call.
+	def first(a: AnalysisSnapshot, b: AnalysisSnapshot, deep: bool) -> string {
+		var x = AnalysisSnapshotDescriber.new(a), y = AnalysisSnapshotDescriber.new(b);
+		var d = firstLine(x.header(), y.header());
+		if (d != null) return d;
+		d = firstLine(x.declarations(), y.declarations());
+		if (d != null) return d;
+		var files = a.fileTable(), other = b.fileTable();
+		if ((files == null) != (other == null)) return "one snapshot has file indexes and the other does not";
+		if (files == null) return null;
+		d = firstLine(x.distinct(), y.distinct());
+		if (d != null) return d;
+		for (path in files.paths) {
+			d = firstLine(x.file(path, deep), y.file(path, deep));
+			if (d != null) return d;
+		}
+		return null;
+	}
+	private def firstLine(x: string, y: string) -> string {
+		if (Strings.equal(x, y)) return null;
+		var i = 0, line = 0;
+		while (i < x.length && i < y.length && x[i] == y[i]) {
+			if (x[i] == '\n') line = i + 1;
+			i++;
+		}
+		return StringBuilder.new().puts("expected: ").puts(lineAt(x, line)).puts("\n   found: ").puts(lineAt(y, line)).toString();
+	}
+	private def lineAt(s: string, at: int) -> string {
+		var end = at;
+		while (end < s.length && s[end] != '\n') end++;
+		return if(at < s.length, Arrays.range(s, at, end), "<end>");
+	}
+}
+
+// One snapshot's side of AnalysisSnapshotDiff: its contents as text.
+class AnalysisSnapshotDescriber(s: AnalysisSnapshot) {
+	// The keys that more than one declaration has, which a record that names
+	// one of them extends with every field.
+	private def repeated = OrderedStringMap<bool>.new();
+	private var anyRepeated: bool;
+
+	new() {
+		var seen = OrderedStringMap<bool>.new();
+		for (d in s.declarations) {
+			var k = key(StringBuilder.new(), d).toString();
+			if (!seen.has(k)) {
+				seen[k] = true;
+			} else {
+				repeated[k] = true;
+				anyRepeated = true;
+			}
+		}
+	}
+	def header() -> string {
+		var buf = StringBuilder.new();
+		buf.put3("parsed %z verified %z occurrences %z", s.parsed, s.verified, s.hasOccurrences);
+		buf.put2(" complete %z skipped %d", s.complete, if(s.stats != null, s.stats.skippedUses, -2));
+		buf.put3(" scope %z members %z call %z\n", s.scope != null, s.members != null, s.queriedCall != null);
+		for (p in s.paths) buf.puts("P ").puts(if(p != null, p, "<none>")).ln();
+		for (d in s.diagnostics) {
+			buf.puts("D ").puts(if(d.path != null, d.path, "<none>"));
+			buf.put3(" %d:%d-%d:", d.beginLine, d.beginColumn, d.endLine).put3("%d @%d-%d ", d.endColumn, d.beginOffset, d.endOffset);
+			buf.puts(if(d.kind != null, d.kind, "<none>")).puts(": ").puts(if(d.message != null, d.message, "<none>"));
+			buf.put1(" omitted %d\n", d.omitted);
+		}
+		return buf.toString();
+	}
+	// The distinct paths of the file table, in its order.
+	def distinct() -> string {
+		var buf = StringBuilder.new();
+		for (p in s.fileTable().paths) buf.puts("FP ").puts(p).ln();
+		return buf.toString();
+	}
+	// Every declaration with every field, in byte order of its line: the
+	// table's contents, whatever their order.
+	def declarations() -> string {
+		var list = Array<string>.new(s.declarations.length);
+		for (i < list.length) list[i] = describe(StringBuilder.new().puts("Decl "), i).toString();
+		list = AnalysisTables.sort(list, fun (x: string, y: string) => AnalysisTables.compareBytes(x, y) < 0);
+		var buf = StringBuilder.new();
+		for (l in list) buf.puts(l).ln();
+		return buf.toString();
+	}
+	// Declaration {i}'s fields: its key, the end of its range, its flag,
+	// signature, and comment span, and its parent's key.
+	private def describe(buf: StringBuilder, i: int) -> StringBuilder {
+		var d = s.declarations[i], r = d.range;
+		key(buf, d).put2(" to %d:%d", r.endLine, r.endColumn).puts(if(d.flagged(), " F ", " - "));
+		buf.puts(if(d.signature != null, d.signature, "<none>"));
+		if (AnalysisDocumentedDeclaration.?(d)) {
+			var c = AnalysisDocumentedDeclaration.!(d);
+			buf.put2(" doc=%d-%d", c.commentBegin, c.commentEnd);
+		} else {
+			buf.puts(" nodoc");
+		}
+		var p = s.parentOf(i);
+		return key(buf.puts(" parent="), if(p >= 0, s.declarations[p]));
+	}
+	private def key(buf: StringBuilder, d: AnalysisDeclaration) -> StringBuilder {
+		if (d == null) return buf.puts("-");
+		var r = d.range;
+		buf.puts(if(r.path != null, r.path, "<none>")).putc(':').puts(d.kind.name).putc(':').puts(d.name);
+		return buf.put3("@%d-%d:%d", r.beginOffset, r.endOffset, r.beginLine).put1(":%d", r.beginColumn);
+	}
+	// A record's declaration: its key, and every field if another
+	// declaration has the same key.
+	private def ref(buf: StringBuilder, d: AnalysisDeclaration) -> StringBuilder {
+		key(buf, d);
+		if (d == null || !anyRepeated) return buf;
+		if (!repeated.has(key(StringBuilder.new(), d).toString())) return buf;
+		for (i < s.declarations.length) {
+			if (s.declarations[i] == d) return describe(buf.puts(" {"), i).putc('}');
+		}
+		return buf.puts(" {not in the table}");
+	}
+	private def refs(buf: StringBuilder, list: Array<AnalysisDeclaration>) -> StringBuilder {
+		buf.putc('[');
+		for (d in list) ref(buf, d).putc(' ');
+		return buf.putc(']');
+	}
+	private def typeOf(buf: StringBuilder, path: string, offset: int) -> StringBuilder {
+		var t = s.typeDefinitionAtOffset(path, offset);
+		buf.puts(if(t.0, " tt=", " tt?="));
+		return ref(buf, t.1);
+	}
+	def file(path: string, deep: bool) -> string {
+		var buf = StringBuilder.new().puts("F ").puts(path).ln();
+		var f = s.fileIndex(path);
+		if (f == null) return buf.puts("no record\n").toString();
+		var run = s.declarationSiteRun(path);
+		for (i = run.0; i < run.1; i++) {
+			var d = s.declarations[i];
+			describe(buf.puts("S "), i);
+			typeOf(buf, path, d.range.beginOffset);
+			if (deep) {
+				buf.puts(" refs=");
+				for (r in s.references(d, true)) {
+					buf.puts(r.0).putc('[');
+					for (x in r.1) buf.putd(x).putc(' ');
+					buf.putc(']');
+				}
+				refs(buf.puts(" impl="), s.implementations(d));
+				refs(buf.puts(" family="), s.overrideFamily(d));
+				var subs = s.subtypes(i);
+				buf.puts(" subtypes=[");
+				for (x in subs) ref(buf, s.declarations[x]).putc(' ');
+				buf.putc(']').put1(" highlight=%d", s.highlightKind(path, d.range.beginOffset));
+			}
+			buf.ln();
+		}
+		for (o in s.occurrences(path)) {
+			var r = o.range;
+			buf.put3("O %d:%d @%d", r.beginLine, r.beginColumn, r.beginOffset).put2("+%d%s ", r.endOffset - r.beginOffset, if(o.isWrite(), " W", ""));
+			ref(buf, o.declaration);
+			if (o.useType != null) buf.puts(" ut=").puts(o.useType);
+			typeOf(buf, path, r.beginOffset);
+			if (deep) {
+				ref(buf.puts(" def="), s.definitionAtOffset(path, r.beginOffset));
+				ref(buf.puts(" defLc="), s.definitionAt(path, r.beginLine, r.beginColumn));
+				var u = s.useTypeAtOffset(path, r.beginOffset);
+				buf.puts(" useType=").puts(if(u != null, u, "-")).put1(" highlight=%d", s.highlightKind(path, r.beginOffset));
+			}
+			buf.ln();
+		}
+		for (u in s.builtinUses(path)) {
+			var r = u.range;
+			buf.put3("U %d:%d @%d", r.beginLine, r.beginColumn, r.beginOffset).put1("+%d ", r.endOffset - r.beginOffset);
+			buf.puts(u.useType);
+			typeOf(buf, path, r.beginOffset);
+			buf.ln();
+		}
+		for (c in s.calls(path)) {
+			call(buf.puts("C "), c);
+			if (deep) call(buf.puts(" at="), s.callAt(path, c.open + 1));
+			buf.ln();
+		}
+		var h = f.hintCursor();
+		while (h.next()) {
+			buf.put2("H @%d-%d ", h.begin, h.end);
+			if (h.local > 0) {
+				ref(buf, s.declarations[h.local - 1]);
+				var t = s.hintTarget(f, h.local, h.begin);
+				ref(buf.puts(" tt="), if(t > 0, s.declarations[t - 1]));
+			}
+			buf.puts(" label=").puts(s.hintString(h.label)).ln();
+		}
+		return buf.toString();
+	}
+	private def call(buf: StringBuilder, c: AnalysisCall) {
+		if (c == null) {
+			buf.puts("-");
+			return;
+		}
+		buf.put3("@%d-%d callee=%d ", c.open, c.close, c.callee);
+		ref(buf, c.target);
+		if (c.signature != null) {
+			buf.puts(" sig=").puts(c.signature.label).put1(" start=%d", c.signature.start);
+			for (p in c.signature.params) buf.puts(" [").puts(p).puts("]");
+		}
+		for (k < c.argCount()) buf.put2(" arg@%d-%d", c.args[2 * k], c.args[2 * k + 1]);
+	}
+}

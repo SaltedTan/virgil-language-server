@@ -1,0 +1,116 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// What the merge criterion reads from one file's text, from a parse of that
+// text alone with its project's language options (AeneasAdapter.bodyOutline):
+// the byte ranges of its block bodies, those of its methods and constructors
+// (AnalysisMethodBodies), in byte order; the bytes outside them, with each
+// body replaced by "{}"; and whether it declares anything named "void" or
+// "Pointer" (AnalysisDeclaredNames). Two texts with the same bytes outside
+// their bodies, and the same names, differ only inside those bodies. See
+// docs/decisions/0022-merge-partial-results.md.
+// {marks} holds where each body's "{}" starts in {outside}, in order.
+class AnalysisBodyOutline(bodies: Array<(int, int)>, marks: Array<int>, outside: Array<byte>, names: int) {
+	// Whether bytes {begin} to {end}, end exclusive, lie within one body,
+	// its braces included.
+	def contains(begin: int, end: int) -> bool {
+		if (begin < 0 || end < begin) return false;
+		var i = before(begin);
+		return i >= 0 && end <= bodies[i].1;
+	}
+	// Whether {that}, another text of the same file, has the same bytes
+	// outside its bodies, with its bodies in the same places among them, and
+	// declares "void" and "Pointer" alike.
+	def sameOutside(that: AnalysisBodyOutline) -> bool {
+		if (that == null || names != that.names || bodies.length != that.bodies.length || outside.length != that.outside.length) return false;
+		for (i < marks.length) if (marks[i] != that.marks[i]) return false;
+		for (i < outside.length) if (outside[i] != that.outside[i]) return false;
+		return true;
+	}
+	// The offset in {that}'s text of byte {offset} of this text, which is
+	// outside every body, or -1 if it is inside one. {that} must have the same
+	// bytes outside its bodies (sameOutside).
+	def translate(offset: int, that: AnalysisBodyOutline) -> int {
+		var i = before(offset);
+		if (i >= 0 && offset < bodies[i].1) return -1;
+		var k = i + 1;
+		// The bytes before {offset} outside the bodies, then the same bytes
+		// and the same number of bodies in {that}.
+		var shift = 0;
+		for (j < k) shift += (that.bodies[j].1 - that.bodies[j].0) - (bodies[j].1 - bodies[j].0);
+		return offset + shift;
+	}
+	// The last body that starts at or before {offset}, or -1.
+	private def before(offset: int) -> int {
+		var low = 0, high = bodies.length;
+		while (low < high) {
+			var mid = low + (high - low) / 2;
+			if (bodies[mid].0 <= offset) low = mid + 1;
+			else high = mid;
+		}
+		return low - 1;
+	}
+}
+
+component AnalysisBodyOutlines {
+	// The outline of {input}, whose block bodies are {list}, in any order,
+	// and which declares the names {names} (AnalysisDeclaredNameFlags).
+	def of(input: Array<byte>, list: Array<(int, int)>, names: int) -> AnalysisBodyOutline {
+		var bodies = AnalysisTables.sort(list, fun (a: (int, int), b: (int, int)) => a.0 < b.0);
+		var marks = Array<int>.new(bodies.length), out = Vector<byte>.new().grow(input.length), at = 0;
+		for (i < bodies.length) {
+			var b = bodies[i];
+			out.putr(input[at ... b.0]);
+			marks[i] = out.length;
+			out.puta("{}");
+			at = b.1;
+		}
+		out.putr(input[at ...]);
+		return AnalysisBodyOutline.new(bodies, marks, out.extract(), names);
+	}
+}
+
+// The names that AnalysisBodyOutline.names records, as flags.
+component AnalysisDeclaredNameFlags {
+	def VOID = 1;
+	def POINTER = 2;
+}
+
+// Diagnostics against the bodies of the files that an edit changed, for the
+// merge criterion.
+component AnalysisMergeDiagnostics {
+	// Whether every diagnostic of {diagnostics} lies within a block body of
+	// one of {paths}, by the outline of that path at the same index in
+	// {outlines}. A diagnostic without a path or offsets lies within none.
+	def withinBodies(diagnostics: Array<AnalysisDiagnostic>, paths: Array<string>, outlines: Array<AnalysisBodyOutline>) -> bool {
+		for (d in diagnostics) {
+			if (d.path == null) return false;
+			var inside = false;
+			for (i < paths.length) {
+				if (outlines[i] != null && Strings.equal(paths[i], d.path) && outlines[i].contains(d.beginOffset, d.endOffset)) {
+					inside = true;
+					break;
+				}
+			}
+			if (!inside) return false;
+		}
+		return true;
+	}
+	// Whether {a} and {b} are the same diagnostics in the same order: the
+	// same paths, kinds, messages, ranges and offsets, and omitted counts.
+	def same(a: Array<AnalysisDiagnostic>, b: Array<AnalysisDiagnostic>) -> bool {
+		if (a.length != b.length) return false;
+		for (i < a.length) {
+			var x = a[i], y = b[i];
+			if (!sameText(x.path, y.path) || !sameText(x.kind, y.kind) || !sameText(x.message, y.message)) return false;
+			if (x.beginLine != y.beginLine || x.beginColumn != y.beginColumn) return false;
+			if (x.endLine != y.endLine || x.endColumn != y.endColumn) return false;
+			if (x.beginOffset != y.beginOffset || x.endOffset != y.endOffset || x.omitted != y.omitted) return false;
+		}
+		return true;
+	}
+	private def sameText(a: string, b: string) -> bool {
+		if (a == null || b == null) return a == b;
+		return Strings.equal(a, b);
+	}
+}

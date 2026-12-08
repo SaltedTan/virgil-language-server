@@ -79,6 +79,17 @@ class AnalysisSnapshot {
 			if (v.substitution != null) retainedBytes += v.substitution.bytes;
 		}
 	}
+	// The bytes that the analysis was given for each source that was open, at
+	// its index in {paths}, and null for the others, which their document
+	// versions' disk stamps and hashes identify. With merging on, every
+	// snapshot that an automatic analysis installs records them, so that a
+	// partial snapshot can be compared with the context's base and merged into
+	// it (docs/decisions/0022-merge-partial-results.md).
+	def var sentTexts: Array<Array<byte>>;
+	def recordSentTexts(texts: Array<Array<byte>>) {
+		sentTexts = texts;
+		for (t in texts) if (t != null) retainedBytes += 64L + t.length;
+	}
 	def degraded() -> bool {
 		for (v in documentVersions) if (v.substitution != null) return true;
 		return false;
@@ -144,6 +155,15 @@ class AnalysisSnapshot {
 	def setParents(p: Array<int>) {
 		parents = p;
 	}
+	// The tables that a merge (AnalysisSnapshotMerge) and the allocation
+	// charge (AnalysisSnapshotCharges) read: the string table, the call
+	// signatures, and the files' indexes, each null without occurrences.
+	def stringTable() -> Array<string> { return strings; }
+	def signatureTable() -> AnalysisSnapshotSignatures { return signatures; }
+	def fileTable() -> AnalysisSnapshotFiles { return files; }
+	// For a merged snapshot, the lookups of its tables, which the next merge
+	// into it extends and hands on, or null (AnalysisSnapshotMerge).
+	var mergeTables: AnalysisMergeTables;
 	// Source-declaration uses in {path}, as ProgramAnalysis.occurrences reports
 	// them. Each call returns a new array.
 	def occurrences(path: string) -> Array<AnalysisOccurrence> {
