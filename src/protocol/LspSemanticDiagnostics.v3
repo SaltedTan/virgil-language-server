@@ -842,14 +842,17 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				publish(run, snapshot);
 				if (BenchProbe.enabled) BenchProbe.server(0, "complete_us", long.view(BenchProbe.now() - completeStart));
 				// The request that waits for it merges it, or follows a
-				// refused merge into an urgent complete analysis. One whose
-				// inputs are no longer current waits for the newer inputs'
-				// analysis, which may merge.
+				// refused merge into an urgent complete analysis, while the
+				// requests that need no complete snapshot are answered from
+				// this one. One whose inputs are no longer current waits for
+				// the newer inputs' analysis, which may merge.
 				if (run.needsComplete && run.listener != null && ctx.config.current) {
 					var current = !run.rescheduled && LspAnalysisCapture.current(store, ctx, snapshot);
 					if (!current || !mergeNow(ctx, LspMergeTrigger.ARRIVAL)) {
-						completeAfterRefusal(ctx, run.listener, current);
+						var moved = run.listener;
+						completeAfterRefusal(ctx, moved, current);
 						run.listener = null;
+						if (current) moved.answerPartial();
 					}
 				}
 			}

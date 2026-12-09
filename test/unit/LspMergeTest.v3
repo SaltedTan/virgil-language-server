@@ -23,6 +23,8 @@ def X = [
 	T("LspMerge:running_request_refused", test_running_request_refused),
 	T("LspMerge:partial_waiters_answered", test_partial_waiters_answered),
 	T("LspMerge:stale_arrival", test_stale_arrival),
+	T("LspMerge:refused_answers_partial", test_refused_answers_partial),
+	T("LspMerge:rescheduled_moves_partial", test_rescheduled_moves_partial),
 	T("LspMerge:disabled", test_disabled),
 	T("LspMerge:check", test_check),
 	T("LspMerge:check_on_demand", test_check_on_demand),
@@ -784,13 +786,14 @@ class MergeServerSession {
 		params["uri"] = JsonValue.String(uri(name));
 		record(server.handle(JsonRpcMessage.Request(JsonRpcId.Int(nextId++), "virgil-lsp/analyze", JsonRpcParams.ByName(params)).encode()));
 	}
-	def settle() {
+	def poll() {
 		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
+		var count = supervisor.pollFds(fds, 0);
+		HostOs.poll(fds, count, server.pollTimeout());
+		server.onPoll();
+	}
+	def settle() {
+		while (server.analyzing()) poll();
 	}
 	// The context's snapshot as a line: its generation, whether it is
 	// complete, and which files it has data for.
@@ -835,6 +838,56 @@ def test_stale_arrival(t: Tester) {
 	t.assert(r != null && r.has("result") && !r.has("error"), "the request gets references");
 	t.assert(ctx.snapshot.complete && ctx.base == null, "from a merged snapshot");
 	t.assert(LspAnalysisCapture.current(s.server.documents, ctx, ctx.snapshot), "of the newest inputs");
+	s.close();
+}
+
+// A session with A.v3 and B.v3 open and a complete snapshot, then A.v3
+// edited to {text}. A references request on B.v3 makes the edit's waiting
+// analysis complete, which runs partial since it could be merged, and a hover
+// on B.v3 joins it. Returns the two requests' ids.
+def mergingRun(t: Tester, s: MergeServerSession, text: string) -> (int, int) {
+	s.open("A.v3", 1, PARTIAL_A);
+	s.open("B.v3", 1, PARTIAL_B);
+	s.settle();
+	s.request("textDocument/references", "B.v3", PARTIAL_B, offsetOf(PARTIAL_B, "Shape"));
+	s.settle();
+	t.assert(s.context().snapshot.complete, "complete");
+	s.change("A.v3", 2, text);
+	var references = s.request("textDocument/references", "B.v3", PARTIAL_B, offsetOf(PARTIAL_B, "Make"));
+	t.assert(s.supervisor.busy() && s.reply(references) == null, "the references request's analysis runs");
+	var hover = s.request("textDocument/hover", "B.v3", PARTIAL_B, offsetOf(PARTIAL_B, "Make"));
+	t.assert(s.reply(hover) == null, "the hover waits for it");
+	return (references, hover);
+}
+def succeeded(r: HashMap<string, JsonValue>) -> bool {
+	return r != null && r.has("result") && !r.has("error");
+}
+// The merge of that analysis's result is refused at the error limit: the
+// hover is answered from the partial result when it arrives, as without
+// merging, and the references request only after the complete analysis.
+def test_refused_answers_partial(t: Tester) {
+	var s = MergeServerSession.new(t, PARTIAL_C), ids = mergingRun(t, s, errors(16)), ctx = s.context();
+	var before = s.snapshotLine();
+	while (s.reply(ids.1) == null && s.server.analyzing()) s.poll();
+	t.assert(succeeded(s.reply(ids.1)), "the hover is answered");
+	t.assert(s.reply(ids.0) == null, "before the references request");
+	t.assert(!ctx.snapshot.complete && !Strings.equal(before, s.snapshotLine()), "from the partial result");
+	s.settle();
+	t.assert(succeeded(s.reply(ids.0)), "the references request is answered");
+	t.assert(ctx.snapshot.complete, "from the complete analysis");
+	s.close();
+}
+// An edit of A.v3 while that analysis runs keeps its result from merging,
+// and the hover moves with the references request to the newer inputs'
+// analysis, which merges, rather than being answered from a stale snapshot.
+def test_rescheduled_moves_partial(t: Tester) {
+	var s = MergeServerSession.new(t, PARTIAL_C), ids = mergingRun(t, s, errors(16)), ctx = s.context();
+	s.change("A.v3", 3, BODY_EDIT);
+	while (s.reply(ids.1) == null && s.server.analyzing()) s.poll();
+	t.assert(succeeded(s.reply(ids.1)), "the hover is answered");
+	t.assert(succeeded(s.reply(ids.0)), "with the references request");
+	t.assert(ctx.snapshot.complete && ctx.base == null, "from the merged snapshot");
+	s.settle();
 	s.close();
 }
 
