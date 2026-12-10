@@ -73,8 +73,6 @@ class ProjectOwnerMemo {
 	var dirOf: Array<int>;
 	var generation: int;
 	var nearest: Array<string>;
-	// The owners, or null until a lookup computes them without a
-	// configuration changing meanwhile.
 	var owners: Array<ProjectContext>;
 	new(sources) {
 		dirOf = Array<int>.new(sources.length);
@@ -115,9 +113,8 @@ class WorkspaceProjects(store: DocumentStore) {
 	// dependency that a context's list still holds from the old root.
 	var virgilRoot: string;
 	var ownershipSteps = MAX_OWNERSHIP_STEPS;
-	// Tests set it: sourceOwners then also computes every owner list that it
-	// reuses from scratch, as owners() did before the reuse, and stops the
-	// process if the two differ.
+	// Tests set it: sourceOwners then computes each reused owner from scratch
+	// and stops the process if the two differ.
 	var verifyReuse = false;
 	// The paths whose contexts select() has found and ranked, for tests.
 	def var selections: long;
@@ -148,8 +145,8 @@ class WorkspaceProjects(store: DocumentStore) {
 	private var seenDiagnostics: Array<Array<ProjectConfigDiagnostic>> = [];
 	private var seenContexts: Array<int> = [];
 	private var seenSources: Array<Array<ProjectSource>> = [];
-	// The owner memos computed since the generation last moved.
-	private var memos = Vector<ProjectOwnerMemo>.new();
+	// Contexts with an owner memo in the current generation.
+	private def memoContexts = Vector<ProjectContext>.new();
 
 	// Called with initialize's params once they are known to be an object. Any
 	// member may be missing, and a missing one reads as the default JsonValue,
@@ -261,7 +258,25 @@ class WorkspaceProjects(store: DocumentStore) {
 	// A containing workspace folder bounds ancestor search. With no containing
 	// folder, walk to the filesystem root (matching the editor's root marker).
 	def nearest(path: string) -> string {
-		return nearestIn(ProjectLookupInstant.new(), ProjectFiles.parent(path));
+		var dir = ProjectFiles.parent(path), boundary = nearestBoundary(dir);
+		while (true) {
+			var marker = markerIn(dir);
+			if (marker != null) return marker;
+			if (Strings.equal(dir, boundary) || Strings.equal(dir, "/")) break;
+			dir = ProjectFiles.parent(dir);
+		}
+		return null;
+	}
+	private def nearestBoundary(dir: string) -> string {
+		var boundary = "/";
+		for (root in folders) {
+			if ((Strings.equal(root, dir) || Strings.startsWith(dir, ProjectFiles.join(root, ""))) && root.length > boundary.length) boundary = root;
+		}
+		return boundary;
+	}
+	private def markerIn(dir: string) -> string {
+		var config = ProjectFiles.join(dir, FILE);
+		return if(store.overlay(ProjectFiles.uri(config)) != null || ProjectFiles.configMarker(config), config);
 	}
 	// The nearest project file of a file in {dir}, as nearest() finds it,
 	// probing each directory at most once in {instant}. The search from {dir}
@@ -271,16 +286,13 @@ class WorkspaceProjects(store: DocumentStore) {
 	private def nearestIn(instant: ProjectLookupInstant, dir: string) -> string {
 		var known = instant.nearestByDir;
 		if (known.has(dir)) return known[dir];
-		var boundary = "/";
-		for (root in folders) {
-			if ((Strings.equal(root, dir) || Strings.startsWith(dir, ProjectFiles.join(root, ""))) && root.length > boundary.length) boundary = root;
-		}
+		var boundary = nearestBoundary(dir);
 		var walked = Vector<string>.new(), result: string;
 		for (d = dir; true; d = ProjectFiles.parent(d)) {
 			if (known.has(d)) { result = known[d]; break; }
 			walked.put(d);
-			var config = ProjectFiles.join(d, FILE);
-			if (store.overlay(ProjectFiles.uri(config)) != null || ProjectFiles.configMarker(config)) { result = config; break; }
+			result = markerIn(d);
+			if (result != null) break;
 			if (Strings.equal(d, boundary) || Strings.equal(d, "/")) break;
 		}
 		for (i < walked.length) known[walked[i]] = result;
@@ -812,12 +824,11 @@ class WorkspaceProjects(store: DocumentStore) {
 	// changes a configuration ends the reuse from that source on, as the
 	// loads interleaved with owners()'s ranking would.
 	def sourceOwners(ctx: ProjectContext, instant: ProjectLookupInstant) -> Array<ProjectContext> {
-		var sources = ctx.sources, memo = ctx.ownerMemo;
-		if (memo == null || memo.sources != sources) ctx.ownerMemo = memo = ProjectOwnerMemo.new(sources);
 		checkState();
+		var sources = ctx.sources, memo = ctx.ownerMemo;
+		var reuse = memo != null && memo.sources == sources && memo.generation == generation;
+		if (!reuse) memo = ProjectOwnerMemo.new(sources);
 		var start = generation, dirs = memo.dirs, nearest = Array<string>.new(dirs.length);
-		for (d < dirs.length) nearest[d] = nearestIn(instant, dirs[d]);
-		var reuse = memo.owners != null && memo.generation == start && sameNearest(memo.nearest, nearest);
 		var governing = Array<WorkspaceConfig>.new(dirs.length), loaded = Array<bool>.new(dirs.length);
 		var governingByPath = OrderedStringMap<WorkspaceConfig>.new();
 		var result = Array<ProjectContext>.new(sources.length), reused = false;
@@ -825,55 +836,35 @@ class WorkspaceProjects(store: DocumentStore) {
 			var d = memo.dirOf[i];
 			if (!loaded[d]) {
 				loaded[d] = true;
-				var path = nearest[d];
+				var path = nearest[d] = nearestIn(instant, dirs[d]);
 				if (path != null) {
 					if (!governingByPath.has(path)) governingByPath[path] = load(path);
 					governing[d] = governingByPath[path];
+				}
+				if (reuse) {
+					var previous = memo.nearest[d];
+					reuse = previous == path || (previous != null && path != null && Strings.equal(previous, path));
 				}
 			}
 			if (reuse && generation == start) {
 				result[i] = memo.owners[i];
 				reused = true;
+				if (verifyReuse && select(sources[i].path, nearest[d], governing[d]).1 != result[i]) {
+					System.error("WorkspaceProjects", Strings.format1("a reused owner of %s differs from the owner computed again", sources[i].path));
+				}
 			} else {
+				reuse = false;
 				result[i] = select(sources[i].path, nearest[d], governing[d]).1;
 			}
 		}
-		// A reuse that a changed configuration cut short gave the earlier
-		// sources their owners before the change, which a check now can't.
-		if (reused && verifyReuse && generation == start) verify(ctx, result);
-		if (!reused && generation == start) {
-			if (memo.owners == null) memos.put(memo);
+		if (!reused && generation == start && ctx.config.current) {
+			if (ctx.ownerMemo == null) memoContexts.put(ctx);
 			memo.generation = start;
 			memo.nearest = nearest;
 			memo.owners = Arrays.dup(result);
+			ctx.ownerMemo = memo;
 		}
 		return result;
-	}
-	private def sameNearest(a: Array<string>, b: Array<string>) -> bool {
-		for (i < a.length) {
-			if (a[i] == b[i]) continue;
-			if (a[i] == null || b[i] == null || !Strings.equal(a[i], b[i])) return false;
-		}
-		return true;
-	}
-	// Compares {result}, which sourceOwners reused at least in part, with
-	// owners as computed without any reuse or shared probes.
-	private def verify(ctx: ProjectContext, result: Array<ProjectContext>) {
-		var paths = Array<string>.new(ctx.sources.length);
-		for (i < paths.length) paths[i] = ctx.sources[i].path;
-		var nearestByDir = OrderedStringMap<string>.new(), governingByPath = OrderedStringMap<WorkspaceConfig>.new();
-		for (i < paths.length) {
-			var dir = ProjectFiles.parent(paths[i]);
-			if (!nearestByDir.has(dir)) nearestByDir[dir] = nearest(paths[i]);
-			var nearestPath = nearestByDir[dir], governing: WorkspaceConfig;
-			if (nearestPath != null) {
-				if (!governingByPath.has(nearestPath)) governingByPath[nearestPath] = load(nearestPath);
-				governing = governingByPath[nearestPath];
-			}
-			if (select(paths[i], nearestPath, governing).1 != result[i]) {
-				System.error("WorkspaceProjects", Strings.format1("a reused owner of %s differs from the owner computed again", paths[i]));
-			}
-		}
 	}
 	// Moves the generation, and forgets every owner memo, unless what select()
 	// reads is still what it was when this last looked: the same
@@ -901,11 +892,8 @@ class WorkspaceProjects(store: DocumentStore) {
 		}
 		if (same && n == seenSources.length) return;
 		generation++;
-		for (i < memos.length) {
-			memos[i].owners = null;
-			memos[i].nearest = null;
-		}
-		memos.resize(0);
+		for (i < memoContexts.length) memoContexts[i].ownerMemo = null;
+		memoContexts.clear();
 		var revisions = Array<ProjectRevision>.new(configs.length), diagnostics = Array<Array<ProjectConfigDiagnostic>>.new(configs.length);
 		var counts = Array<int>.new(configs.length), sources = Vector<Array<ProjectSource>>.new();
 		for (i < configs.length) {
