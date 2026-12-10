@@ -45,6 +45,7 @@ def reset(t: Tester) {
 	remove("shared/.virgil-lsp.json");
 	remove("tool/.virgil-lsp.json");
 	remove("app/Extra.v3");
+	remove("shared/Extra.v3");
 	write(t, "shared/sub/Deep.v3", "def x = 1;\n");
 }
 // A workspace on the fixture, with the given folder, or none, and the

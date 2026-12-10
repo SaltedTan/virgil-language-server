@@ -407,7 +407,7 @@ for directory in ["app", "tool", "shared/sub"]:
 )
 for name in ["app/Main.v3", "tool/Tool.v3", "shared/Greeting.v3", "shared/sub/Deep.v3"]:
     (owner_lookup / name).write_text("def x = 1;\n", encoding="utf-8")
-for name in ["shared/.virgil-lsp.json", "tool/.virgil-lsp.json", "app/Extra.v3"]:
+for name in ["shared/.virgil-lsp.json", "tool/.virgil-lsp.json", "app/Extra.v3", "shared/Extra.v3"]:
     (owner_lookup / name).unlink(missing_ok=True)
 # LspSignatureHelpTest writes and changes the sources itself.
 signature_help = root / "signature-help"
