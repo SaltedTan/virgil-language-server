@@ -186,7 +186,7 @@ severity, URI, and edited version.
 | `completion_hit` | Immediately repeat the identical completion at the same position and version. |
 | `syntax_diagnostic` | Full-text `didChange` appending `def benchBroken = ;` to a nonempty `publishDiagnostics` for that version. Only the edited file's parser runs on this path. |
 | `semantic_diagnostic` | Full-text `didChange` appending an unresolved global to its nonempty diagnostic publication, including the 200 ms debounce and the project's automatic analysis. With partial analyses ([ADR-0021](decisions/0021-partial-analysis-snapshots.md)), that analysis collects occurrences for the open query document only. |
-| `references_after_edit` | After the restore, which edits the query document and waits for that edit's automatic analysis, `references` at once, to its decoded reply. With partial analyses, the request waits for one complete analysis; see [Complete snapshots](#complete-snapshots). |
+| `references_after_edit` | After the restore, which edits the query document and waits for that edit's automatic analysis, `references` at once, to its decoded reply. With partial analyses, the request merges the edit's partial snapshot into the last complete one, or waits for one complete analysis on a build that doesn't merge; see [Complete snapshots](#complete-snapshots). |
 
 Before each error edit, an untimed restore sends the original text, awaits a
 successful definition reply, and checks its version. That reply drains the
@@ -277,11 +277,12 @@ predates version 19, a build with partial analyses off, and a project whose
 every file is open, where the automatic analysis selects every file and is
 complete. The scenario runs in every block, after `semantic_diagnostic`, and its
 `latency_ms` is summarized and compared like the other latency scenarios'.
-The [reference baseline](#reference-baseline) table and the
-[resource checks](#resource-checks) don't list it yet. Partial analyses are
-on by default since [#686](https://github.com/SaltedTan/virgil-language-server/pull/686),
-so until the policy lists the scenario, the resource checks warn about its
-unreviewed worker transactions.
+The [reference baseline](#reference-baseline) table doesn't list it. Its
+latency targets are in the [performance budgets](performance-budgets.md#targets).
+The [resource checks](#resource-checks) exclude it: on a build that merges, a
+measured sample has no worker transaction, and the complete analysis that a
+build without merging runs, or a build whose merge is refused, is not
+reviewed there.
 
 ### Error-result regression
 

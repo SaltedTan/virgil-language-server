@@ -56,6 +56,7 @@
     "definition": "No worker transaction.",
     "hover": "No worker transaction.",
     "references": "No worker transaction.",
+    "references_after_edit": "Answered by merging the edit's partial snapshot in the server (ADR-0022); no worker transaction. A build that doesn't merge, or a refused merge, runs one complete analysis here, which these checks don't review.",
     "prepareRename": "No worker transaction.",
     "syntax_diagnostic": "The server's own parse; no worker transaction.",
     "typing_burst": "Cancelled transactions; not in the scheduled options.",

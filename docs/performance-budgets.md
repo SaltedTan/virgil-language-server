@@ -12,7 +12,7 @@ heap, or code changed with the adoption.
 | --- | --- |
 | Adoption | Adopted |
 | Adoption date | 2026-11-03 |
-| Measured baselines | 2026-11-29, with the worker on CPU 14 |
+| Measured baselines | 2026-11-29, with the worker on CPU 14; `references_after_edit` on 2026-12-10 |
 | Authority | The maintainer, per [ADR-0016](decisions/0016-performance-budgets.md) |
 
 ## Evidence
@@ -85,6 +85,28 @@ The [memory soak record in `docs/benchmarks.md`](benchmarks.md#memory-soak)
 was measured at revision `500b9f53` with different server and worker binaries,
 so it does not match this revision, build, and corpus. The soak was rerun
 with the bounded tool above; its results follow.
+
+The `references_after_edit` scenario is newer than these captures. Its
+[baseline](#references_after_edit-budgetsjson-of-2026-12-10) and
+[targets](#targets) come from one more capture, on 2026-12-10 (UTC) on the
+same host, with the same placement and the "Full scenarios" command above,
+under the shared benchmark lock. The executables came from `make bench-build`
+at source revision `244fa177821e75e6383af98bd8538fa205ab6525`
+(`v1.0.0-45-g244fa177821e`), the first revision that answers this scenario
+by merging ([ADR-0022](decisions/0022-merge-partial-results.md)), with the
+same pinned Virgil, heaps, and corpus. Binary SHA-256 hashes: server
+`25b4846ac4be2b82c8abf32e86be63a600de1d8dbcfcd7e4d5ff2e9bf68ca2ec`
+(1,180,016 bytes), worker
+`68d11b414ebae7630685baecf7bcd7d7a31011132a8d366fcc8a715c1bd00560`
+(1,032,504 bytes). The capture passed its correctness checks, the helper
+moved all 126 workers to CPU 14, with at most 0.86 ms of CPU time before a
+move, and no sample was removed. The one-minute load average was 0.8 when it
+started, and the sampler found other processes using 340 ms of CPU 12 and
+40 ms of CPU 14 during its 83 seconds. Only the `references_after_edit` rows
+are taken from this capture: its other rows don't replace the 2026-11-29
+baselines, and each of them met its target. The raw JSON, the build log, the
+load log, and the binary hashes are retained outside the repository in
+`$HOME/.t3/scratch-virgil/budgets-2026-12-10/bench/`.
 
 ## Changes since the 2026-11-03 capture
 
@@ -210,6 +232,20 @@ The Aeneas `completion_hit` p95 value (3.809 ms) is close to its p50 value
 block took 17.0 to 19.4 ms, setting the p95 at 19.107 ms. The 30 ms p95
 target covers that tail ([changes](#changes-since-the-2026-11-03-capture)).
 
+### `references_after_edit`, `budgets.json` of 2026-12-10
+
+From the 2026-12-10 capture ([Evidence](#evidence)), the `summary` rows with
+`metric: latency_ms`. Each of the 90 measured samples, and each of the 36
+warmups, started from a partial snapshot and was answered by one merge for
+the request, with no worker transaction. The Aeneas samples took 4.209 to
+4.976 ms.
+
+| Project | p50 | p95 | p10 | p90 | MAD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| small | 0.092 | 0.127 | 0.084 | 0.124 | 0.009 |
+| util | 0.537 | 0.601 | 0.474 | 0.574 | 0.023 |
+| Aeneas | 4.591 | 4.887 | 4.416 | 4.798 | 0.071 |
+
 ### First semantic diagnostics, `first-semantic.json`
 
 From `first-semantic.json`, the `summary` rows with `metric: latency_ms` for
@@ -331,6 +367,16 @@ does not imply that it would flag a comparison. Thirty measured operations give 
 an SLA; the p10, p90, and MAD columns in [Measured baselines](#measured-baselines)
 record the current spread of each cell.
 
+The `references_after_edit` rows are the exception: the scenario didn't exist
+at the adoption captures, so its Measured columns and its targets, by the
+same margin policy, come from the [2026-12-10
+capture](#references_after_edit-budgetsjson-of-2026-12-10)
+([ADR-0016 amendment](decisions/0016-performance-budgets.md#amendment-2026-12-10)).
+They apply to a build that merges partial analyses
+([ADR-0022](decisions/0022-merge-partial-results.md)); without merging,
+the scenario waits for a complete analysis, about 225 ms on Aeneas
+([measurements](benchmarks.md#merging-partial-analyses-2026-12-07)).
+
 Targets are Linux reference-host values. The macOS/Rosetta cells are
 [unmeasured](#unmeasured-cells), so there is no macOS target.
 
@@ -343,6 +389,7 @@ Targets are Linux reference-host values. The macOS/Rosetta cells are
 | `definition` | 0.055 ms | 0.059 ms | 1 ms | 1 ms | 0.945 ms | 0.941 ms |
 | `hover` | 0.053 ms | 0.064 ms | 1 ms | 1 ms | 0.947 ms | 0.936 ms |
 | `references` | 0.058 ms | 0.064 ms | 1 ms | 1 ms | 0.942 ms | 0.936 ms |
+| `references_after_edit` | 0.092 ms | 0.127 ms | 1 ms | 1 ms | 0.908 ms | 0.873 ms |
 | `prepareRename` | 0.156 ms | 0.172 ms | 1 ms | 1 ms | 0.844 ms | 0.828 ms |
 | `rename` | 0.470 ms | 0.490 ms | 1 ms | 1 ms | 0.530 ms | 0.510 ms |
 | `completion_miss` | 0.708 ms | 0.757 ms | 1 ms | 2 ms | 0.292 ms | 1.243 ms |
@@ -361,6 +408,7 @@ Targets are Linux reference-host values. The macOS/Rosetta cells are
 | `definition` | 0.083 ms | 0.094 ms | 1 ms | 1 ms | 0.917 ms | 0.906 ms |
 | `hover` | 0.080 ms | 0.083 ms | 1 ms | 1 ms | 0.920 ms | 0.917 ms |
 | `references` | 0.114 ms | 0.130 ms | 1 ms | 1 ms | 0.886 ms | 0.870 ms |
+| `references_after_edit` | 0.537 ms | 0.601 ms | 1 ms | 1 ms | 0.463 ms | 0.399 ms |
 | `prepareRename` | 1.318 ms | 1.553 ms | 2 ms | 3 ms | 0.682 ms | 1.447 ms |
 | `rename` | 15.041 ms | 15.701 ms | 20 ms | 25 ms | 4.959 ms | 9.299 ms |
 | `completion_miss` | 7.136 ms | 7.894 ms | 10 ms | 15 ms | 2.864 ms | 7.106 ms |
@@ -379,6 +427,7 @@ Targets are Linux reference-host values. The macOS/Rosetta cells are
 | `definition` | 0.199 ms | 0.214 ms | 1 ms | 1 ms | 0.801 ms | 0.786 ms |
 | `hover` | 0.156 ms | 0.189 ms | 1 ms | 1 ms | 0.844 ms | 0.811 ms |
 | `references` | 0.790 ms | 1.167 ms | 1 ms | 2 ms | 0.210 ms | 0.833 ms |
+| `references_after_edit` | 4.591 ms | 4.887 ms | 6 ms | 8 ms | 1.409 ms | 3.113 ms |
 | `prepareRename` | 11.141 ms | 11.819 ms | 15 ms | 20 ms | 3.859 ms | 8.181 ms |
 | `rename` | 316.391 ms | 323.924 ms | 400 ms | 500 ms | 83.609 ms | 176.076 ms |
 | `completion_miss` | 115.136 ms | 118.729 ms | 175 ms | 250 ms | 59.864 ms | 131.271 ms |
@@ -561,7 +610,7 @@ proposed ([ADR-0016](decisions/0016-performance-budgets.md)).
 
 | Question | Adopted value | Status |
 | --- | --- | --- |
-| Exact numeric rows | The target tables above, at revision `139db84582d7f230bd28e3609d2699a200878fe1` on the i7-14700KF reference host, CPU 12. Amended on 2026-11-29: the client and server on CPU 12 and the worker on CPU 14 ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-11-29)) | Adopted 2026-11-03 |
+| Exact numeric rows | The target tables above, at revision `139db84582d7f230bd28e3609d2699a200878fe1` on the i7-14700KF reference host, CPU 12. Amended on 2026-11-29: the client and server on CPU 12 and the worker on CPU 14 ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-11-29)). Amended on 2026-12-10: the `references_after_edit` rows, at revision `244fa177821e75e6383af98bd8538fa205ab6525` ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-12-10)) | Adopted 2026-11-03 |
 | Platforms | Linux x86-64 only; macOS/Rosetta unmeasured | Adopted 2026-11-03 |
 | Noise and sample policy | 30 measured operations per cell, p50/p95, no trimming; a second run before any failure is declared | Adopted 2026-11-03 |
 | Memory envelope | Server 256 MiB HWM, worker 256 MiB HWM, 512 MiB largest simultaneous total | Adopted 2026-11-03 |
