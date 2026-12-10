@@ -51,11 +51,14 @@ class WorkspaceConfig(path: string) {
 	var rejectedAvailable: int;
 }
 // Shares directory probes for one owners lookup or LspSemanticDiagnostics.schedule call.
-// Answers can predate a disk or overlay change during that instant, and the
-// next instant probes the directories again.
+// A load that advances the workspace generation clears all directory answers.
 class ProjectLookupInstant {
-	def nearestByDir = OrderedStringMap<string>.new();
+	def var nearestByDir = OrderedStringMap<string>.new();
 	var ancestorBytes: int;
+	def clear() {
+		nearestByDir = OrderedStringMap<string>.new();
+		ancestorBytes = 0;
+	}
 }
 // The owner of each of {sources}, as WorkspaceProjects.owners gives them, kept
 // for the context whose sources they are. Owners are a function of each
@@ -820,14 +823,20 @@ class WorkspaceProjects(store: DocumentStore) {
 		var instant = ProjectLookupInstant.new(), result = Array<ProjectContext>.new(paths.length);
 		var governingByPath = OrderedStringMap<WorkspaceConfig>.new();
 		for (i < paths.length) {
-			var nearestPath = nearestIn(instant, ProjectFiles.parent(paths[i])), governing: WorkspaceConfig;
-			if (nearestPath != null) {
-				if (!governingByPath.has(nearestPath)) governingByPath[nearestPath] = load(nearestPath);
-				governing = governingByPath[nearestPath];
-			}
+			var nearestPath = nearestIn(instant, ProjectFiles.parent(paths[i]));
+			var governing = governingForLookup(instant, governingByPath, nearestPath);
 			result[i] = select(paths[i], nearestPath, governing).1;
 		}
 		return result;
+	}
+	private def governingForLookup(instant: ProjectLookupInstant, governingByPath: OrderedStringMap<WorkspaceConfig>, path: string) -> WorkspaceConfig {
+		if (path == null) return null;
+		if (!governingByPath.has(path)) {
+			var before = generation;
+			governingByPath[path] = load(path);
+			if (generation != before) instant.clear();
+		}
+		return governingByPath[path];
 	}
 	// The owners of {ctx}'s sources, which owners() would give for their
 	// paths, sharing directory probes in {instant}. Like owners(), each call
@@ -841,31 +850,23 @@ class WorkspaceProjects(store: DocumentStore) {
 		var reuse = memo != null && memo.sources == sources && memo.generation == generation;
 		if (!reuse) memo = ProjectOwnerMemo.new(sources);
 		var start = generation, dirs = memo.dirs, nearest = Array<string>.new(dirs.length);
-		var governing = Array<WorkspaceConfig>.new(dirs.length), loaded = Array<bool>.new(dirs.length);
 		var governingByPath = OrderedStringMap<WorkspaceConfig>.new();
 		var result = Array<ProjectContext>.new(sources.length);
 		for (i < sources.length) {
 			var d = memo.dirOf[i];
-			if (!loaded[d]) {
-				loaded[d] = true;
-				var path = nearest[d] = nearestIn(instant, dirs[d]);
-				if (path != null) {
-					if (!governingByPath.has(path)) governingByPath[path] = load(path);
-					governing[d] = governingByPath[path];
-				}
-				if (reuse) {
-					var previous = memo.nearest[d];
-					reuse = previous == path || (previous != null && path != null && Strings.equal(previous, path));
-				}
+			var path = nearest[d] = nearestIn(instant, dirs[d]);
+			var governing = governingForLookup(instant, governingByPath, path);
+			if (reuse) {
+				var previous = memo.nearest[d];
+				reuse = generation == start && (previous == path || (previous != null && path != null && Strings.equal(previous, path)));
 			}
-			if (reuse && generation == start) {
+			if (reuse) {
 				result[i] = memo.owners[i];
-				if (verifyReuse && select(sources[i].path, nearest[d], governing[d]).1 != result[i]) {
+				if (verifyReuse && select(sources[i].path, path, governing).1 != result[i]) {
 					System.error("WorkspaceProjects", Strings.format1("a reused owner of %s differs from the owner computed again", sources[i].path));
 				}
 			} else {
-				reuse = false;
-				result[i] = select(sources[i].path, nearest[d], governing[d]).1;
+				result[i] = select(sources[i].path, path, governing).1;
 			}
 		}
 		if (!reuse && generation == start && ctx.config.current) {

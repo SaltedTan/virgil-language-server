@@ -13,6 +13,7 @@ def X = [
 	T("WorkspaceProjects:owner_config_text_changed", test_owner_config_text_changed),
 	T("WorkspaceProjects:owner_config_created_nearer", test_owner_config_created_nearer),
 	T("WorkspaceProjects:owner_config_deleted", test_owner_config_deleted),
+	T("WorkspaceProjects:owner_config_pruned_during_lookup", test_owner_config_pruned_during_lookup),
 	T("WorkspaceProjects:owner_config_overlay", test_owner_config_overlay),
 	T("WorkspaceProjects:owner_reexpand", test_owner_reexpand),
 	T("WorkspaceProjects:owner_retired_context", test_owner_retired_context),
@@ -208,6 +209,26 @@ def test_owner_config_deleted(t: Tester) {
 	check(t, w, app, [("app/Main.v3", "-"), ("shared/Greeting.v3", "nested"), ("shared/sub/Deep.v3", "nested")]);
 	write(t, ".virgil-lsp.json", OUTER);
 	remove("shared/.virgil-lsp.json");
+}
+def test_owner_config_pruned_during_lookup(t: Tester) {
+	var marker = path("shared/.virgil-lsp.json");
+	var paths = [path("shared/Greeting.v3"), path("app/Main.v3"), path("shared/sub/Deep.v3"), path("shared/Extra.v3")];
+	var expected = [("shared/Greeting.v3", "-"), ("app/Main.v3", "app"), ("shared/sub/Deep.v3", "app"), ("shared/Extra.v3", "app")];
+	for (memoized in [true, false]) {
+		var w = plainWorkspace(t);
+		write(t, "shared/Extra.v3", "def extra = 1;\n");
+		write(t, ".virgil-lsp.json", "{\"version\":1,\"projects\":[{\"name\":\"app\",\"sources\":[\"shared/Greeting.v3\",\"app/Main.v3\",\"shared/sub/Deep.v3\",\"shared/Extra.v3\"]}]}");
+		write(t, "shared/.virgil-lsp.json", "{");
+		var app = context(t, w, "app"), nested = w.load(marker), revision = nested.revision;
+		nested.published = null;
+		w.onConfig = fun (c: WorkspaceConfig) {
+			if (c.revision == revision) t.asserti(0, HostOs.unlink(marker));
+		};
+		var owners = if(memoized, w.sourceOwners(app, ProjectLookupInstant.new()), w.owners(paths));
+		assertExpectedOwners(t, app, owners, expected);
+		t.assertz(false, revision.current);
+		remove("shared/Extra.v3");
+	}
 }
 // A project file opened as a document, edited, and closed again; and one
 // that exists only as a document, nearer to a source.
