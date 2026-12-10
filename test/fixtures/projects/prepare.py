@@ -395,6 +395,20 @@ partial_analysis.mkdir(exist_ok=True)
     '{"version":1,"projects":[{"name":"p","sources":["A.v3","B.v3","C.v3"]}]}',
     encoding="utf-8",
 )
+# The WorkspaceProjects:owner_* tests change, create, and delete project
+# files and sources here, and reset them first, as this does.
+owner_lookup = root / "owner-lookup"
+for directory in ["app", "tool", "shared/sub"]:
+    (owner_lookup / directory).mkdir(parents=True, exist_ok=True)
+(owner_lookup / ".virgil-lsp.json").write_text(
+    '{"version":1,"projects":[{"name":"app","sources":["app/*.v3","shared/*.v3","shared/sub/*.v3"]},'
+    '{"name":"tool","sources":["tool/*.v3"],"dependencies":["shared/*.v3"]}]}',
+    encoding="utf-8",
+)
+for name in ["app/Main.v3", "tool/Tool.v3", "shared/Greeting.v3", "shared/sub/Deep.v3"]:
+    (owner_lookup / name).write_text("def x = 1;\n", encoding="utf-8")
+for name in ["shared/.virgil-lsp.json", "tool/.virgil-lsp.json", "app/Extra.v3"]:
+    (owner_lookup / name).unlink(missing_ok=True)
 # LspSignatureHelpTest writes and changes the sources itself.
 signature_help = root / "signature-help"
 signature_help.mkdir(exist_ok=True)

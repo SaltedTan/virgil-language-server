@@ -156,10 +156,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		if (closed) return;
 		var selected = Vector<ProjectContext>.new();
 		for (ctx in contexts) selected.put(ctx);
+		// One instant: each directory is probed once for all the contexts.
+		var instant = ProjectLookupInstant.new();
 		for (i = 0; i < selected.length; i++) {
-			var paths = Array<string>.new(selected[i].sources.length);
-			for (j < paths.length) paths[j] = selected[i].sources[j].path;
-			for (owner in projects.owners(paths)) {
+			for (owner in projects.sourceOwners(selected[i], instant)) {
 				if (owner == null) continue;
 				var included = false;
 				for (j < selected.length) included = included || selected[j] == owner;

@@ -665,7 +665,7 @@ A workspace chooses its file names and a client its URIs, so the server and the 
 | `LspDiagnosticLists` lists | canonical URIs | each publication |
 | `LspParserDiagnostics` last parses | canonical URIs | each diagnostic parse, signature-help parse check, and fallback capture of an open document |
 | `LspSemanticDiagnostics.publish` index and kept URIs | analyzed paths and URIs | each semantic publication |
-| `WorkspaceProjects.owners` | directories and project files | each semantic publication and reparse |
+| `WorkspaceProjects.owners` and `sourceOwners`, `ProjectLookupInstant`, and `ProjectOwnerMemo` | directories and project files | each semantic publication, reparse, and scheduling |
 | `LspDevelopmentAnalysis` distinct URIs | canonical URIs | each development request |
 | `AnalysisSourceCoordinates` tokens, `AnalysisSourceMaps` sources and replay maps | source paths | each analysis, in the worker |
 | `ProgramAnalysis` files and a scope query's syntax indexes | source paths | each analysis, in the worker |

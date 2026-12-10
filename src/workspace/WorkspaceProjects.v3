@@ -32,6 +32,8 @@ class ProjectContext(config: ProjectRevision, definition: ProjectDefinition) {
 	// (LspSemanticTiming.IDLE_COMPLETION_MS).
 	var scheduledMs: int;
 	var lastUsed: long;
+	// The owners of {sources}, kept between lookups (WorkspaceProjects.sourceOwners).
+	var ownerMemo: ProjectOwnerMemo;
 	def contains(path: string, memberOnly: bool) -> bool {
 		for (s in sources) { if (Strings.equal(path, s.path) && (!memberOnly || s.member)) return true; }
 		return false;
@@ -51,10 +53,39 @@ class WorkspaceConfig(path: string) {
 // The file-system answers of one instant's owner lookups: the nearest project
 // file of each directory probed, or null for none, so that lookups made
 // together probe each directory once. Its answers go stale as soon as the
-// disk or an overlay changes, so it lives only for one lookup and is
-// never kept.
+// disk or an overlay changes, so it lives only for one lookup, or one
+// LspSemanticDiagnostics.schedule call, and is never kept.
 class ProjectLookupInstant {
 	def nearestByDir = OrderedStringMap<string>.new();
+}
+// The owner of each of {sources}, as WorkspaceProjects.owners gives them, kept
+// for the context whose sources they are. Owners are a function of each
+// source's path, its nearest project file, and the loaded configurations'
+// contexts, sources, and diagnostics. So {owners} stays valid while {sources}
+// is the context's list, the nearest project file of each directory is still
+// {nearest}, and WorkspaceProjects.generation is still {generation}; see
+// WorkspaceProjects.checkState for what moves that counter.
+class ProjectOwnerMemo {
+	def sources: Array<ProjectSource>;
+	// The distinct directories of {sources}, in their first source's order,
+	// and the index into them of each source's directory.
+	var dirs: Array<string>;
+	var dirOf: Array<int>;
+	var generation: int;
+	var nearest: Array<string>;
+	// The owners, or null until a lookup computes them without a
+	// configuration changing meanwhile.
+	var owners: Array<ProjectContext>;
+	new(sources) {
+		dirOf = Array<int>.new(sources.length);
+		var index = OrderedStringMap<int>.new(), found = Vector<string>.new();
+		for (i < sources.length) {
+			var dir = ProjectFiles.parent(sources[i].path);
+			if (!index.has(dir)) { index[dir] = found.length; found.put(dir); }
+			dirOf[i] = index[dir];
+		}
+		dirs = found.extract();
+	}
 }
 class DocumentProjects(configPath: string, contexts: Array<ProjectContext>, active: ProjectContext) {
 	// The language options for parsing the document on its own: its active
@@ -84,6 +115,12 @@ class WorkspaceProjects(store: DocumentStore) {
 	// dependency that a context's list still holds from the old root.
 	var virgilRoot: string;
 	var ownershipSteps = MAX_OWNERSHIP_STEPS;
+	// Tests set it: sourceOwners then also computes every owner list that it
+	// reuses from scratch, as owners() did before the reuse, and stops the
+	// process if the two differ.
+	var verifyReuse = false;
+	// The paths whose contexts select() has found and ranked, for tests.
+	def var selections: long;
 	var warn: string -> void;
 	var info: string -> void;
 	var onConfig: WorkspaceConfig -> void;
@@ -102,6 +139,17 @@ class WorkspaceProjects(store: DocumentStore) {
 	private var scanWarned: bool;
 	private var scanRoot: string;	// the workspace folder being scanned, if any
 	private var singleFileWarned: bool;
+	// What select() read when checkState last looked: each configuration's
+	// revision and diagnostics array and its number of contexts, and each
+	// context's sources array. Revisions stand for the configurations and
+	// their contexts, so that no retired context is kept alive here.
+	private var generation: int;
+	private var seenRevisions: Array<ProjectRevision> = [];
+	private var seenDiagnostics: Array<Array<ProjectConfigDiagnostic>> = [];
+	private var seenContexts: Array<int> = [];
+	private var seenSources: Array<Array<ProjectSource>> = [];
+	// The owner memos computed since the generation last moved.
+	private var memos = Vector<ProjectOwnerMemo>.new();
 
 	// Called with initialize's params once they are known to be an object. Any
 	// member may be missing, and a missing one reads as the default JsonValue,
@@ -428,11 +476,13 @@ class WorkspaceProjects(store: DocumentStore) {
 			}
 			configs = live;
 		}
-		if (!discovered) return;
-		for (i < fresh.length) {
-			scanEntries = 0;
-			scan(fresh[i]);
+		if (discovered) {
+			for (i < fresh.length) {
+				scanEntries = 0;
+				scan(fresh[i]);
+			}
 		}
+		checkState();
 	}
 	// The deepest workspace folder containing {path}, or null.
 	private def folderOf(path: string) -> string {
@@ -466,8 +516,14 @@ class WorkspaceProjects(store: DocumentStore) {
 		}
 		for (i < configs.length) update(configs[i], preflight);
 		for (i < configs.length) { if (configs[i].capacityRejected) update(configs[i], false); }
+		checkState();
 	}
 	def load(path: string) -> WorkspaceConfig {
+		var c = loadConfig(path);
+		checkState();
+		return c;
+	}
+	private def loadConfig(path: string) -> WorkspaceConfig {
 		pruneDeleted();
 		for (i < configs.length) {
 			if (Strings.equal(configs[i].path, path)) { update(configs[i], false); return configs[i]; }
@@ -748,8 +804,125 @@ class WorkspaceProjects(store: DocumentStore) {
 		}
 		return result;
 	}
+	// The owners of {ctx}'s sources, which owners() would give for their
+	// paths, probing each directory once in {instant}. Like owners(), each
+	// call probes the sources' directories and loads each nearest project
+	// file again, so it notices every change that owners() notices; only the
+	// ranking is reused from ctx.ownerMemo while that is valid. A load that
+	// changes a configuration ends the reuse from that source on, as the
+	// loads interleaved with owners()'s ranking would.
+	def sourceOwners(ctx: ProjectContext, instant: ProjectLookupInstant) -> Array<ProjectContext> {
+		var sources = ctx.sources, memo = ctx.ownerMemo;
+		if (memo == null || memo.sources != sources) ctx.ownerMemo = memo = ProjectOwnerMemo.new(sources);
+		checkState();
+		var start = generation, dirs = memo.dirs, nearest = Array<string>.new(dirs.length);
+		for (d < dirs.length) nearest[d] = nearestIn(instant, dirs[d]);
+		var reuse = memo.owners != null && memo.generation == start && sameNearest(memo.nearest, nearest);
+		var governing = Array<WorkspaceConfig>.new(dirs.length), loaded = Array<bool>.new(dirs.length);
+		var governingByPath = OrderedStringMap<WorkspaceConfig>.new();
+		var result = Array<ProjectContext>.new(sources.length), reused = false;
+		for (i < sources.length) {
+			var d = memo.dirOf[i];
+			if (!loaded[d]) {
+				loaded[d] = true;
+				var path = nearest[d];
+				if (path != null) {
+					if (!governingByPath.has(path)) governingByPath[path] = load(path);
+					governing[d] = governingByPath[path];
+				}
+			}
+			if (reuse && generation == start) {
+				result[i] = memo.owners[i];
+				reused = true;
+			} else {
+				result[i] = select(sources[i].path, nearest[d], governing[d]).1;
+			}
+		}
+		// A reuse that a changed configuration cut short gave the earlier
+		// sources their owners before the change, which a check now can't.
+		if (reused && verifyReuse && generation == start) verify(ctx, result);
+		if (!reused && generation == start) {
+			if (memo.owners == null) memos.put(memo);
+			memo.generation = start;
+			memo.nearest = nearest;
+			memo.owners = Arrays.dup(result);
+		}
+		return result;
+	}
+	private def sameNearest(a: Array<string>, b: Array<string>) -> bool {
+		for (i < a.length) {
+			if (a[i] == b[i]) continue;
+			if (a[i] == null || b[i] == null || !Strings.equal(a[i], b[i])) return false;
+		}
+		return true;
+	}
+	// Compares {result}, which sourceOwners reused at least in part, with
+	// owners as computed without any reuse or shared probes.
+	private def verify(ctx: ProjectContext, result: Array<ProjectContext>) {
+		var paths = Array<string>.new(ctx.sources.length);
+		for (i < paths.length) paths[i] = ctx.sources[i].path;
+		var nearestByDir = OrderedStringMap<string>.new(), governingByPath = OrderedStringMap<WorkspaceConfig>.new();
+		for (i < paths.length) {
+			var dir = ProjectFiles.parent(paths[i]);
+			if (!nearestByDir.has(dir)) nearestByDir[dir] = nearest(paths[i]);
+			var nearestPath = nearestByDir[dir], governing: WorkspaceConfig;
+			if (nearestPath != null) {
+				if (!governingByPath.has(nearestPath)) governingByPath[nearestPath] = load(nearestPath);
+				governing = governingByPath[nearestPath];
+			}
+			if (select(paths[i], nearestPath, governing).1 != result[i]) {
+				System.error("WorkspaceProjects", Strings.format1("a reused owner of %s differs from the owner computed again", paths[i]));
+			}
+		}
+	}
+	// Moves the generation, and forgets every owner memo, unless what select()
+	// reads is still what it was when this last looked: the same
+	// configurations, in the same order, with the same revision, diagnostics
+	// array, and number of contexts, each of which has the same sources
+	// array. Every change select() could see replaces one of these objects:
+	// update() and forget() replace a configuration's contexts only with a new
+	// revision, and its diagnostics only with a new array; expansion and
+	// preflight replace a context's sources with a new array; and none of
+	// these arrays, nor a ProjectSource, is ever written in place. So no
+	// change can leave a memo valid; at worst one moves the generation
+	// without changing an answer. sourceOwners calls this before it reuses a
+	// memo and after each load; the other entry points that change
+	// configurations call it only to release stale memos at once.
+	private def checkState() {
+		var same = configs.length == seenRevisions.length, n = 0;
+		for (i < configs.length) {
+			if (!same) break;
+			var c = configs[i];
+			same = c.revision == seenRevisions[i] && c.diagnostics == seenDiagnostics[i] && c.contexts.length == seenContexts[i];
+			for (ctx in c.contexts) {
+				same = same && n < seenSources.length && ctx.sources == seenSources[n];
+				n++;
+			}
+		}
+		if (same && n == seenSources.length) return;
+		generation++;
+		for (i < memos.length) {
+			memos[i].owners = null;
+			memos[i].nearest = null;
+		}
+		memos.resize(0);
+		var revisions = Array<ProjectRevision>.new(configs.length), diagnostics = Array<Array<ProjectConfigDiagnostic>>.new(configs.length);
+		var counts = Array<int>.new(configs.length), sources = Vector<Array<ProjectSource>>.new();
+		for (i < configs.length) {
+			var c = configs[i];
+			revisions[i] = c.revision;
+			diagnostics[i] = c.diagnostics;
+			counts[i] = c.contexts.length;
+			for (ctx in c.contexts) sources.put(ctx.sources);
+		}
+		seenRevisions = revisions;
+		seenDiagnostics = diagnostics;
+		seenContexts = counts;
+		seenSources = sources.extract();
+	}
 	// Contexts containing {path} in deterministic order, and the active one.
 	private def select(path: string, nearestPath: string, governing: WorkspaceConfig) -> (Array<ProjectContext>, ProjectContext) {
+		selections++;
 		var disabled = nearestPath != null && (governing == null || governing.diagnostics.length > 0 || governing.contexts.length == 0);
 		var contexts = Vector<ProjectContext>.new(), active: ProjectContext;
 		if (path != null && !disabled) {
