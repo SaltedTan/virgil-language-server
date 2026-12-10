@@ -14,6 +14,15 @@ class LspAnalysisInputs(versions: Array<AnalysisDocumentVersion>, var snapshotBy
 	// at most LspCurrentRepair.MAX_PLACES texts with a "}" inserted.
 	def PARSES_PER_FILE = 3;
 	var sources: Array<AnalysisSource>;
+	// Adds the charge of the bytes sent for each open document, which an
+	// automatic analysis's snapshot keeps when merging is on
+	// (AnalysisSnapshot.recordSentTexts), to {snapshotBytes}, so that
+	// admission reserves it. Call after substitution, which sets those bytes.
+	def reserveSentTexts() {
+		for (i < sources.length) {
+			if (versions[i].identity != null) snapshotBytes += 64L + sources[i].input.length;
+		}
+	}
 	// One capture, one analysis: reuse the current overlay's existing parse
 	// outcome to decide fallback before submitting any worker request. A
 	// broken file that fallback cannot substitute gets current-text repair

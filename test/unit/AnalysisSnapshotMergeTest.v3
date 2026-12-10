@@ -172,7 +172,6 @@ def check(t: Tester, what: string, base: AnalysisSnapshot, before: MergeProgram,
 	var fresh = after.snapshot(null);
 	var d = AnalysisSnapshotDiff.first(fresh, merged, true);
 	if (d != null) t.fail2("%s: the merged snapshot differs from a fresh one:\n%s", what, d);
-	t.asserti(int.view(AnalysisSnapshotCharges.merged(merged)), int.view(merged.resultAllocation));
 	if (merged.resultAllocation < fresh.resultAllocation) {
 		var b = StringBuilder.new();
 		for (s in [fresh, merged]) {

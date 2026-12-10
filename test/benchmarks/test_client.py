@@ -1012,7 +1012,16 @@ class SummaryTest(unittest.TestCase):
         # After a complete snapshot, which a build before selections always has: no transaction.
         result, _ = capture(True, "")
         self.assertEqual([row["metric"] for row in result["summary"]], ["latency_ms"])
+        # A build that merges (ADR-0022): one merge for the request, and no transaction.
+        merge = "BENCH server 7 merge_us 4000\nBENCH server 7 merged 2\nBENCH server 7 merged_bytes 1\n"
+        result, stderr = capture(False, merge)
+        self.assertIn("references_after_edit: median 5.000 ms", stderr)
         for complete_before, trace, problem in (
+                (False, merge + analysis(), "unexpected worker transaction beside a merge"),
+                (False, merge.replace("merged 2", "merged 1"), "not one merge for the request"),
+                (False, merge + merge, "not one merge for the request"),
+                (False, merge + "BENCH server 7 snapshot_bytes 1\nBENCH server 7 snapshot_complete 1\n",
+                 "unexpected analysis beside a merge"),
                 (True, analysis(), "unexpected analysis"),
                 (False, "", "missing/duplicate transaction probes"),
                 (False, analysis() + analysis(), "missing/duplicate transaction probes"),

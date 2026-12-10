@@ -1522,10 +1522,16 @@ def PARTIAL_C = "component Extra {\n\tdef more() -> int { return Make.unit() + 2
 def PARTIAL_C_ERROR = "component Extra {\n\tdef more() -> int { return missing; }\n}\n";
 // A scheduler with no server, whose tests schedule its context and wait for
 // its analyses themselves.
+// The worker that a new PartialScheduler starts, if a test sets one, such as
+// the test-only stalling build; otherwise the real worker.
+component PartialSchedulerWorker {
+	var path: string;
+}
 class PartialScheduler {
 	def store = DocumentStore.new(null, DocumentLimits.MAX_BYTES);
 	def projects = WorkspaceProjects.new(store);
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
+	def supervisor = AnalysisSupervisor.new(if(PartialSchedulerWorker.path != null, PartialSchedulerWorker.path, WorkerProcesses.defaultPath()),
+		AnalysisWorkerLimits.new());
 	def messages = Vector<HashMap<string, JsonValue>>.new();
 	var semantic: LspSemanticDiagnostics;
 	var requests: LspSnapshotRequests;

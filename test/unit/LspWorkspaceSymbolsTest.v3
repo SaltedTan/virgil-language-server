@@ -566,13 +566,14 @@ def test_context_order(t: Tester) {
 		got[i] = if(Strings.startsWith(uri, prefix), Arrays.range(uri, prefix.length, uri.length), uri);
 	}
 	expectSymbols(t, [".virgil-lsp.json", ".virgil-lsp.json", "a/.virgil-lsp.json", "z/.virgil-lsp.json"], got);
-	// Both configurations work, whichever was loaded first. The configuration
-	// change analyzed the root projects again, leaving out their closed files,
-	// so the first request waits for complete analyses.
+	// Both configurations work, whichever was loaded first. Opening the files
+	// as they are on disk analyzes the complete snapshots' own inputs, which
+	// the request merges into them at once (ADR-0022), so it waits for
+	// nothing.
 	s.open("z/Zed.v3", 1, "component Zed {\n\tdef zed = 1;\n}\n");
 	s.open("a/Ann.v3", 1, "component Ann {\n\tdef ann = 1;\n}\n");
 	s.settle();
-	expectSymbols(t, ["Ann 3 a/Ann.v3 0:10-0:13", "ann 8 a/Ann.v3 1:5-1:8"], s.symbolsAfterWait(t, "Ann"));
+	expectSymbols(t, ["Ann 3 a/Ann.v3 0:10-0:13", "ann 8 a/Ann.v3 1:5-1:8"], s.symbols(t, "Ann"));
 	expectSymbols(t, ["Zed 3 z/Zed.v3 0:10-0:13", "zed 8 z/Zed.v3 1:5-1:8"], s.symbols(t, "Zed"));
 	s.server.close();
 	s.remove(t, "a/Ann.v3");

@@ -235,6 +235,8 @@ The [analysis snapshot freshness policy](architecture.md#analysis-snapshots-part
 
 `--stdio` accepts the same unstable `--worker-timeout-ms=<n>` and `--worker-max-analyses=<n>` policy overrides as the CLI `analyze` command. They also apply to automatic analyses. See the [restart policy](decisions/0004-analysis-worker-process.md#restart-policy) for the defaults and [semantic diagnostics](architecture.md#semantic-diagnostics) for automatic scheduling triggers.
 
+`--stdio` also accepts the unstable `--merge-check`: after each merge of a partial snapshot into its context's base ([ADR-0022](decisions/0022-merge-partial-results.md)), it captures the sources again and analyzes them completely, as a job that installs nothing, and logs `merge check:` with any difference from the merged snapshot to standard error. It adds a complete analysis for each merge, which has none of its own, so it is for checking a session, not for daily use.
+
 `--stdio` also accepts the unstable `--idle-completion-ms=<n>`, which sets the [idle completion](architecture.md#semantic-diagnostics) period, 1,000 ms by default, to a decimal value of at most nine digits; 0 turns idle completion off. Protocol tests that read snapshot generations or send `virgil-lsp/analyze`, which is refused while an idle completion runs, use 0 on projects with closed sources, so that a complete analysis can't start in a pause between their messages. The unit tests' in-process servers and schedulers turn it off the same way (`LspServer.idleCompletion(0)`), except in the tests of idle completion.
 
 ## Tests

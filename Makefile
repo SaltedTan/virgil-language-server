@@ -92,6 +92,10 @@ BENCH ?= 0
 # PARSE_REUSE=0 turns off lean parsing of unchanged files (AnalysisParseReuse),
 # which is on by default, also for a separate build directory only.
 PARSE_REUSE ?= 1
+# MERGE=0 builds a server that never merges a partial analysis into a complete
+# snapshot (AnalysisSnapshotMerge, ADR-0022), for A/B benchmarks, also for a
+# separate build directory only.
+MERGE ?= 1
 comma := ,
 ifeq ($(BENCH),1)
 BENCH_FIELDS = BenchProbe.enabled=true,GcStats.enabled=true
@@ -100,6 +104,11 @@ PARSE_FIELDS :=
 ifeq ($(PARSE_REUSE),0)
 PARSE_FIELDS := AnalysisParseReuse.DEFAULT=false
 BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))$(PARSE_FIELDS)
+endif
+MERGE_FIELDS :=
+ifeq ($(MERGE),0)
+MERGE_FIELDS := AnalysisSnapshotMerge.DEFAULT=false
+BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))$(MERGE_FIELDS)
 endif
 ifneq ($(BENCH_FIELDS),)
 BENCH_FLAGS = -redef-field=$(BENCH_FIELDS)

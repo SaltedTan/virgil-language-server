@@ -143,10 +143,41 @@ class LspSnapshotWaiters(owner: LspSnapshotRequests) {
 	// that a partial analysis would not analyze completely, or null
 	// (LspSemanticDiagnostics.completes).
 	var failure: string;
+	// Waiters that the scheduler moved behind these, as an analysis keeps one
+	// listener: notified after these, with their failure
+	// (LspSemanticDiagnostics.completeAfterRefusal).
+	var next: LspSnapshotWaiters;
 	// Called once the analysis completes, fails, or is dropped.
 	def analyzed() {
 		fired = true;
 		owner.answer(this);
+		var n = next;
+		next = null;
+		if (n == null) return;
+		n.failure = failure;
+		n.analyzed();
+	}
+	// Answers now, from the snapshots held now, the requests of these and of
+	// the waiters behind them that need no complete snapshot and are not
+	// searches, as when a partial analysis they waited for arrives. The rest
+	// wait on, and the answered ones are skipped when these are notified.
+	def answerPartial() {
+		var w = this;
+		while (w != null) {
+			owner.answerSome(w, true);
+			w = w.next;
+		}
+	}
+	// Puts {other}, with any waiters behind it, behind these and those
+	// already behind them, unless it is one of them.
+	def append(other: LspSnapshotWaiters) {
+		var w = this;
+		while (true) {
+			if (w == other) return;
+			if (w.next == null) break;
+			w = w.next;
+		}
+		w.next = other;
 	}
 }
 
@@ -456,10 +487,16 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		var rest = Vector<LspSnapshotWaiters>.new();
 		for (i < batches.length) { if (batches[i] != waiters) rest.put(batches[i]); }
 		batches = rest;
+		answerSome(waiters, false);
+	}
+	// Answers the requests of {waiters} as {answer} does, only those that need
+	// no complete snapshot and are not searches if {partial}, and leaves
+	// {waiters} among those whose analysis has not ended.
+	def answerSome(waiters: LspSnapshotWaiters, partial: bool) {
 		var active = Strings.newMap<ProjectContext>(), requests = waiters.requests;
 		for (i < requests.length) {
 			var r = requests[i];
-			if (r.answered) continue;
+			if (r.answered || (partial && (r.needsComplete || r.search != null))) continue;
 			if (r.search != null) {
 				if (--r.pending == 0) finish(r, r.search());
 				continue;
