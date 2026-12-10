@@ -29,9 +29,9 @@ component AnalysisSharedParse {
 	var verify = VERIFY;
 	// The longest text whose parse is held. A held parse keeps about 21 bytes
 	// live for each byte of its text (2.25 MB for a 106 KB document), so
-	// this bounds it near 2.7 MB; a longer text is parsed as before the
+	// this bounds it near 5.4 MB; a longer text is parsed as before the
 	// sharing, without a syntax index, and nothing is held. Tests lower it.
-	def MAX_TEXT_BYTES = 128 * 1024;
+	def MAX_TEXT_BYTES = 256 * 1024;
 	var maxTextBytes = MAX_TEXT_BYTES;
 	// The parses that parseDocument and the three consumers ran, and the
 	// answers that reused one, for tests. Verification's parses are not
