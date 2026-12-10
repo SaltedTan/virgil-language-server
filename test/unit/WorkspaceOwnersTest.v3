@@ -9,6 +9,7 @@
 def T = UnitShards.register;
 def X = [
 	T("WorkspaceProjects:owner_reuse_unchanged", test_owner_reuse_unchanged),
+	T("WorkspaceProjects:owner_probe_budget", test_owner_probe_budget),
 	T("WorkspaceProjects:owner_config_text_changed", test_owner_config_text_changed),
 	T("WorkspaceProjects:owner_config_created_nearer", test_owner_config_created_nearer),
 	T("WorkspaceProjects:owner_config_deleted", test_owner_config_deleted),
@@ -76,21 +77,25 @@ def check(t: Tester, w: WorkspaceProjects, ctx: ProjectContext, expected: Array<
 	var paths = Array<string>.new(ctx.sources.length);
 	for (i < paths.length) paths[i] = ctx.sources[i].path;
 	var fresh = w.owners(paths);
-	t.asserti(paths.length, owners.length);
+	assertExpectedOwners(t, ctx, owners, expected);
 	if (owners.length != paths.length) return owners;
 	for (i < paths.length) {
 		if (owners[i] != fresh[i]) t.fail3("%s: reused owner %s, owners() says %s", paths[i], ownerName(owners[i]), ownerName(fresh[i]));
 	}
+	return owners;
+}
+def assertExpectedOwners(t: Tester, ctx: ProjectContext, owners: Array<ProjectContext>, expected: Array<(string, string)>) {
+	t.asserti(ctx.sources.length, owners.length);
+	if (owners.length != ctx.sources.length) return;
 	for (e in expected) {
 		var found = false;
-		for (i < paths.length) {
-			if (!Strings.equal(paths[i], path(e.0))) continue;
+		for (i < ctx.sources.length) {
+			if (!Strings.equal(ctx.sources[i].path, path(e.0))) continue;
 			found = true;
 			if (!Strings.equal(ownerName(owners[i]), e.1)) t.fail3("%s: owner %s, expected %s", e.0, ownerName(owners[i]), e.1);
 		}
 		if (!found) t.fail2("%s is not a source of %s", e.0, ctx.definition.name);
 	}
-	return owners;
 }
 def SHARED_TO_APP = [("app/Main.v3", "app"), ("shared/Greeting.v3", "app"), ("shared/sub/Deep.v3", "app")];
 
@@ -98,8 +103,9 @@ def SHARED_TO_APP = [("app/Main.v3", "app"), ("shared/Greeting.v3", "app"), ("sh
 // ranking any path again, while still loading the project file.
 def test_owner_reuse_unchanged(t: Tester) {
 	var w = plainWorkspace(t), app = context(t, w, "app"), tool = context(t, w, "tool");
+	var toolExpected = [("tool/Tool.v3", "tool"), ("shared/Greeting.v3", "app")];
 	check(t, w, app, SHARED_TO_APP);
-	check(t, w, tool, [("tool/Tool.v3", "tool"), ("shared/Greeting.v3", "app")]);
+	check(t, w, tool, toolExpected);
 	// The differential check ranks every reused path again.
 	w.verifyReuse = false;
 	var before = w.selections;
@@ -108,15 +114,33 @@ def test_owner_reuse_unchanged(t: Tester) {
 	var instant = ProjectLookupInstant.new();
 	var second = w.sourceOwners(app, instant), third = w.sourceOwners(tool, instant);
 	t.assertl(before, w.selections);
-	t.asserti(first.length, second.length);
-	for (i < first.length) t.assert(first[i] == second[i], "same owner");
+	assertExpectedOwners(t, app, first, SHARED_TO_APP);
+	assertExpectedOwners(t, app, second, SHARED_TO_APP);
+	assertExpectedOwners(t, tool, third, toolExpected);
 	t.assert(first != second, "each lookup returns its own array");
-	t.asserti(tool.sources.length, third.length);
 	// The project file is still read: a changed one is noticed at once.
 	write(t, ".virgil-lsp.json", "{");
 	var broken = w.sourceOwners(app, ProjectLookupInstant.new());
 	for (owner in broken) t.assert(owner == null, "an invalid project file owns nothing");
 	t.assert(w.selections > before, "ranked again after the change");
+}
+def test_owner_probe_budget(t: Tester) {
+	var w = plainWorkspace(t);
+	write(t, "shared/.virgil-lsp.json", NESTED);
+	var app = context(t, w, "app");
+	w.load(path("shared/.virgil-lsp.json"));
+	var paths = Array<string>.new(app.sources.length);
+	for (i < paths.length) paths[i] = app.sources[i].path;
+	var expected = [("app/Main.v3", "app"), ("shared/Greeting.v3", "nested"), ("shared/sub/Deep.v3", "nested")];
+	for (limit in [(w.lookupDirectoryBudget, 4), (path("app").length, 1), (0, 0)]) {
+		w.lookupDirectoryBudget = limit.0;
+		var instant = ProjectLookupInstant.new();
+		assertExpectedOwners(t, app, w.sourceOwners(app, instant), expected);
+		assertExpectedOwners(t, app, w.owners(paths), expected);
+		t.asserti(limit.1, instant.nearestByDir.length);
+		t.assert(instant.directoryBytes <= limit.0, "directory keys fit in the byte budget");
+	}
+	remove("shared/.virgil-lsp.json");
 }
 // A project file's text changed on disk between two lookups.
 def test_owner_config_text_changed(t: Tester) {
@@ -247,13 +271,19 @@ def test_owner_retired_context(t: Tester) {
 // URI order, when the folder hides both.
 def test_owner_folder_changes(t: Tester) {
 	var sub = path("shared/sub");
+	var afterRemoval = [("shared/sub/Deep.v3", "nested"), ("shared/Greeting.v3", "nested")];
 	var w = workspace(t, DocumentStore.new(null, DocumentLimits.MAX_BYTES), sub);
 	write(t, "shared/.virgil-lsp.json", NESTED);
 	w.load(path("shared/.virgil-lsp.json"));
 	var app = context(t, w, "app");
 	check(t, w, app, [("shared/sub/Deep.v3", "app"), ("shared/Greeting.v3", "nested")]);
 	w.changeFolders([], [ProjectFiles.uri(sub)]);
-	check(t, w, app, [("shared/sub/Deep.v3", "nested"), ("shared/Greeting.v3", "nested")]);
+	check(t, w, app, afterRemoval);
+	w.verifyReuse = false;
+	var before = w.selections;
+	assertExpectedOwners(t, app, w.sourceOwners(app, ProjectLookupInstant.new()), afterRemoval);
+	t.assertl(before, w.selections);
+	w.verifyReuse = true;
 	w.changeFolders([ProjectFiles.uri(sub)], []);
 	check(t, w, app, [("shared/sub/Deep.v3", "app"), ("shared/Greeting.v3", "nested")]);
 	remove("shared/.virgil-lsp.json");

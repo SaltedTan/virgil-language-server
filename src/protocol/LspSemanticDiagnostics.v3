@@ -156,7 +156,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		if (closed) return;
 		var selected = Vector<ProjectContext>.new();
 		for (ctx in contexts) selected.put(ctx);
-		// One instant: each directory is probed once for all the contexts.
+		// Share directory probes across the selected contexts.
 		var instant = ProjectLookupInstant.new();
 		for (i = 0; i < selected.length; i++) {
 			for (owner in projects.sourceOwners(selected[i], instant)) {

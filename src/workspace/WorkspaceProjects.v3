@@ -50,13 +50,12 @@ class WorkspaceConfig(path: string) {
 	var capacityRejected: bool;
 	var rejectedAvailable: int;
 }
-// The file-system answers of one instant's owner lookups: the nearest project
-// file of each directory probed, or null for none, so that lookups made
-// together probe each directory once. Its answers go stale as soon as the
-// disk or an overlay changes, so it lives only for one lookup, or one
-// LspSemanticDiagnostics.schedule call, and is never kept.
+// Shares directory probes for one owners lookup or LspSemanticDiagnostics.schedule call.
+// Answers can predate a disk or overlay change during that instant, and the
+// next instant probes the directories again.
 class ProjectLookupInstant {
 	def nearestByDir = OrderedStringMap<string>.new();
+	var directoryBytes: int;
 }
 // The owner of each of {sources}, as WorkspaceProjects.owners gives them, kept
 // for the context whose sources they are. Owners are a function of each
@@ -101,6 +100,7 @@ class WorkspaceProjects(store: DocumentStore) {
 	def MAX_RETAINED_BYTES = 4 * 1024 * 1024;
 	def MAX_SOURCE_REFERENCES = 8192;
 	def MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
+	def MAX_LOOKUP_DIRECTORY_BYTES = 256 * 1024;
 	// The work, in ProjectGlobMatcher steps, that one request may spend to find
 	// whether another program owns its files (otherProgram). Tests lower it.
 	def MAX_OWNERSHIP_STEPS = 8000000;
@@ -113,6 +113,7 @@ class WorkspaceProjects(store: DocumentStore) {
 	// dependency that a context's list still holds from the old root.
 	var virgilRoot: string;
 	var ownershipSteps = MAX_OWNERSHIP_STEPS;
+	var lookupDirectoryBudget = MAX_LOOKUP_DIRECTORY_BYTES;
 	// Tests set it: sourceOwners then computes each reused owner from scratch
 	// and stops the process if the two differ.
 	var verifyReuse = false;
@@ -279,7 +280,7 @@ class WorkspaceProjects(store: DocumentStore) {
 		return if(store.overlay(ProjectFiles.uri(config)) != null || ProjectFiles.configMarker(config), config);
 	}
 	// The nearest project file of a file in {dir}, as nearest() finds it,
-	// probing each directory at most once in {instant}. The search from {dir}
+	// sharing directory probes in {instant}. The search from {dir}
 	// passes only directories whose boundary, the deepest workspace folder
 	// that is or contains them, is {dir}'s, so the answer it records for each
 	// is that directory's own, and a later search may stop at any of them.
@@ -287,15 +288,22 @@ class WorkspaceProjects(store: DocumentStore) {
 		var known = instant.nearestByDir;
 		if (known.has(dir)) return known[dir];
 		var boundary = nearestBoundary(dir);
-		var walked = Vector<string>.new(), result: string;
+		var walked: Vector<string>, result: string, directoryBytes = instant.directoryBytes;
 		for (d = dir; true; d = ProjectFiles.parent(d)) {
 			if (known.has(d)) { result = known[d]; break; }
-			walked.put(d);
+			if (d.length <= lookupDirectoryBudget - directoryBytes) {
+				if (walked == null) walked = Vector<string>.new();
+				walked.put(d);
+				directoryBytes += d.length;
+			}
 			result = markerIn(d);
 			if (result != null) break;
 			if (Strings.equal(d, boundary) || Strings.equal(d, "/")) break;
 		}
-		for (i < walked.length) known[walked[i]] = result;
+		if (walked != null) {
+			for (i < walked.length) known[walked[i]] = result;
+			instant.directoryBytes = directoryBytes;
+		}
 		return result;
 	}
 	def refresh() {
@@ -817,12 +825,11 @@ class WorkspaceProjects(store: DocumentStore) {
 		return result;
 	}
 	// The owners of {ctx}'s sources, which owners() would give for their
-	// paths, probing each directory once in {instant}. Like owners(), each
-	// call probes the sources' directories and loads each nearest project
-	// file again, so it notices every change that owners() notices; only the
-	// ranking is reused from ctx.ownerMemo while that is valid. A load that
-	// changes a configuration ends the reuse from that source on, as the
-	// loads interleaved with owners()'s ranking would.
+	// paths, sharing directory probes in {instant}. Like owners(), each call
+	// loads each nearest project file again. Only the ranking is reused from
+	// ctx.ownerMemo while that is valid. A load that changes a configuration
+	// ends the reuse from that source on, as owners() interleaves loads with
+	// ranking.
 	def sourceOwners(ctx: ProjectContext, instant: ProjectLookupInstant) -> Array<ProjectContext> {
 		checkState();
 		var sources = ctx.sources, memo = ctx.ownerMemo;
@@ -831,7 +838,7 @@ class WorkspaceProjects(store: DocumentStore) {
 		var start = generation, dirs = memo.dirs, nearest = Array<string>.new(dirs.length);
 		var governing = Array<WorkspaceConfig>.new(dirs.length), loaded = Array<bool>.new(dirs.length);
 		var governingByPath = OrderedStringMap<WorkspaceConfig>.new();
-		var result = Array<ProjectContext>.new(sources.length), reused = false;
+		var result = Array<ProjectContext>.new(sources.length);
 		for (i < sources.length) {
 			var d = memo.dirOf[i];
 			if (!loaded[d]) {
@@ -848,7 +855,6 @@ class WorkspaceProjects(store: DocumentStore) {
 			}
 			if (reuse && generation == start) {
 				result[i] = memo.owners[i];
-				reused = true;
 				if (verifyReuse && select(sources[i].path, nearest[d], governing[d]).1 != result[i]) {
 					System.error("WorkspaceProjects", Strings.format1("a reused owner of %s differs from the owner computed again", sources[i].path));
 				}
@@ -857,7 +863,7 @@ class WorkspaceProjects(store: DocumentStore) {
 				result[i] = select(sources[i].path, nearest[d], governing[d]).1;
 			}
 		}
-		if (!reused && generation == start && ctx.config.current) {
+		if (!reuse && generation == start && ctx.config.current) {
 			if (ctx.ownerMemo == null) memoContexts.put(ctx);
 			memo.generation = start;
 			memo.nearest = nearest;
