@@ -56,6 +56,7 @@
     "definition": "No worker transaction.",
     "hover": "No worker transaction.",
     "references": "No worker transaction.",
+    "references_after_edit": "A successful merge (ADR-0022) or an already complete snapshot uses no worker transaction. The exclusion also covers the one complete analysis when merging is unavailable or refused.",
     "prepareRename": "No worker transaction.",
     "syntax_diagnostic": "The server's own parse; no worker transaction.",
     "typing_burst": "Cancelled transactions; not in the scheduled options.",

@@ -232,7 +232,7 @@ class ResourceTest(unittest.TestCase):
                          (0.05, "fail"))
         self.assertEqual(self.policy["headroom_warning_bytes"], 2 * 1024 * 1024)
         self.assertEqual(set(report.SCENARIOS), {s for g in groups.values() if g["required"] for s in g["scenarios"]}
-                         | set(self.policy["excluded"]) - {"typing_burst", "refresh_analysis"})
+                         | set(self.policy["excluded"]) - {"typing_burst", "refresh_analysis", "references_after_edit"})
         proposed = {**self.policy, "status": "proposed", "approval": None}
         with self.assertRaisesRegex(ValueError, "not approved"):
             report.resources(self.result, proposed, enforce=True)
@@ -526,6 +526,19 @@ class ResourceTest(unittest.TestCase):
                                  for s in block["samples"] if s["scenario"] == "fresh_analysis"]
         _, verdicts, _ = self.check()
         self.assertIn(("warn", "new_analysis"), verdicts)
+
+    def test_references_after_edit_is_excluded_with_or_without_a_merge(self):
+        # A build that merges answers it with no worker transaction; an older
+        # base, or a refused merge, runs one complete analysis. Neither warns.
+        self.assertIn("references_after_edit", self.policy["excluded"])
+        _, without, _ = self.check()
+        for block in self.result["blocks"]:
+            block["samples"] += [{**s, "scenario": "references_after_edit", "server_pid": s["server_pid"] + 500,
+                                  "probes": s["probes"] if block["build"] == 0 else []}
+                                 for s in block["samples"] if s["scenario"] == "reused_analysis"]
+        text, verdicts, _ = self.check()
+        self.assertEqual(verdicts, without)
+        self.assertNotIn("references_after_edit", text)
 
 
 class RefTest(unittest.TestCase):

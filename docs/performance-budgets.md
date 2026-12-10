@@ -3,7 +3,7 @@
 These performance budgets record measured
 baselines and adopted targets for the roadmap's requirement that published
 performance budgets pass in CI or scheduled runs. The maintainer adopted the
-numbers, the reference environments, and the enforcement policy on
+original numbers, the reference environments, and the enforcement policy on
 2026-11-03 ([ADR-0016](decisions/0016-performance-budgets.md)). Enforcement
 of these latency and memory targets is advisory; no workflow, test setting,
 heap, or code changed with the adoption.
@@ -11,15 +11,17 @@ heap, or code changed with the adoption.
 | Item | Status |
 | --- | --- |
 | Adoption | Adopted |
-| Adoption date | 2026-11-03 |
-| Measured baselines | 2026-11-29, with the worker on CPU 14 |
+| Original adoption date | 2026-11-03 |
+| Target amendment date | 2026-12-10 ([`references_after_edit`](decisions/0016-performance-budgets.md#amendment-2026-12-10)) |
+| Measured baselines | 2026-11-29, with the worker on CPU 14; `references_after_edit` on 2026-12-10 |
 | Authority | The maintainer, per [ADR-0016](decisions/0016-performance-budgets.md) |
 
 ## Evidence
 
-The [measured baselines](#measured-baselines) below come from captures that
-ran on 2026-11-29 (UTC) on the reference host of the [reference
-baseline](benchmarks.md#reference-baseline): an Intel Core i7-14700KF
+The [measured baselines](#measured-baselines), except for the
+[`references_after_edit` rows](#references_after_edit-budgetsjson-of-2026-12-10),
+come from captures that ran on 2026-11-29 (UTC) on the host of the
+[reference baseline](benchmarks.md#reference-baseline): an Intel Core i7-14700KF
 (28 logical CPUs), Linux `7.0.0-44-generic` x86-64/glibc 2.43, Python
 3.14.4. The benchmark client and the server ran on CPU 12 and the analysis
 worker on CPU 14, a separate physical core, both with governor `powersave`
@@ -40,11 +42,12 @@ hashes: server `a661fb0c237d5b463261386722fe64b0fa061e6bab8330a0bb9b2872d146f789
 `bd603842ddc94b638349204e87b2b9793574c25f743570b1dfe49bd02fa886ab`, the
 corpus pinned for Virgil `4aa91254`.
 
-The adopted targets come from earlier captures at revision `139db845`, on
+The original targets come from earlier captures at revision `139db845`, on
 2026-11-03 with the worker on CPU 12. The [adoption
 captures](#adoption-captures-2026-11-03) section records them, and
 [Changes since the 2026-11-03 capture](#changes-since-the-2026-11-03-capture)
-compares the two sets.
+compares the two November sets. The `references_after_edit` targets come
+from the [2026-12-10 capture](#references_after_edit-budgetsjson-of-2026-12-10).
 
 | Capture | Command | Raw JSON |
 | --- | --- | --- |
@@ -55,7 +58,7 @@ compares the two sets.
 
 The three `bench-lsp.py` captures ran under the shared benchmark
 lock, each with six process blocks, two warmups, and five measured
-operations per scenario per block, so that every latency cell below
+operations per scenario per block, so that each of their latency cells
 summarizes 30 measured operations. The soak ran 80 measured cycles after two
 warmup cycles. Every capture passed its correctness checks. The helper moved
 every worker to CPU 14 (126, 252, and 42 in the three `bench-lsp.py` captures
@@ -86,11 +89,34 @@ was measured at revision `500b9f53` with different server and worker binaries,
 so it does not match this revision, build, and corpus. The soak was rerun
 with the bounded tool above; its results follow.
 
+The `references_after_edit` scenario is newer than these captures. Its
+[baseline](#references_after_edit-budgetsjson-of-2026-12-10) and
+[targets](#targets) come from one more capture, on 2026-12-10 (UTC) on the
+same host, with the same placement and the "Full scenarios" command above,
+under the shared benchmark lock. The executables came from `make bench-build`
+at source revision `244fa177821e75e6383af98bd8538fa205ab6525`
+(`v1.0.0-45-g244fa177821e`), the first revision that answers this scenario
+by merging ([ADR-0022](decisions/0022-merge-partial-results.md)), with the
+same pinned Virgil, heaps, and corpus. Binary SHA-256 hashes: server
+`25b4846ac4be2b82c8abf32e86be63a600de1d8dbcfcd7e4d5ff2e9bf68ca2ec`
+(1,180,016 bytes), worker
+`68d11b414ebae7630685baecf7bcd7d7a31011132a8d366fcc8a715c1bd00560`
+(1,032,504 bytes). The capture passed its correctness checks, the helper
+moved all 126 workers to CPU 14, with at most 0.86 ms of CPU time before a
+move, and no sample was removed. The one-minute load average was 0.8 when it
+started, and the sampler found other processes using 340 ms of CPU 12 and
+40 ms of CPU 14 during its 83 seconds. Only the `references_after_edit` rows
+are taken from this capture: its other rows don't replace the 2026-11-29
+baselines, and each of them met its target. The raw JSON, the build log, the
+load log, and the binary hashes are retained outside the repository in
+`$HOME/.t3/scratch-virgil/budgets-2026-12-10/bench/`.
+
 ## Changes since the 2026-11-03 capture
 
 Between the [adoption captures](#adoption-captures-2026-11-03) at `139db845`
-and these at `b987c84c`, 31 commits changed `src/`, across the releases from
-0.1.0-alpha.6 to 1.0.0. The Virgil pin moved from `b86f43f1` to `4aa91254`
+and the 2026-11-29 captures at `b987c84c`, 31 commits changed `src/`, across
+the releases from 0.1.0-alpha.6 to 1.0.0. The Virgil pin moved from
+`b86f43f1` to `4aa91254`
 ([#590](https://github.com/SaltedTan/virgil-language-server/pull/590)), which
 changed the Aeneas corpus and the soak's fixture. The kernel moved from
 `7.0.0-42-generic` to `7.0.0-44-generic`, and the worker moved to CPU 14
@@ -174,15 +200,17 @@ Aeneas `completion_miss` (118.729 to 132.963 ms), small `completion_hit`
 `reused_analysis` (13.087 to 15.003 ms), small first semantic config first
 (1.157 to 1.281 ms), and util first semantic source first (16.380 to
 19.023 ms). None of them moved against the 1.0.0 captures, and each is
-within its target. Every latency cell meets its adopted target, and every
-memory value its memory target; the targets don't change with a
-re-baseline ([Enforcement](#enforcement)).
+within its target. Every latency cell in the 2026-11-29 captures meets its
+adopted target, and every memory value its memory target. The targets stay
+fixed through a re-baseline ([Enforcement](#enforcement)).
 
 ## Measured baselines
 
 Every latency cell is in milliseconds over 30 measured operations, with p50,
-p95, p10, p90, and the median absolute deviation (MAD). These baselines were
-recorded on 2026-11-29 with the worker on CPU 14 ([Evidence](#evidence)).
+p95, p10, p90, and the median absolute deviation (MAD). The baselines were
+recorded on 2026-11-29, except for [`references_after_edit` on
+2026-12-10](#references_after_edit-budgetsjson-of-2026-12-10). Both used CPU
+14 for the worker ([Evidence](#evidence)).
 The earlier CPU 12 baselines are linked from the [adoption
 captures](#adoption-captures-2026-11-03). The definitions of the clocks,
 percentiles, sample counts, and correctness barriers are [below](#definitions).
@@ -209,6 +237,20 @@ The Aeneas `completion_hit` p95 value (3.809 ms) is close to its p50 value
 (3.135 ms), and the slowest hit took 5.8 ms. The fourth hit of each adoption
 block took 17.0 to 19.4 ms, setting the p95 at 19.107 ms. The 30 ms p95
 target covers that tail ([changes](#changes-since-the-2026-11-03-capture)).
+
+### `references_after_edit`, `budgets.json` of 2026-12-10
+
+From the 2026-12-10 capture ([Evidence](#evidence)), the `summary` rows with
+`metric: latency_ms`. Each of the 90 measured samples, and each of the 36
+warmups, started from a partial snapshot and was answered by one merge for
+the request, with no worker transaction. The Aeneas samples took 4.209 to
+4.976 ms.
+
+| Project | p50 | p95 | p10 | p90 | MAD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| small | 0.092 | 0.127 | 0.084 | 0.124 | 0.009 |
+| util | 0.537 | 0.601 | 0.474 | 0.574 | 0.023 |
+| Aeneas | 4.591 | 4.887 | 4.416 | 4.798 | 0.071 |
 
 ### First semantic diagnostics, `first-semantic.json`
 
@@ -316,10 +358,10 @@ target below applies to a program outside this envelope.
 ## Targets
 
 Every target is a p50/p95 pair in milliseconds on the reference host above.
-The targets were set from the [adoption
-captures](#adoption-captures-2026-11-03) of 2026-11-03, and the Measured
-columns below keep those captures' p50 and p95; the [measured
-baselines](#measured-baselines) are the current capture's. The margin
+The original targets were set from the [adoption
+captures](#adoption-captures-2026-11-03) of 2026-11-03. Their Measured
+columns keep those captures' p50 and p95. The [measured
+baselines](#measured-baselines) record the newer captures. The margin
 policy is: the p50 target is the measured p50 multiplied by 1.25, and the p95
 target is the measured p95 multiplied by 1.5, each rounded up to the value
 shown. The 25% p50 margin is larger than the ordinary analysis spread the
@@ -330,6 +372,18 @@ requires disjoint p10–p90 intervals; an absolute p50 or p95 target failure
 does not imply that it would flag a comparison. Thirty measured operations give a rough p95, not
 an SLA; the p10, p90, and MAD columns in [Measured baselines](#measured-baselines)
 record the current spread of each cell.
+
+The `references_after_edit` rows are the exception: the scenario didn't exist
+at the adoption captures, so its Measured columns and its targets, by the
+same margin policy, come from the [2026-12-10
+capture](#references_after_edit-budgetsjson-of-2026-12-10)
+([ADR-0016 amendment](decisions/0016-performance-budgets.md#amendment-2026-12-10)).
+Those targets reflect one successful merge per sample with no worker
+transaction. An already complete snapshot serves the request directly.
+If merging is unavailable or refused, the request waits for one complete
+analysis. Without merging, the earlier Aeneas comparison measured a median
+of about 225 ms. ([ADR-0022](decisions/0022-merge-partial-results.md),
+[Aeneas comparison](benchmarks.md#merging-partial-analyses-2026-12-07))
 
 Targets are Linux reference-host values. The macOS/Rosetta cells are
 [unmeasured](#unmeasured-cells), so there is no macOS target.
@@ -343,6 +397,7 @@ Targets are Linux reference-host values. The macOS/Rosetta cells are
 | `definition` | 0.055 ms | 0.059 ms | 1 ms | 1 ms | 0.945 ms | 0.941 ms |
 | `hover` | 0.053 ms | 0.064 ms | 1 ms | 1 ms | 0.947 ms | 0.936 ms |
 | `references` | 0.058 ms | 0.064 ms | 1 ms | 1 ms | 0.942 ms | 0.936 ms |
+| `references_after_edit` | 0.092 ms | 0.127 ms | 1 ms | 1 ms | 0.908 ms | 0.873 ms |
 | `prepareRename` | 0.156 ms | 0.172 ms | 1 ms | 1 ms | 0.844 ms | 0.828 ms |
 | `rename` | 0.470 ms | 0.490 ms | 1 ms | 1 ms | 0.530 ms | 0.510 ms |
 | `completion_miss` | 0.708 ms | 0.757 ms | 1 ms | 2 ms | 0.292 ms | 1.243 ms |
@@ -361,6 +416,7 @@ Targets are Linux reference-host values. The macOS/Rosetta cells are
 | `definition` | 0.083 ms | 0.094 ms | 1 ms | 1 ms | 0.917 ms | 0.906 ms |
 | `hover` | 0.080 ms | 0.083 ms | 1 ms | 1 ms | 0.920 ms | 0.917 ms |
 | `references` | 0.114 ms | 0.130 ms | 1 ms | 1 ms | 0.886 ms | 0.870 ms |
+| `references_after_edit` | 0.537 ms | 0.601 ms | 1 ms | 1 ms | 0.463 ms | 0.399 ms |
 | `prepareRename` | 1.318 ms | 1.553 ms | 2 ms | 3 ms | 0.682 ms | 1.447 ms |
 | `rename` | 15.041 ms | 15.701 ms | 20 ms | 25 ms | 4.959 ms | 9.299 ms |
 | `completion_miss` | 7.136 ms | 7.894 ms | 10 ms | 15 ms | 2.864 ms | 7.106 ms |
@@ -379,6 +435,7 @@ Targets are Linux reference-host values. The macOS/Rosetta cells are
 | `definition` | 0.199 ms | 0.214 ms | 1 ms | 1 ms | 0.801 ms | 0.786 ms |
 | `hover` | 0.156 ms | 0.189 ms | 1 ms | 1 ms | 0.844 ms | 0.811 ms |
 | `references` | 0.790 ms | 1.167 ms | 1 ms | 2 ms | 0.210 ms | 0.833 ms |
+| `references_after_edit` | 4.591 ms | 4.887 ms | 6 ms | 8 ms | 1.409 ms | 3.113 ms |
 | `prepareRename` | 11.141 ms | 11.819 ms | 15 ms | 20 ms | 3.859 ms | 8.181 ms |
 | `rename` | 316.391 ms | 323.924 ms | 400 ms | 500 ms | 83.609 ms | 176.076 ms |
 | `completion_miss` | 115.136 ms | 118.729 ms | 175 ms | 250 ms | 59.864 ms | 131.271 ms |
@@ -556,8 +613,8 @@ suite-wide test settings require a human merge.
 
 ## Adoption decision table
 
-The maintainer adopted every row on 2026-11-03, with the values exactly as
-proposed ([ADR-0016](decisions/0016-performance-budgets.md)).
+The maintainer adopted the original rows on 2026-11-03, with the values
+exactly as proposed ([ADR-0016](decisions/0016-performance-budgets.md)).
 
 | Question | Adopted value | Status |
 | --- | --- | --- |
@@ -567,10 +624,11 @@ proposed ([ADR-0016](decisions/0016-performance-budgets.md)).
 | Memory envelope | Server 256 MiB HWM, worker 256 MiB HWM, 512 MiB largest simultaneous total | Adopted 2026-11-03 |
 | Enforcement mode | Advisory; no CI gate enabled | Adopted 2026-11-03 |
 | Exception and retest authority | The maintainer | Adopted 2026-11-03 |
+| `references_after_edit` targets | The rows from the [2026-12-10 capture](#references_after_edit-budgetsjson-of-2026-12-10) at revision `244fa177821e75e6383af98bd8538fa205ab6525` ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-12-10)) | Adopted 2026-12-10 |
 
 ## Adoption captures, 2026-11-03
 
-The adopted targets come from captures that ran on 2026-11-03 (UTC) on the
+The original targets come from captures that ran on 2026-11-03 (UTC) on the
 same reference host, pinned with `taskset` to CPU 12 (governor `powersave`),
 with the analysis worker on CPU 12 too, beside the client and the server:
 Linux `7.0.0-42-generic` x86-64/glibc 2.43 and Python 3.14.4. The
@@ -599,7 +657,7 @@ host slowed the last four blocks of the error-result capture; those blocks
 set its p95 values and the `error_analysis` p95 target, as the changes below
 describe. The raw JSON files, build log, and binary and corpus hashes were
 kept in a scratch directory that no longer exists. The [target
-tables](#targets) keep each cell's measured p50 and p95 and the [memory
+tables](#targets) keep each original cell's measured p50 and p95 and the [memory
 targets](#memory-targets) the measured maxima. See the [full baseline
 tables before the 2026-11-29 re-baseline](https://github.com/SaltedTan/virgil-language-server/blob/b987c84cb25036fe4baa753f384f0c2d789778a3/docs/performance-budgets.md#measured-baselines).
 

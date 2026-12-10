@@ -1,6 +1,6 @@
 # 0016. Performance budgets
 
-- Status: Accepted, amended 2026-11-29 ([the worker runs on its own core](#amendment-2026-11-29))
+- Status: Accepted, amended 2026-11-29 ([the worker runs on its own core](#amendment-2026-11-29)) and 2026-12-10 ([targets for `references_after_edit`](#amendment-2026-12-10))
 - Date: 2026-11-03
 - Discussion: [#345](https://github.com/SaltedTan/virgil-language-server/issues/345)
 
@@ -55,3 +55,11 @@ With all three processes on CPU 12, the worker's forced collection after each Ae
 With the worker on its own core, 0 of 180 navigation samples were slow, compared with 8 of 180 with all three processes on CPU 12. The median of `completion_hit`, which also waited for the collection, halved, and the analysis cells were 2 to 3% faster. `prepareRename` stayed at 11.7 ms, so its wait for the worker isn't caused by sharing the CPU.
 
 The amendment changes only where the benchmark runs the worker. The adopted targets, the noise and sample policy, the memory envelope, and the enforcement mode don't change. The measured baselines in [performance-budgets.md](../performance-budgets.md#measured-baselines) were recorded with the worker on CPU 12 and stay so until the next capture refreshes them and the drift tables. `scripts/bench-lsp.py`, `scripts/bench-memory-soak.py`, and `scripts/bench-tolerance.py` take `--worker-cpu`, which moves every worker, including replacements, onto that CPU, records it in the capture, and fails the capture if a worker isn't moved ([Run](../benchmarks.md#run)).
+
+## Amendment (2026-12-10)
+
+The maintainer adopted targets for the benchmark's `references_after_edit` scenario, which times the first every-file request after an edit ([benchmark guide](../benchmarks.md#complete-snapshots)). The scenario was added on 2026-12-06 with [ADR-0021](0021-partial-analysis-snapshots.md), after the adoption, so the adopted tables had no row for it.
+
+The rows come from the 2026-12-10 capture at revision `244fa177821e75e6383af98bd8538fa205ab6525`, in the reference environment of the 2026-11-29 amendment, with 30 measured operations per cell. Each sample in that capture used one merge with no worker transaction. The targets follow the adopted margin policy. ([2026-12-10 baseline](../performance-budgets.md#references_after_edit-budgetsjson-of-2026-12-10), [target tables](../performance-budgets.md#targets), [ADR-0022](0022-merge-partial-results.md))
+
+The amendment adds these rows only. The other targets, the reference environment, the noise and sample policy, the memory envelope, and the enforcement mode don't change, and the other measured baselines stay those of 2026-11-29. The resource checks exclude the scenario whether it merges, uses an already complete snapshot, or waits for one complete analysis when merging is unavailable or refused. ([Resource checks](../benchmarks.md#resource-checks))
