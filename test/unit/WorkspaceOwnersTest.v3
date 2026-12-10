@@ -43,7 +43,6 @@ def remove(name: string) {
 def reset(t: Tester) {
 	write(t, ".virgil-lsp.json", OUTER);
 	remove("shared/.virgil-lsp.json");
-	remove("tool/.virgil-lsp.json");
 	remove("app/Extra.v3");
 	remove("shared/Extra.v3");
 	write(t, "shared/sub/Deep.v3", "def x = 1;\n");

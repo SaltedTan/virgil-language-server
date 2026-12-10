@@ -850,15 +850,17 @@ class WorkspaceProjects(store: DocumentStore) {
 		var reuse = memo != null && memo.sources == sources && memo.generation == generation;
 		if (!reuse) memo = ProjectOwnerMemo.new(sources);
 		var start = generation, dirs = memo.dirs, nearest = Array<string>.new(dirs.length);
+		var matched = if(reuse, Array<bool>.new(dirs.length));
 		var governingByPath = OrderedStringMap<WorkspaceConfig>.new();
 		var result = Array<ProjectContext>.new(sources.length);
 		for (i < sources.length) {
 			var d = memo.dirOf[i];
 			var path = nearest[d] = nearestIn(instant, dirs[d]);
 			var governing = governingForLookup(instant, governingByPath, path);
-			if (reuse) {
+			if (generation != start) reuse = false;
+			if (reuse && !matched[d]) {
 				var previous = memo.nearest[d];
-				reuse = generation == start && (previous == path || (previous != null && path != null && Strings.equal(previous, path)));
+				reuse = matched[d] = previous == path || (previous != null && path != null && Strings.equal(previous, path));
 			}
 			if (reuse) {
 				result[i] = memo.owners[i];
