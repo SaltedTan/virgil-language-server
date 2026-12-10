@@ -48,6 +48,14 @@ class WorkspaceConfig(path: string) {
 	var capacityRejected: bool;
 	var rejectedAvailable: int;
 }
+// The file-system answers of one instant's owner lookups: the nearest project
+// file of each directory probed, or null for none, so that lookups made
+// together probe each directory once. Its answers go stale as soon as the
+// disk or an overlay changes, so it lives only for one lookup and is
+// never kept.
+class ProjectLookupInstant {
+	def nearestByDir = OrderedStringMap<string>.new();
+}
 class DocumentProjects(configPath: string, contexts: Array<ProjectContext>, active: ProjectContext) {
 	// The language options for parsing the document on its own: its active
 	// project's, or none in single-file mode.
@@ -205,17 +213,30 @@ class WorkspaceProjects(store: DocumentStore) {
 	// A containing workspace folder bounds ancestor search. With no containing
 	// folder, walk to the filesystem root (matching the editor's root marker).
 	def nearest(path: string) -> string {
-		var dir = ProjectFiles.parent(path), boundary = "/";
+		return nearestIn(ProjectLookupInstant.new(), ProjectFiles.parent(path));
+	}
+	// The nearest project file of a file in {dir}, as nearest() finds it,
+	// probing each directory at most once in {instant}. The search from {dir}
+	// passes only directories whose boundary, the deepest workspace folder
+	// that is or contains them, is {dir}'s, so the answer it records for each
+	// is that directory's own, and a later search may stop at any of them.
+	private def nearestIn(instant: ProjectLookupInstant, dir: string) -> string {
+		var known = instant.nearestByDir;
+		if (known.has(dir)) return known[dir];
+		var boundary = "/";
 		for (root in folders) {
 			if ((Strings.equal(root, dir) || Strings.startsWith(dir, ProjectFiles.join(root, ""))) && root.length > boundary.length) boundary = root;
 		}
-		while (true) {
-			var config = ProjectFiles.join(dir, FILE);
-			if (store.overlay(ProjectFiles.uri(config)) != null || ProjectFiles.configMarker(config)) return config;
-			if (Strings.equal(dir, boundary) || Strings.equal(dir, "/")) break;
-			dir = ProjectFiles.parent(dir);
+		var walked = Vector<string>.new(), result: string;
+		for (d = dir; true; d = ProjectFiles.parent(d)) {
+			if (known.has(d)) { result = known[d]; break; }
+			walked.put(d);
+			var config = ProjectFiles.join(d, FILE);
+			if (store.overlay(ProjectFiles.uri(config)) != null || ProjectFiles.configMarker(config)) { result = config; break; }
+			if (Strings.equal(d, boundary) || Strings.equal(d, "/")) break;
 		}
-		return null;
+		for (i < walked.length) known[walked[i]] = result;
+		return result;
 	}
 	def refresh() {
 		refreshConfigs(false);
@@ -715,13 +736,10 @@ class WorkspaceProjects(store: DocumentStore) {
 		return DocumentProjects.new(nearestPath, selection.0, active);
 	}
 	def owners(paths: Array<string>) -> Array<ProjectContext> {
-		var result = Array<ProjectContext>.new(paths.length);
-		var nearestByDir = OrderedStringMap<string>.new();
+		var instant = ProjectLookupInstant.new(), result = Array<ProjectContext>.new(paths.length);
 		var governingByPath = OrderedStringMap<WorkspaceConfig>.new();
 		for (i < paths.length) {
-			var dir = ProjectFiles.parent(paths[i]);
-			if (!nearestByDir.has(dir)) nearestByDir[dir] = nearest(paths[i]);
-			var nearestPath = nearestByDir[dir], governing: WorkspaceConfig;
+			var nearestPath = nearestIn(instant, ProjectFiles.parent(paths[i])), governing: WorkspaceConfig;
 			if (nearestPath != null) {
 				if (!governingByPath.has(nearestPath)) governingByPath[nearestPath] = load(nearestPath);
 				governing = governingByPath[nearestPath];
@@ -744,14 +762,16 @@ class WorkspaceProjects(store: DocumentStore) {
 		result = Arrays.sort(result, 0, result.length, contextBefore);
 		// Prefer membership in the nearest config, then any membership, then a
 		// dependency context. Ties: canonical config URI, then declaration order.
+		var nearestUri = if(nearestPath != null && result.length > 1, ProjectFiles.uri(nearestPath));
 		for (ctx in result) {
-			if (active == null || rank(ctx, path, nearestPath) < rank(active, path, nearestPath)) active = ctx;
+			if (active == null || rank(ctx, path, nearestUri) < rank(active, path, nearestUri)) active = ctx;
 		}
 		return (result, active);
 	}
-	private def rank(ctx: ProjectContext, path: string, nearestPath: string) -> int {
+	// {nearestUri} is the nearest project file's URI, or null for none.
+	private def rank(ctx: ProjectContext, path: string, nearestUri: string) -> int {
 		if (!ctx.contains(path, true)) return 2;
-		return if(nearestPath != null && Strings.equal(ctx.config.uri, ProjectFiles.uri(nearestPath)), 0, 1);
+		return if(nearestUri != null && Strings.equal(ctx.config.uri, nearestUri), 0, 1);
 	}
 	private def contextBefore(a: ProjectContext, b: ProjectContext) -> bool {
 		if (!Strings.equal(a.config.uri, b.config.uri)) return ProjectFiles.before(a.config.uri, b.config.uri);
