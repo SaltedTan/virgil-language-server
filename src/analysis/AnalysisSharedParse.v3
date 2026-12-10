@@ -17,9 +17,8 @@ class AnalysisSyntaxParse(text: Array<byte>, options: Array<string>, file: VstFi
 // is the same text array, not equal bytes, and the same language options.
 // It holds one document's parse at most: the next parseDocument replaces it,
 // and a close of the document, or a text over the parse budget, drops it.
-// Only a text of at most {maxTextBytes} without a carriage return is held, because a parse of the raw
-// bytes reads a carriage return as the normalizing parse of the other three
-// does not (AeneasAdapter.normalizedRange). See
+// A parse of the raw bytes reads a carriage return differently from the
+// consumers' normalizing parse (AeneasAdapter.normalizedRange). See
 // docs/architecture.md#folding-ranges.
 component AnalysisSharedParse {
 	// Set {verify}, or build with -redef-field=AnalysisSharedParse.VERIFY=true,
@@ -27,12 +26,11 @@ component AnalysisSharedParse {
 	// an error if they differ.
 	def VERIFY = false;
 	var verify = VERIFY;
-	// The longest text whose parse is held. A held parse keeps about 21 bytes
-	// live for each byte of its text (2.25 MB for a 106 KB document), so
-	// this bounds it near 5.4 MB; a longer text is parsed as before the
-	// sharing, without a syntax index, and nothing is held. Tests lower it.
+	// A held parse has at most 262,144 source bytes and 87,381 token slots
+	// (1,398,096 bytes of index payload), plus the compiler tree and line map
+	// for the parsed text. A longer text is parsed without a syntax index.
 	def MAX_TEXT_BYTES = 256 * 1024;
-	var maxTextBytes = MAX_TEXT_BYTES;
+	def MAX_TOKEN_SLOTS = MAX_TEXT_BYTES / AnalysisSingleFileParser.BYTES_PER_TOKEN;
 	// The parses that parseDocument and the three consumers ran, and the
 	// answers that reused one, for tests. Verification's parses are not
 	// counted.
@@ -46,7 +44,7 @@ component AnalysisSharedParse {
 	}
 	// The held parse of {text} with language options {options}, or null.
 	def find(text: Array<byte>, options: Array<string>) -> AnalysisSyntaxParse {
-		if (last == null || last.text != text || !sameOptions(last.options, options)) return null;
+		if (last == null || last.text != text || !AeneasAdapter.sameOptions(last.options, options)) return null;
 		reuses++;
 		return last;
 	}
@@ -64,12 +62,6 @@ component AnalysisSharedParse {
 	// parse's.
 	def check(same: bool, what: string) {
 		if (!same) System.error("AnalysisSharedParse", Strings.format1("the reused parse's %s differ from a separate parse's", what));
-	}
-	def sameOptions(a: Array<string>, b: Array<string>) -> bool {
-		if (a == b) return true;
-		if (a == null || b == null || a.length != b.length) return false;
-		for (i < a.length) if (!sameString(a[i], b[i])) return false;
-		return true;
 	}
 	def sameParse(a: FileParseResult, b: FileParseResult) -> bool {
 		if (!sameString(a.path, b.path) || a.declarationCount != b.declarationCount || a.repairAt != b.repairAt

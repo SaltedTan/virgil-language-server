@@ -10,6 +10,8 @@ def X = [
 	T("SharedParse:parse_failure", parse_failure),
 	T("SharedParse:parse_budget", parse_budget),
 	T("SharedParse:size_limit", size_limit),
+	T("SharedParse:dense_text", dense_text),
+	T("SharedParse:unpublished_outcome", unpublished_outcome),
 	T("SharedParse:server", server),
 	T("SharedParse:verify", verify),
 	()
@@ -18,7 +20,9 @@ def X = [
 def PATH = "shared.v3";
 def CLEAN = "component C {\n\tdef f(x: int) -> int {\n\t\tif (x > 0) {\n\t\t\treturn x;\n\t\t}\n\t\t// a comment\n\t\treturn 0;\n\t}\n}\nclass K {\n\tnew() { }\n}\n";
 def BROKEN = "component C {\n\tdef f(x: int) {\n\t\tvar y = x +;\n\t}\n\tdef g() {\n\t\treturn;\n\t}\n}\nclass K { }\n";
+def OPEN_TYPES = "type V {\n\tcase A;\n\tcase _ {\n\t\tdef m() {}\n\t}\n}\ntype W extends V {\n\tcase B(x: int);\n}\n";
 def POSITIONS = [0, 20, 40, 60, 80];
+def CLEAN_FOLDS = [(0, 7), (1, 6), (2, 3), (9, 10)];
 
 // The three consumers' answers for {text}.
 class SharedParseAnswers(folding: Array<AnalysisFoldingRange>, symbols: Array<AnalysisDocumentSymbol>,
@@ -36,6 +40,22 @@ def same(t: Tester, a: SharedParseAnswers, b: SharedParseAnswers) {
 	t.assert(AnalysisSharedParse.sameSymbols(a.symbols, b.symbols), "same document symbols");
 	t.assert(AnalysisSharedParse.sameSelections(a.selections, b.selections), "same selection ranges");
 }
+def expect(t: Tester, a: SharedParseAnswers, folds: Array<(int, int)>, names: Array<string>,
+		firstToken: string, text: string) {
+	t.asserti(folds.length, a.folding.length);
+	for (i < folds.length) {
+		t.asserti(folds[i].0, a.folding[i].startLine);
+		t.asserti(folds[i].1, a.folding[i].endLine);
+	}
+	t.asserti(names.length, a.symbols.length);
+	for (i < names.length) t.assert_string(names[i], a.symbols[i].name);
+	var chain = a.selections[0];
+	t.assert(chain.length >= 2, "selects the first token and expands to the document");
+	t.asserti(0, chain[0].begin);
+	t.asserti(firstToken.length, chain[0].end);
+	t.asserti(0, chain[chain.length - 1].begin);
+	t.asserti(text.length, chain[chain.length - 1].end);
+}
 // Answers from a separate parse: a copy of {text} is a different array.
 def separate(text: string, options: Array<string>) -> SharedParseAnswers {
 	AnalysisSharedParse.clear();
@@ -43,7 +63,6 @@ def separate(text: string, options: Array<string>) -> SharedParseAnswers {
 }
 def start() {
 	AnalysisSharedParse.clear();
-	AnalysisSharedParse.verify = false;
 	AnalysisSharedParse.parses = 0;
 	AnalysisSharedParse.reuses = 0;
 }
@@ -54,7 +73,6 @@ def reuse(t: Tester) {
 	start();
 	var expected = separate(CLEAN, []);
 	t.asserti(3, AnalysisSharedParse.parses);
-	t.assert(expected.folding.length > 0 && expected.symbols.length > 0, "the text has folds and symbols");
 	start();
 	var text = Arrays.dup(CLEAN);
 	var result = AeneasAdapter.parseDocument(PATH, text, []);
@@ -62,7 +80,11 @@ def reuse(t: Tester) {
 	t.assert(AnalysisSharedParse.sameParse(result, AeneasAdapter.parseFile(PATH, text, [])), "same syntax diagnostics");
 	t.asserti(1, AnalysisSharedParse.parses);
 	t.assert(AnalysisSharedParse.holds(), "the parse is kept");
-	same(t, expected, answers(text, []));
+	var reused = answers(text, []);
+	expect(t, reused, CLEAN_FOLDS, ["C", "K"], "component", text);
+	t.asserti(1, reused.symbols[0].children.length);
+	t.assert_string("f", reused.symbols[0].children[0].name);
+	same(t, expected, reused);
 	same(t, expected, answers(text, []));
 	t.asserti(1, AnalysisSharedParse.parses);
 	t.asserti(6, AnalysisSharedParse.reuses);
@@ -73,7 +95,9 @@ def misses(t: Tester) {
 	start();
 	var text = Arrays.dup(CLEAN), other = Arrays.dup(CLEAN);
 	AeneasAdapter.parseDocument(PATH, text, []);
-	same(t, answers(text, []), answers(other, []));
+	var missed = answers(other, []);
+	expect(t, missed, CLEAN_FOLDS, ["C", "K"], "component", other);
+	same(t, answers(text, []), missed);
 	t.asserti(4, AnalysisSharedParse.parses);
 	t.asserti(3, AnalysisSharedParse.reuses);
 	var changed = Arrays.concat(CLEAN, "class L { }\n");
@@ -98,21 +122,23 @@ def misses(t: Tester) {
 def options(t: Tester) {
 	start();
 	// The default case and a variant that extends another need -lang:open-types.
-	var text = "type V {\n\tcase A;\n\tcase _ {\n\t\tdef m() {}\n\t}\n}\ntype W extends V {\n\tcase B(x: int);\n}\n";
+	var text = OPEN_TYPES;
 	var openTypes = ["-lang:open-types"];
 	var plain = separate(text, []), withOpen = separate(text, openTypes);
-	t.assert(plain.symbols.length == 0, "open types do not parse without the option");
-	t.assert(withOpen.symbols.length == 2, "they parse with it");
 	start();
 	var doc = Arrays.dup(text);
 	t.assert(AeneasAdapter.parseDocument(PATH, doc, []).diagnostics.length > 0, "no open types");
-	same(t, withOpen, answers(doc, openTypes));
+	var enabled = answers(doc, openTypes);
+	expect(t, enabled, [(0, 4), (2, 3), (6, 7)], ["V", "W"], "type", doc);
+	same(t, withOpen, enabled);
 	t.asserti(4, AnalysisSharedParse.parses);
-	same(t, plain, answers(doc, []));
+	var disabled = answers(doc, []);
+	expect(t, disabled, [], [], "type", doc);
+	same(t, plain, disabled);
 	t.asserti(4, AnalysisSharedParse.parses);
 	// The options' content counts, not their array.
 	AeneasAdapter.parseDocument(PATH, doc, openTypes);
-	same(t, withOpen, answers(doc, ["-lang:open-types"]));
+	same(t, enabled, answers(doc, [Arrays.dup("-lang:open-types")]));
 	t.asserti(5, AnalysisSharedParse.parses);
 	same(t, plain, answers(doc, []));
 	t.asserti(8, AnalysisSharedParse.parses);
@@ -127,13 +153,14 @@ def carriage_returns(t: Tester) {
 	]) {
 		start();
 		var expected = separate(text, []);
-		t.assert(expected.folding.length > 0, "folds");
 		start();
 		var doc = Arrays.dup(text);
 		var result = AeneasAdapter.parseDocument(PATH, doc, []);
 		t.assert(AnalysisSharedParse.sameParse(result, AeneasAdapter.parseFile(PATH, doc, [])), "same syntax diagnostics");
 		t.assert(!AnalysisSharedParse.holds(), "not kept");
-		same(t, expected, answers(doc, []));
+		var actual = answers(doc, []);
+		expect(t, actual, [(0, 3), (1, 2)], ["C"], "component", doc);
+		same(t, expected, actual);
 		t.asserti(4, AnalysisSharedParse.parses);
 		t.asserti(0, AnalysisSharedParse.reuses);
 	}
@@ -149,54 +176,90 @@ def carriage_returns(t: Tester) {
 def parse_failure(t: Tester) {
 	start();
 	var expected = separate(BROKEN, []);
-	t.asserti(0, expected.symbols.length);
-	t.assert(expected.folding.length == 0, "only folds that end before the error");
 	start();
 	var doc = Arrays.dup(BROKEN);
 	var result = AeneasAdapter.parseDocument(PATH, doc, []);
 	t.assert(result.diagnostics.length > 0, "fails to parse");
 	t.assert(AnalysisSharedParse.sameParse(result, AeneasAdapter.parseFile(PATH, doc, [])), "same syntax diagnostics");
-	same(t, expected, answers(doc, []));
+	var partial = answers(doc, []);
+	expect(t, partial, [], [], "component", doc);
+	same(t, expected, partial);
 	t.asserti(1, AnalysisSharedParse.parses);
 	t.asserti(3, AnalysisSharedParse.reuses);
 	// An error past a fold keeps the fold.
 	var late = "component C {\n\tdef f() {\n\t\treturn;\n\t}\n}\nclass K {\n\tdef g( {\n}\n";
 	expected = separate(late, []);
-	t.assert(expected.folding.length > 0, "folds before the error");
 	start();
 	doc = Arrays.dup(late);
 	AeneasAdapter.parseDocument(PATH, doc, []);
-	same(t, expected, answers(doc, []));
+	partial = answers(doc, []);
+	expect(t, partial, [(0, 3), (1, 2)], [], "component", doc);
+	same(t, expected, partial);
 	t.asserti(1, AnalysisSharedParse.parses);
 }
 // A text longer than the limit is parsed as before the sharing: nothing is
 // held, each consumer parses for itself, and the answers are the same. A text
 // of exactly the limit is held.
 def size_limit(t: Tester) {
-	var expected = separate(CLEAN, []);
+	var atLimit = padded(262144), overLimit = padded(262145);
+	var expectedAt = separate(atLimit, []), expectedOver = separate(overLimit, []);
 	start();
-	AnalysisSharedParse.maxTextBytes = CLEAN.length - 1;
-	var doc = Arrays.dup(CLEAN);
+	t.asserti(0, AeneasAdapter.parseDocument(PATH, atLimit, []).diagnostics.length);
+	t.assert(AnalysisSharedParse.holds(), "a text of exactly the limit is held");
+	var actual = answers(atLimit, []);
+	expect(t, actual, CLEAN_FOLDS, ["C", "K"], "component", atLimit);
+	same(t, expectedAt, actual);
+	t.asserti(1, AnalysisSharedParse.parses);
+	t.asserti(3, AnalysisSharedParse.reuses);
+	t.asserti(0, AeneasAdapter.parseDocument(PATH, overLimit, []).diagnostics.length);
+	t.assert(!AnalysisSharedParse.holds(), "a text one byte over the limit drops the held parse");
+	actual = answers(overLimit, []);
+	expect(t, actual, CLEAN_FOLDS, ["C", "K"], "component", overLimit);
+	same(t, expectedOver, actual);
+	t.asserti(5, AnalysisSharedParse.parses);
+	t.asserti(3, AnalysisSharedParse.reuses);
+}
+def padded(size: int) -> Array<byte> {
+	var text = Array<byte>.new(size);
+	for (i < CLEAN.length) text[i] = CLEAN[i];
+	for (i = CLEAN.length; i < size; i++) text[i] = ' ';
+	return text;
+}
+def dense_text(t: Tester) {
+	var b = StringBuilder.new().puts("var x=(");
+	for (i < 131067) b.puts("a,");
+	var doc = b.puts("a);").extract();
+	t.asserti(262144, doc.length);
+	start();
+	AeneasAdapter.parseDocument(PATH, Arrays.dup(CLEAN), []);
+	t.assert(AnalysisSharedParse.holds(), "ordinary text is held");
 	var result = AeneasAdapter.parseDocument(PATH, doc, []);
 	t.asserti(0, result.diagnostics.length);
-	t.assert(!AnalysisSharedParse.holds(), "a text over the limit is not held");
-	same(t, expected, answers(doc, []));
+	t.assert(!AnalysisSharedParse.holds(), "the dense tuple drops the held parse");
+	expect(t, answers(doc, []), [], ["x"], "var", doc);
+	t.asserti(5, AnalysisSharedParse.parses);
 	t.asserti(0, AnalysisSharedParse.reuses);
-	t.asserti(4, AnalysisSharedParse.parses);
-	// A held parse of another text is dropped, not left behind.
-	AnalysisSharedParse.maxTextBytes = AnalysisSharedParse.MAX_TEXT_BYTES;
-	AeneasAdapter.parseDocument(PATH, Arrays.dup(BROKEN), []);
-	t.assert(AnalysisSharedParse.holds(), "held within the limit");
-	AnalysisSharedParse.maxTextBytes = CLEAN.length - 1;
-	AeneasAdapter.parseDocument(PATH, doc, []);
-	t.assert(!AnalysisSharedParse.holds(), "the earlier parse is dropped");
-	AnalysisSharedParse.maxTextBytes = CLEAN.length;
+}
+def discard(bytes: Array<byte>) { }
+def unpublished_outcome(t: Tester) {
 	start();
-	AeneasAdapter.parseDocument(PATH, doc, []);
-	t.assert(AnalysisSharedParse.holds(), "a text of exactly the limit is held");
-	same(t, expected, answers(doc, []));
+	var store = DocumentStore.new(null, DocumentLimits.MAX_BYTES);
+	var parser = LspParserDiagnostics.new(LspDiagnosticLists.new(store, discard));
+	var openTypes = ["-lang:open-types"];
+	t.assert(store.open(URI, "virgil", 1, Arrays.dup(OPEN_TYPES)) == null, "open");
+	var doc = store.overlay(URI);
+	parser.update(doc, openTypes);
+	var cached = parser.outcome(doc, openTypes), different = parser.outcome(doc, []);
+	t.assert(cached.0.clean && !cached.1, "the published outcome is clean and reused");
+	t.assert(!different.0.clean && different.1, "the default project checks and rejects open types");
+	t.assert(store.open("untitled:other.v3", "virgil", 1, Arrays.dup(CLEAN)) == null, "open another overlay");
+	AnalysisParseBudget.maxTokens = 9;
+	var refused = parser.outcome(store.overlay("untitled:other.v3"), []);
+	AnalysisParseBudget.maxTokens = AnalysisParseBudget.MAX_TOKENS;
+	t.assert(refused.0.clean && refused.1, "a budget refusal counts as clean");
+	expect(t, answers(doc.text, openTypes), [(0, 4), (2, 3), (6, 7)], ["V", "W"], "type", doc.text);
+	t.asserti(1, AnalysisSharedParse.parses);
 	t.asserti(3, AnalysisSharedParse.reuses);
-	AnalysisSharedParse.maxTextBytes = AnalysisSharedParse.MAX_TEXT_BYTES;
 }
 // A text over the parse budget is refused before the kept parse is read, and
 // the server drops the parse that it kept when a document's text goes over.
@@ -227,6 +290,25 @@ def server(t: Tester) {
 	t.asserti(1, AnalysisSharedParse.parses);
 	var folding = request(s, "foldingRange", ""), symbols = request(s, "documentSymbol", "");
 	var selection = request(s, "selectionRange", ",\"positions\":[{\"line\":2,\"character\":3}]");
+	var ranges = replyItems(folding);
+	t.asserti(CLEAN_FOLDS.length, ranges.length);
+	for (i < ranges.length) {
+		var range = JsonValue.JObject.!(ranges[i]).v;
+		t.asserti(CLEAN_FOLDS[i].0, JsonValue.Int.!(range["startLine"]).v);
+		t.asserti(CLEAN_FOLDS[i].1, JsonValue.Int.!(range["endLine"]).v);
+	}
+	var items = replyItems(symbols), names = ["C", "f", "K", "new"];
+	t.asserti(names.length, items.length);
+	for (i < names.length) t.assert_string(names[i], JsonValue.String.!(JsonValue.JObject.!(items[i]).v["name"]).v);
+	var selections = replyItems(selection);
+	t.asserti(1, selections.length);
+	var selected = JsonValue.JObject.!(selections[0]).v;
+	var token = JsonValue.JObject.!(selected["range"]).v;
+	expectPosition(t, token["start"], 2, 2);
+	expectPosition(t, token["end"], 2, 4);
+	var parent = JsonValue.JObject.!(JsonValue.JObject.!(selected["parent"]).v["range"]).v;
+	expectPosition(t, parent["start"], 2, 2);
+	expectPosition(t, parent["end"], 6, 11);
 	t.assert_string(folding, request(s, "foldingRange", ""));
 	t.asserti(1, AnalysisSharedParse.parses);
 	t.asserti(4, AnalysisSharedParse.reuses);
@@ -243,10 +325,19 @@ def server(t: Tester) {
 	notify(s, "didClose", "{\"textDocument\":{\"uri\":\"untitled:shared.v3\"}}");
 	t.assert(!AnalysisSharedParse.holds(), "dropped at close");
 }
+def replyItems(reply: string) -> Array<JsonValue> {
+	return JsonValue.JArray.!(JsonValue.JObject.!(JsonRpcJsonParser.new(reply).parseDocument()).v["result"]).v;
+}
+def expectPosition(t: Tester, value: JsonValue, line: int, character: int) {
+	var pos = JsonValue.JObject.!(value).v;
+	t.asserti(line, JsonValue.Int.!(pos["line"]).v);
+	t.asserti(character, JsonValue.Int.!(pos["character"]).v);
+}
 // With verification on, every reused answer is also computed from a
-// separate parse and compared; a difference would stop the test.
+// separate parse and compared. System.error exits the process on a mismatch.
 def verify(t: Tester) {
 	start();
+	var previous = AnalysisSharedParse.verify;
 	AnalysisSharedParse.verify = true;
 	for (text in [CLEAN, BROKEN, "", "class C {\n\t// only a comment\n}\n/* end */\n"]) {
 		var doc = Arrays.dup(text);
@@ -254,7 +345,7 @@ def verify(t: Tester) {
 		answers(doc, []);
 		answers(doc, ["-lang:fun-exprs"]);
 	}
-	AnalysisSharedParse.verify = false;
+	AnalysisSharedParse.verify = previous;
 	t.asserti(12, AnalysisSharedParse.reuses);
 }
 

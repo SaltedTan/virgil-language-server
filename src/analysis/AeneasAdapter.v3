@@ -544,21 +544,20 @@ component AeneasAdapter {
 	}
 	// {parseFile} of an open document's text for its syntax diagnostics
 	// (LspParserDiagnostics). A text without a carriage return, of at most
-	// AnalysisSharedParse.maxTextBytes, is parsed with
-	// a syntax index, and the parse is kept (AnalysisSharedParse) for folding
-	// ranges, document symbols, and selection ranges of the same text array
-	// with the same options, which would otherwise parse the same bytes again.
+	// AnalysisSharedParse.MAX_TEXT_BYTES, is parsed with a syntax index.
+	// AnalysisSharedParse can keep it for folding ranges, document symbols,
+	// and selection ranges of the same text array with the same options.
 	def parseDocument(path: string, input: Array<byte>, options: Array<string>) -> FileParseResult {
 		AnalysisSharedParse.clear();
 		AnalysisSharedParse.parses++;
-		if (input.length > AnalysisSharedParse.maxTextBytes || hasCarriageReturn(input)) return parseFile(path, input, options);
+		if (input.length > AnalysisSharedParse.MAX_TEXT_BYTES || hasCarriageReturn(input)) return parseFile(path, input, options);
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var file = parseSingleFile(path, input, options, syntax, errors);
 		var result = parseResult(path, file, errors);
-		AnalysisSharedParse.remember(AnalysisSyntaxParse.new(input, Arrays.dup(options), file, syntax,
-			errors.numErrors, firstError(errors)));
+		if (syntax.capacity() <= AnalysisSharedParse.MAX_TOKEN_SLOTS) {
+			AnalysisSharedParse.remember(AnalysisSyntaxParse.new(input, Arrays.dup(options), file, syntax,
+				errors.numErrors, firstError(errors)));
+		}
 		if (AnalysisSharedParse.verify) {
 			AnalysisSharedParse.check(AnalysisSharedParse.sameParse(result, parseFile(path, input, options)), "syntax diagnostics");
 		}
@@ -591,17 +590,19 @@ component AeneasAdapter {
 	private def separateParse(path: string, input: Array<byte>, options: Array<string>) -> AnalysisSyntaxParse {
 		var normalized = normalizeLineTerminators(input);
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, normalized, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var file = parseSingleFile(path, normalized, options, syntax, errors);
 		return AnalysisSyntaxParse.new(normalized, options, file, syntax, errors.numErrors, firstError(errors));
 	}
 	private def parseWith(path: string, input: Array<byte>, options: Array<string>, syntax: SymbolSyntaxIndex) -> FileParseResult {
 		var errors = AnalysisParseErrors.new(MAX_ERRORS);
+		return parseResult(path, parseSingleFile(path, input, options, syntax, errors), errors);
+	}
+	private def parseSingleFile(path: string, input: Array<byte>, options: Array<string>, syntax: SymbolSyntaxIndex,
+			errors: AnalysisParseErrors) -> VstFile {
 		setLanguageOptions(options);
 		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
 		resetLanguageOptions();
-		return parseResult(path, file, errors);
+		return file;
 	}
 	private def parseResult(path: string, file: VstFile, errors: AnalysisParseErrors) -> FileParseResult {
 		var decls = file.classes.length + file.components.length + file.enums.length
@@ -625,9 +626,7 @@ component AeneasAdapter {
 	// (FileParseResult.repairAt).
 	def repairParse(path: string, input: Array<byte>, options: Array<string>) -> (Array<(int, int)>, int) {
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var file = parseSingleFile(path, input, options, syntax, errors);
 		if (errors.numErrors > 0) return (null, errors.firstTokenEnd);
 		return (AnalysisMethodBodies.new(file, syntax).collect(), -1);
 	}
@@ -638,9 +637,7 @@ component AeneasAdapter {
 	def bodyOutline(path: string, input: Array<byte>, options: Array<string>) -> AnalysisBodyOutline {
 		if (input == null || !AnalysisParseBudget.admits(input)) return null;
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var file = parseSingleFile(path, input, options, syntax, errors);
 		if (errors.numErrors > 0) return null;
 		var names = AnalysisDeclaredNames.new([file]);
 		var flags = if(names.declaresVoid(), AnalysisDeclaredNameFlags.VOID) | if(names.declaresPointer(), AnalysisDeclaredNameFlags.POINTER);
@@ -710,9 +707,7 @@ component AeneasAdapter {
 		}
 		var normalized = normalizeLineTerminators(input);
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, normalized, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var file = parseSingleFile(path, normalized, options, syntax, errors);
 		if (errors.numErrors > 0) {
 			var diagnostics = convertErrors(path, errors);
 			if (diagnostics.length == 0) return AnalysisFormatting.new(AnalysisFormatRefusal.SYNTAX, "the document doesn't parse", null, null);
@@ -813,7 +808,7 @@ component AeneasAdapter {
 		return if(target == null, SYSTEM, target.builtinTypes);
 	}
 	private def SYSTEM = [SystemCalls.TYPECON.name];
-	private def sameOptions(a: Array<string>, b: Array<string>) -> bool {
+	def sameOptions(a: Array<string>, b: Array<string>) -> bool {
 		if (a == b) return true;
 		if (a == null || b == null || a.length != b.length) return false;
 		for (i < a.length) if (!Strings.equal(a[i], b[i])) return false;

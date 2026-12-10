@@ -28,6 +28,7 @@ class SymbolSyntaxIndex {
 	def end(i: int) -> int { return spans[4 * i + 1]; }
 	def line(i: int) -> int { return spans[4 * i + 2]; }
 	def column(i: int) -> int { return spans[4 * i + 3]; }
+	def capacity() -> int { return if(spans != null, spans.length / 4); }
 	// Called after the parser skips whitespace and comments.
 	def start(p: ParserState) {
 		open = p.curPos;
