@@ -1,0 +1,120 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// A single-file parse with a syntax index: the bytes parsed, which have no
+// carriage return, the language options, the parsed file, and its errors'
+// count and first offset (-1 if there is none or it is unknown).
+class AnalysisSyntaxParse(text: Array<byte>, options: Array<string>, file: VstFile, syntax: SymbolSyntaxIndex,
+		errorCount: int, firstError: int) {
+	// Set for the parse that AnalysisSharedParse holds, which a later
+	// consumer reuses.
+	var shared: bool;
+}
+
+// The last parse of an open document's text for its syntax diagnostics
+// (AeneasAdapter.parseDocument), which folding ranges, document symbols, and
+// selection ranges of the same text reuse instead of parsing it again. A hit
+// is the same text array, not equal bytes, and the same language options.
+// It holds one document's parse at most: the next parseDocument replaces it,
+// and a close of the document, or a text over the parse budget, drops it.
+// A parse of the raw bytes reads a carriage return differently from the
+// consumers' normalizing parse (AeneasAdapter.normalizedRange). See
+// docs/architecture.md#folding-ranges.
+component AnalysisSharedParse {
+	// Set {verify}, or build with -redef-field=AnalysisSharedParse.VERIFY=true,
+	// to compute every reused answer also from a separate parse, and stop with
+	// an error if they differ.
+	def VERIFY = false;
+	var verify = VERIFY;
+	// A held parse has at most 262,144 source bytes. Ordinary source keeps
+	// about 21 bytes live per source byte, or about 5.4 MB at this limit.
+	def MAX_TEXT_BYTES = 256 * 1024;
+	// The densest measured text, an expression list, needs about 113 bytes
+	// of heap per token. Multiplying by the 87,381-slot limit gives a
+	// calculated estimate of about 10 MB for dense text at the limit.
+	def MAX_TOKEN_SLOTS = MAX_TEXT_BYTES / AnalysisSingleFileParser.BYTES_PER_TOKEN;
+	// The parses that parseDocument and the three consumers ran, and the
+	// answers that reused one, for tests. Verification's parses are not
+	// counted.
+	var parses: int;
+	var reuses: int;
+	private var last: AnalysisSyntaxParse;
+
+	def remember(parse: AnalysisSyntaxParse) {
+		parse.shared = true;
+		last = parse;
+	}
+	// The held parse of {text} with language options {options}, or null.
+	def find(text: Array<byte>, options: Array<string>) -> AnalysisSyntaxParse {
+		if (last == null || last.text != text || !AeneasAdapter.sameOptions(last.options, options)) return null;
+		reuses++;
+		return last;
+	}
+	// Drops the held parse if it is of {text}.
+	def release(text: Array<byte>) {
+		if (last != null && last.text == text) last = null;
+	}
+	def clear() {
+		last = null;
+	}
+	def holds() -> bool {
+		return last != null;
+	}
+	// Stops with an error if a reused answer, {what}, differs from a separate
+	// parse's.
+	def check(same: bool, what: string) {
+		if (!same) System.error("AnalysisSharedParse", Strings.format1("the reused parse's %s differ from a separate parse's", what));
+	}
+	def sameParse(a: FileParseResult, b: FileParseResult) -> bool {
+		if (!sameString(a.path, b.path) || a.declarationCount != b.declarationCount || a.repairAt != b.repairAt
+			|| a.statementStart != b.statementStart || a.alternativeAt != b.alternativeAt
+			|| a.diagnostics.length != b.diagnostics.length) return false;
+		for (i < a.diagnostics.length) {
+			var x = a.diagnostics[i], y = b.diagnostics[i];
+			if (!sameString(x.path, y.path) || x.beginLine != y.beginLine || x.beginColumn != y.beginColumn
+				|| x.endLine != y.endLine || x.endColumn != y.endColumn || !sameString(x.kind, y.kind)
+				|| !sameString(x.message, y.message) || x.beginOffset != y.beginOffset
+				|| x.endOffset != y.endOffset || x.omitted != y.omitted) return false;
+		}
+		return true;
+	}
+	def sameFolding(a: Array<AnalysisFoldingRange>, b: Array<AnalysisFoldingRange>) -> bool {
+		if (a == null || b == null) return a == b;
+		if (a.length != b.length) return false;
+		for (i < a.length) {
+			var x = a[i], y = b[i];
+			if (x.kind != y.kind || x.startLine != y.startLine || x.endLine != y.endLine
+				|| x.startOffset != y.startOffset || x.endOffset != y.endOffset || x.depth != y.depth) return false;
+		}
+		return true;
+	}
+	def sameSymbols(a: Array<AnalysisDocumentSymbol>, b: Array<AnalysisDocumentSymbol>) -> bool {
+		if (a == null || b == null) return a == b;
+		if (a.length != b.length) return false;
+		for (i < a.length) {
+			var x = a[i], y = b[i];
+			if (!sameString(x.name, y.name) || x.kind != y.kind || x.begin != y.begin || x.end != y.end
+				|| x.nameBegin != y.nameBegin || x.nameEnd != y.nameEnd || !sameSymbols(x.children, y.children)) return false;
+		}
+		return true;
+	}
+	def sameSelections(a: Array<Array<AnalysisSelectionRange>>, b: Array<Array<AnalysisSelectionRange>>) -> bool {
+		if (a == null || b == null) return a == b;
+		if (a.length != b.length) return false;
+		for (i < a.length) {
+			var x = a[i], y = b[i];
+			if (x == null || y == null) {
+				if (x != y) return false;
+				continue;
+			}
+			if (x.length != y.length) return false;
+			for (j < x.length) {
+				if (x[j].begin != y[j].begin || x[j].end != y[j].end || x[j].selectable != y[j].selectable) return false;
+			}
+		}
+		return true;
+	}
+	private def sameString(a: string, b: string) -> bool {
+		return a == b || (a != null && b != null && Strings.equal(a, b));
+	}
+}

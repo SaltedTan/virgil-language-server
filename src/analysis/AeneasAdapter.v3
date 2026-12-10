@@ -542,11 +542,69 @@ component AeneasAdapter {
 		}
 		return result;
 	}
+	// {parseFile} of an open document's text for its syntax diagnostics
+	// (LspParserDiagnostics). A text without a carriage return, of at most
+	// AnalysisSharedParse.MAX_TEXT_BYTES, is parsed with a syntax index.
+	// AnalysisSharedParse can keep it for folding ranges, document symbols,
+	// and selection ranges of the same text array with the same options.
+	def parseDocument(path: string, input: Array<byte>, options: Array<string>) -> FileParseResult {
+		AnalysisSharedParse.clear();
+		AnalysisSharedParse.parses++;
+		if (input.length > AnalysisSharedParse.MAX_TEXT_BYTES || hasCarriageReturn(input)) return parseFile(path, input, options);
+		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
+		var file = parseSingleFile(path, input, options, syntax, errors);
+		var result = parseResult(path, file, errors);
+		if (syntax.capacity() <= AnalysisSharedParse.MAX_TOKEN_SLOTS) {
+			AnalysisSharedParse.remember(AnalysisSyntaxParse.new(input, Arrays.dup(options), file, syntax,
+				errors.numErrors, firstError(errors)));
+		}
+		if (AnalysisSharedParse.verify) {
+			AnalysisSharedParse.check(AnalysisSharedParse.sameParse(result, parseFile(path, input, options)), "syntax diagnostics");
+		}
+		return result;
+	}
+	// Drops the parse that {parseDocument} kept for {input}, if it did.
+	def releaseDocument(input: Array<byte>) {
+		AnalysisSharedParse.release(input);
+	}
+	// Drops the parse that {parseDocument} kept, of whatever text.
+	def releaseDocuments() {
+		AnalysisSharedParse.clear();
+	}
+	private def hasCarriageReturn(input: Array<byte>) -> bool {
+		for (b in input) if (b == '\r') return true;
+		return false;
+	}
+	private def firstError(errors: AnalysisParseErrors) -> int {
+		return if(errors.offsets.length > 0, errors.offsets[0].0, -1);
+	}
+	// The parse of {input} that {parseDocument} kept, if it is of this array
+	// with these options, or else a separate parse of {input} with its line
+	// terminators normalized.
+	private def syntaxParse(path: string, input: Array<byte>, options: Array<string>) -> AnalysisSyntaxParse {
+		var shared = AnalysisSharedParse.find(input, options);
+		if (shared != null) return shared;
+		AnalysisSharedParse.parses++;
+		return separateParse(path, input, options);
+	}
+	private def separateParse(path: string, input: Array<byte>, options: Array<string>) -> AnalysisSyntaxParse {
+		var normalized = normalizeLineTerminators(input);
+		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
+		var file = parseSingleFile(path, normalized, options, syntax, errors);
+		return AnalysisSyntaxParse.new(normalized, options, file, syntax, errors.numErrors, firstError(errors));
+	}
 	private def parseWith(path: string, input: Array<byte>, options: Array<string>, syntax: SymbolSyntaxIndex) -> FileParseResult {
 		var errors = AnalysisParseErrors.new(MAX_ERRORS);
+		return parseResult(path, parseSingleFile(path, input, options, syntax, errors), errors);
+	}
+	private def parseSingleFile(path: string, input: Array<byte>, options: Array<string>, syntax: SymbolSyntaxIndex,
+			errors: AnalysisParseErrors) -> VstFile {
 		setLanguageOptions(options);
 		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
 		resetLanguageOptions();
+		return file;
+	}
+	private def parseResult(path: string, file: VstFile, errors: AnalysisParseErrors) -> FileParseResult {
 		var decls = file.classes.length + file.components.length + file.enums.length
 			+ file.layouts.length + file.packings.length;
 		var diagnostics = convertErrors(path, errors);
@@ -568,9 +626,7 @@ component AeneasAdapter {
 	// (FileParseResult.repairAt).
 	def repairParse(path: string, input: Array<byte>, options: Array<string>) -> (Array<(int, int)>, int) {
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var file = parseSingleFile(path, input, options, syntax, errors);
 		if (errors.numErrors > 0) return (null, errors.firstTokenEnd);
 		return (AnalysisMethodBodies.new(file, syntax).collect(), -1);
 	}
@@ -581,9 +637,7 @@ component AeneasAdapter {
 	def bodyOutline(path: string, input: Array<byte>, options: Array<string>) -> AnalysisBodyOutline {
 		if (input == null || !AnalysisParseBudget.admits(input)) return null;
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var file = parseSingleFile(path, input, options, syntax, errors);
 		if (errors.numErrors > 0) return null;
 		var names = AnalysisDeclaredNames.new([file]);
 		var flags = if(names.declaresVoid(), AnalysisDeclaredNameFlags.VOID) | if(names.declaresPointer(), AnalysisDeclaredNameFlags.POINTER);
@@ -601,13 +655,15 @@ component AeneasAdapter {
 	// the text has too many tokens to parse (AnalysisParseBudget).
 	def outline(path: string, input: Array<byte>, options: Array<string>) -> Array<AnalysisDocumentSymbol> {
 		if (!AnalysisParseBudget.admits(input)) return null;
-		var normalized = normalizeLineTerminators(input);
-		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, normalized, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
-		if (errors.numErrors > 0) return [];
-		return DocumentSymbolCollector.new(file, syntax).collect();
+		var parse = syntaxParse(path, input, options), symbols = outlineOf(parse);
+		if (parse.shared && AnalysisSharedParse.verify) {
+			AnalysisSharedParse.check(AnalysisSharedParse.sameSymbols(symbols, outlineOf(separateParse(path, input, options))), "document symbols");
+		}
+		return symbols;
+	}
+	private def outlineOf(parse: AnalysisSyntaxParse) -> Array<AnalysisDocumentSymbol> {
+		if (parse.errorCount > 0) return [];
+		return DocumentSymbolCollector.new(parse.file, parse.syntax).collect();
 	}
 	// Foldable brace blocks and comments from the current text, without
 	// verification. A failed parse keeps only what ends before its first
@@ -616,17 +672,19 @@ component AeneasAdapter {
 	// (AnalysisParseBudget). See docs/architecture.md#folding-ranges.
 	def foldingRanges(path: string, input: Array<byte>, options: Array<string>) -> Array<AnalysisFoldingRange> {
 		if (!AnalysisParseBudget.admits(input)) return null;
-		var normalized = normalizeLineTerminators(input);
-		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		AnalysisSingleFileParser.parse(path, normalized, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
-		var cutoff = -1;
-		if (errors.numErrors > 0) {
-			if (errors.offsets.length == 0 || errors.offsets[0].0 < 0) return [];
-			cutoff = errors.offsets[0].0;
+		var parse = syntaxParse(path, input, options), ranges = foldingOf(parse);
+		if (parse.shared && AnalysisSharedParse.verify) {
+			AnalysisSharedParse.check(AnalysisSharedParse.sameFolding(ranges, foldingOf(separateParse(path, input, options))), "folding ranges");
 		}
-		return DocumentFoldingCollector.new(normalized, syntax, cutoff).collect();
+		return ranges;
+	}
+	private def foldingOf(parse: AnalysisSyntaxParse) -> Array<AnalysisFoldingRange> {
+		var cutoff = -1;
+		if (parse.errorCount > 0) {
+			if (parse.firstError < 0) return [];
+			cutoff = parse.firstError;
+		}
+		return DocumentFoldingCollector.new(parse.text, parse.syntax, cutoff).collect();
 	}
 	// Formats the current text {input} by ADR-0019's indentation, spacing,
 	// and line rules (DocumentFormatter), ending it as {eof} says, or refuses: a carriage
@@ -649,9 +707,7 @@ component AeneasAdapter {
 		}
 		var normalized = normalizeLineTerminators(input);
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, normalized, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var file = parseSingleFile(path, normalized, options, syntax, errors);
 		if (errors.numErrors > 0) {
 			var diagnostics = convertErrors(path, errors);
 			if (diagnostics.length == 0) return AnalysisFormatting.new(AnalysisFormatRefusal.SYNTAX, "the document doesn't parse", null, null);
@@ -670,17 +726,20 @@ component AeneasAdapter {
 	// the text has too many tokens to parse (AnalysisParseBudget).
 	def selectionRanges(path: string, input: Array<byte>, options: Array<string>, positions: Array<int>) -> Array<Array<AnalysisSelectionRange>> {
 		if (!AnalysisParseBudget.admits(input)) return null;
-		var normalized = normalizeLineTerminators(input);
-		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
-		setLanguageOptions(options);
-		var file = AnalysisSingleFileParser.parse(path, normalized, errors, syntax, TypeCache.new(), null);
-		resetLanguageOptions();
+		var parse = syntaxParse(path, input, options), chains = selectionsOf(parse, input, positions);
+		if (parse.shared && AnalysisSharedParse.verify) {
+			var separate = selectionsOf(separateParse(path, input, options), input, positions);
+			AnalysisSharedParse.check(AnalysisSharedParse.sameSelections(chains, separate), "selection ranges");
+		}
+		return chains;
+	}
+	private def selectionsOf(parse: AnalysisSyntaxParse, input: Array<byte>, positions: Array<int>) -> Array<Array<AnalysisSelectionRange>> {
 		var cutoff = -1;
-		if (errors.numErrors > 0) cutoff = if(errors.offsets.length > 0 && errors.offsets[0].0 >= 0, errors.offsets[0].0, 0);
-		var symbols = DocumentSymbolCollector.new(file, syntax);
+		if (parse.errorCount > 0) cutoff = if(parse.firstError >= 0, parse.firstError, 0);
+		var symbols = DocumentSymbolCollector.new(parse.file, parse.syntax);
 		symbols.partial = cutoff >= 0;
 		if (cutoff >= 0) symbols.cutoff = cutoff;
-		return DocumentSelectionCollector.new(input, syntax, cutoff, symbols.collect()).collect(positions);
+		return DocumentSelectionCollector.new(input, parse.syntax, cutoff, symbols.collect()).collect(positions);
 	}
 	// LSP accepts CRLF and bare CR. Preserve byte offsets while presenting
 	// line terminators the compiler understands; never mutate the overlay.
@@ -749,7 +808,7 @@ component AeneasAdapter {
 		return if(target == null, SYSTEM, target.builtinTypes);
 	}
 	private def SYSTEM = [SystemCalls.TYPECON.name];
-	private def sameOptions(a: Array<string>, b: Array<string>) -> bool {
+	def sameOptions(a: Array<string>, b: Array<string>) -> bool {
 		if (a == b) return true;
 		if (a == null || b == null || a.length != b.length) return false;
 		for (i < a.length) if (!Strings.equal(a[i], b[i])) return false;
