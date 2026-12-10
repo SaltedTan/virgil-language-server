@@ -26,10 +26,12 @@ component AnalysisSharedParse {
 	// an error if they differ.
 	def VERIFY = false;
 	var verify = VERIFY;
-	// A held parse has at most 262,144 source bytes and 87,381 token slots
-	// (1,398,096 bytes of index payload), plus the compiler tree and line map
-	// for the parsed text. A longer text is parsed without a syntax index.
+	// A held parse has at most 262,144 source bytes. Ordinary source keeps
+	// about 21 bytes live per source byte, or about 5.4 MB at this limit.
 	def MAX_TEXT_BYTES = 256 * 1024;
+	// The densest measured text, an expression list, needs about 113 bytes
+	// of heap per token. Multiplying by the 87,381-slot limit gives a
+	// calculated estimate of about 10 MB for dense text at the limit.
 	def MAX_TOKEN_SLOTS = MAX_TEXT_BYTES / AnalysisSingleFileParser.BYTES_PER_TOKEN;
 	// The parses that parseDocument and the three consumers ran, and the
 	// answers that reused one, for tests. Verification's parses are not
