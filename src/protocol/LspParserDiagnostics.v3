@@ -64,10 +64,15 @@ class LspParserDiagnostics(lists: LspDiagnosticLists) {
 	// (AnalysisParseBudget) isn't parsed: it gets the over-budget note
 	// ({update}) and counts as parsing, so that the analysis worker, which
 	// contains its own failures, analyzes it as it is, without fallback or
-	// repair.
+	// repair. The adapter keeps this parse for the document's folding
+	// ranges, symbols, and selection ranges (AeneasAdapter.parseDocument),
+	// and drops the one it kept for a text over the budget.
 	private def parse(doc: DocumentOverlay, options: Array<string>, admitted: bool) -> FileParseResult {
-		if (!admitted) return FileParseResult.new(pathOf(doc), [], 0);
-		return AeneasAdapter.parseFile(pathOf(doc), doc.text, options);
+		if (!admitted) {
+			AeneasAdapter.releaseDocuments();
+			return FileParseResult.new(pathOf(doc), [], 0);
+		}
+		return AeneasAdapter.parseDocument(pathOf(doc), doc.text, options);
 	}
 	// The path that names {doc} in its diagnostics: its file's, or its URI.
 	private def pathOf(doc: DocumentOverlay) -> string {
@@ -75,6 +80,7 @@ class LspParserDiagnostics(lists: LspDiagnosticLists) {
 		return if(path != null, path, doc.uri);
 	}
 	def close(doc: DocumentOverlay) {
+		AeneasAdapter.releaseDocument(doc.text);
 		parsedWith.remove(doc.uri);
 		lists.closed(doc);
 	}

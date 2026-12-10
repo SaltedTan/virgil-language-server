@@ -1,0 +1,272 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+def T = UnitShards.register;
+def X = [
+	T("SharedParse:reuse", reuse),
+	T("SharedParse:misses", misses),
+	T("SharedParse:options", options),
+	T("SharedParse:carriage_returns", carriage_returns),
+	T("SharedParse:parse_failure", parse_failure),
+	T("SharedParse:parse_budget", parse_budget),
+	T("SharedParse:server", server),
+	T("SharedParse:verify", verify),
+	()
+];
+
+def PATH = "shared.v3";
+def CLEAN = "component C {\n\tdef f(x: int) -> int {\n\t\tif (x > 0) {\n\t\t\treturn x;\n\t\t}\n\t\t// a comment\n\t\treturn 0;\n\t}\n}\nclass K {\n\tnew() { }\n}\n";
+def BROKEN = "component C {\n\tdef f(x: int) {\n\t\tvar y = x +;\n\t}\n\tdef g() {\n\t\treturn;\n\t}\n}\nclass K { }\n";
+def POSITIONS = [0, 20, 40, 60, 80];
+
+// The three consumers' answers for {text}.
+class SharedParseAnswers(folding: Array<AnalysisFoldingRange>, symbols: Array<AnalysisDocumentSymbol>,
+	selections: Array<Array<AnalysisSelectionRange>>) { }
+
+def answers(text: Array<byte>, options: Array<string>) -> SharedParseAnswers {
+	var positions = Vector<int>.new();
+	for (p in POSITIONS) if (p <= text.length) positions.put(p);
+	return SharedParseAnswers.new(AeneasAdapter.foldingRanges(PATH, text, options),
+		AeneasAdapter.outline(PATH, text, options),
+		AeneasAdapter.selectionRanges(PATH, text, options, positions.extract()));
+}
+def same(t: Tester, a: SharedParseAnswers, b: SharedParseAnswers) {
+	t.assert(AnalysisSharedParse.sameFolding(a.folding, b.folding), "same folding ranges");
+	t.assert(AnalysisSharedParse.sameSymbols(a.symbols, b.symbols), "same document symbols");
+	t.assert(AnalysisSharedParse.sameSelections(a.selections, b.selections), "same selection ranges");
+}
+// Answers from a separate parse: a copy of {text} is a different array.
+def separate(text: string, options: Array<string>) -> SharedParseAnswers {
+	AnalysisSharedParse.clear();
+	return answers(Arrays.dup(text), options);
+}
+def start() {
+	AnalysisSharedParse.clear();
+	AnalysisSharedParse.verify = false;
+	AnalysisSharedParse.parses = 0;
+	AnalysisSharedParse.reuses = 0;
+}
+
+// The document's parse serves folding ranges, symbols, and selection ranges
+// of the same array with the same answers, and asking twice parses no more.
+def reuse(t: Tester) {
+	start();
+	var expected = separate(CLEAN, []);
+	t.asserti(3, AnalysisSharedParse.parses);
+	t.assert(expected.folding.length > 0 && expected.symbols.length > 0, "the text has folds and symbols");
+	start();
+	var text = Arrays.dup(CLEAN);
+	var result = AeneasAdapter.parseDocument(PATH, text, []);
+	t.asserti(0, result.diagnostics.length);
+	t.assert(AnalysisSharedParse.sameParse(result, AeneasAdapter.parseFile(PATH, text, [])), "same syntax diagnostics");
+	t.asserti(1, AnalysisSharedParse.parses);
+	t.assert(AnalysisSharedParse.holds(), "the parse is kept");
+	same(t, expected, answers(text, []));
+	same(t, expected, answers(text, []));
+	t.asserti(1, AnalysisSharedParse.parses);
+	t.asserti(6, AnalysisSharedParse.reuses);
+}
+// A different array with equal bytes, and a changed text, parse again; a
+// released or replaced parse is not reused.
+def misses(t: Tester) {
+	start();
+	var text = Arrays.dup(CLEAN), other = Arrays.dup(CLEAN);
+	AeneasAdapter.parseDocument(PATH, text, []);
+	same(t, answers(text, []), answers(other, []));
+	t.asserti(4, AnalysisSharedParse.parses);
+	t.asserti(3, AnalysisSharedParse.reuses);
+	var changed = Arrays.concat(CLEAN, "class L { }\n");
+	AeneasAdapter.parseDocument(PATH, changed, []);
+	t.asserti(5, AnalysisSharedParse.parses);
+	AeneasAdapter.foldingRanges(PATH, text, []);
+	t.asserti(6, AnalysisSharedParse.parses);
+	t.asserti(3, AeneasAdapter.outline(PATH, changed, []).length);
+	t.asserti(6, AnalysisSharedParse.parses);
+	// Releasing another text keeps the parse; releasing its own drops it.
+	AeneasAdapter.releaseDocument(text);
+	t.assert(AnalysisSharedParse.holds(), "another text's release");
+	AeneasAdapter.releaseDocument(changed);
+	t.assert(!AnalysisSharedParse.holds(), "its own text's release");
+	AeneasAdapter.foldingRanges(PATH, changed, []);
+	t.asserti(7, AnalysisSharedParse.parses);
+	AeneasAdapter.parseDocument(PATH, changed, []);
+	AeneasAdapter.releaseDocuments();
+	t.assert(!AnalysisSharedParse.holds(), "released whatever the text");
+}
+// Other language options parse again, with their own answers.
+def options(t: Tester) {
+	start();
+	// The default case and a variant that extends another need -lang:open-types.
+	var text = "type V {\n\tcase A;\n\tcase _ {\n\t\tdef m() {}\n\t}\n}\ntype W extends V {\n\tcase B(x: int);\n}\n";
+	var openTypes = ["-lang:open-types"];
+	var plain = separate(text, []), withOpen = separate(text, openTypes);
+	t.assert(plain.symbols.length == 0, "open types do not parse without the option");
+	t.assert(withOpen.symbols.length == 2, "they parse with it");
+	start();
+	var doc = Arrays.dup(text);
+	t.assert(AeneasAdapter.parseDocument(PATH, doc, []).diagnostics.length > 0, "no open types");
+	same(t, withOpen, answers(doc, openTypes));
+	t.asserti(4, AnalysisSharedParse.parses);
+	same(t, plain, answers(doc, []));
+	t.asserti(4, AnalysisSharedParse.parses);
+	// The options' content counts, not their array.
+	AeneasAdapter.parseDocument(PATH, doc, openTypes);
+	same(t, withOpen, answers(doc, ["-lang:open-types"]));
+	t.asserti(5, AnalysisSharedParse.parses);
+	same(t, plain, answers(doc, []));
+	t.asserti(8, AnalysisSharedParse.parses);
+}
+// A text with a carriage return is not kept: the diagnostics' raw parse and
+// the normalizing parse read it differently. The answers stay as before.
+def carriage_returns(t: Tester) {
+	for (text in [
+		"component C {\r\n\tdef f() {\r\n\t\treturn;\r\n\t}\r\n}\r\n",
+		"component C {\r\tdef f() {\r\t\treturn;\r\t}\r}\r",
+		"component C {\n\tdef f() {\r\t\treturn;\r\n\t}\n}\n// x\r"
+	]) {
+		start();
+		var expected = separate(text, []);
+		t.assert(expected.folding.length > 0, "folds");
+		start();
+		var doc = Arrays.dup(text);
+		var result = AeneasAdapter.parseDocument(PATH, doc, []);
+		t.assert(AnalysisSharedParse.sameParse(result, AeneasAdapter.parseFile(PATH, doc, [])), "same syntax diagnostics");
+		t.assert(!AnalysisSharedParse.holds(), "not kept");
+		same(t, expected, answers(doc, []));
+		t.asserti(4, AnalysisSharedParse.parses);
+		t.asserti(0, AnalysisSharedParse.reuses);
+	}
+	// The kept parse of a text without one is dropped by a text with one.
+	start();
+	AeneasAdapter.parseDocument(PATH, Arrays.dup(CLEAN), []);
+	t.assert(AnalysisSharedParse.holds(), "kept");
+	AeneasAdapter.parseDocument(PATH, Arrays.dup("class C {\r\n}\r\n"), []);
+	t.assert(!AnalysisSharedParse.holds(), "dropped");
+}
+// A text that fails to parse is reused with the same partial answers: folds
+// before the first error, no symbols, and selection ranges up to it.
+def parse_failure(t: Tester) {
+	start();
+	var expected = separate(BROKEN, []);
+	t.asserti(0, expected.symbols.length);
+	t.assert(expected.folding.length == 0, "only folds that end before the error");
+	start();
+	var doc = Arrays.dup(BROKEN);
+	var result = AeneasAdapter.parseDocument(PATH, doc, []);
+	t.assert(result.diagnostics.length > 0, "fails to parse");
+	t.assert(AnalysisSharedParse.sameParse(result, AeneasAdapter.parseFile(PATH, doc, [])), "same syntax diagnostics");
+	same(t, expected, answers(doc, []));
+	t.asserti(1, AnalysisSharedParse.parses);
+	t.asserti(3, AnalysisSharedParse.reuses);
+	// An error past a fold keeps the fold.
+	var late = "component C {\n\tdef f() {\n\t\treturn;\n\t}\n}\nclass K {\n\tdef g( {\n}\n";
+	expected = separate(late, []);
+	t.assert(expected.folding.length > 0, "folds before the error");
+	start();
+	doc = Arrays.dup(late);
+	AeneasAdapter.parseDocument(PATH, doc, []);
+	same(t, expected, answers(doc, []));
+	t.asserti(1, AnalysisSharedParse.parses);
+}
+// A text over the parse budget is refused before the kept parse is read, and
+// the server drops the parse that it kept when a document's text goes over.
+def parse_budget(t: Tester) {
+	start();
+	var doc = Arrays.dup(CLEAN);
+	AeneasAdapter.parseDocument(PATH, doc, []);
+	AnalysisParseBudget.maxTokens = 9;
+	var refused = answers(doc, []);
+	AnalysisParseBudget.maxTokens = AnalysisParseBudget.MAX_TOKENS;
+	t.assert(refused.folding == null && refused.symbols == null && refused.selections == null, "refused");
+	t.asserti(0, AnalysisSharedParse.reuses);
+	var s = running();
+	notify(s, "didOpen", open(CLEAN));
+	t.assert(AnalysisSharedParse.holds(), "kept");
+	AnalysisParseBudget.maxTokens = 9;
+	notify(s, "didChange", change(2, "class K { def f() { } }\n"));
+	t.assert(!AnalysisSharedParse.holds(), "dropped over the budget");
+	t.assert(indexOf(request(s, "foldingRange", ""), "\"error\"") >= 0, "folding refused");
+	AnalysisParseBudget.maxTokens = AnalysisParseBudget.MAX_TOKENS;
+}
+// Through the server: didOpen parses once, folding ranges, symbols, and
+// selection ranges reuse it, didChange parses again, and didClose drops it.
+def server(t: Tester) {
+	start();
+	var s = running();
+	notify(s, "didOpen", open(CLEAN));
+	t.asserti(1, AnalysisSharedParse.parses);
+	var folding = request(s, "foldingRange", ""), symbols = request(s, "documentSymbol", "");
+	var selection = request(s, "selectionRange", ",\"positions\":[{\"line\":2,\"character\":3}]");
+	t.assert_string(folding, request(s, "foldingRange", ""));
+	t.asserti(1, AnalysisSharedParse.parses);
+	t.asserti(4, AnalysisSharedParse.reuses);
+	// The same requests answer the same from a separate parse.
+	AnalysisSharedParse.clear();
+	t.assert_string(folding, request(s, "foldingRange", ""));
+	t.assert_string(symbols, request(s, "documentSymbol", ""));
+	t.assert_string(selection, request(s, "selectionRange", ",\"positions\":[{\"line\":2,\"character\":3}]"));
+	t.asserti(4, AnalysisSharedParse.parses);
+	notify(s, "didChange", change(2, "class K {\n\tdef f() {\n\t\treturn;\n\t}\n}\n"));
+	t.asserti(5, AnalysisSharedParse.parses);
+	t.assert(indexOf(request(s, "foldingRange", ""), "\"startLine\":1") >= 0, "the changed text's folds");
+	t.asserti(5, AnalysisSharedParse.parses);
+	notify(s, "didClose", "{\"textDocument\":{\"uri\":\"untitled:shared.v3\"}}");
+	t.assert(!AnalysisSharedParse.holds(), "dropped at close");
+}
+// With verification on, every reused answer is also computed from a
+// separate parse and compared; a difference would stop the test.
+def verify(t: Tester) {
+	start();
+	AnalysisSharedParse.verify = true;
+	for (text in [CLEAN, BROKEN, "", "class C {\n\t// only a comment\n}\n/* end */\n"]) {
+		var doc = Arrays.dup(text);
+		AeneasAdapter.parseDocument(PATH, doc, []);
+		answers(doc, []);
+		answers(doc, ["-lang:fun-exprs"]);
+	}
+	AnalysisSharedParse.verify = false;
+	t.asserti(12, AnalysisSharedParse.reuses);
+}
+
+def URI = "untitled:shared.v3";
+def running() -> LspServer {
+	var s = LspServer.new(DocumentLimits.MAX_BYTES);
+	s.handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}");
+	return s;
+}
+def notify(s: LspServer, method: string, params: string) {
+	s.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/%s\",\"params\":%s}", method, params));
+}
+def request(s: LspServer, method: string, more: string) -> string {
+	return s.handle(Strings.format3("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"textDocument/%s\",\"params\":{\"textDocument\":{\"uri\":\"%s\"}%s}}",
+		method, URI, more));
+}
+def open(text: string) -> string {
+	return Strings.format2("{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"virgil\",\"version\":1,\"text\":\"%s\"}}", URI, escape(text));
+}
+def change(version: int, text: string) -> string {
+	return Strings.format3("{\"textDocument\":{\"uri\":\"%s\",\"version\":%d},\"contentChanges\":[{\"text\":\"%s\"}]}",
+		URI, version, escape(text));
+}
+def escape(text: string) -> string {
+	var b = StringBuilder.new();
+	for (c in text) {
+		match (c) {
+			'\n' => b.puts("\\n");
+			'\t' => b.puts("\\t");
+			'\r' => b.puts("\\r");
+			'\"' => b.puts("\\\"");
+			'\\' => b.puts("\\\\");
+			_ => b.putc(c);
+		}
+	}
+	return b.extract();
+}
+def indexOf(text: string, needle: string) -> int {
+	for (i = 0; i + needle.length <= text.length; i++) {
+		var j = 0;
+		while (j < needle.length && text[i + j] == needle[j]) j++;
+		if (j == needle.length) return i;
+	}
+	return -1;
+}
