@@ -290,13 +290,7 @@ def server(t: Tester) {
 	t.asserti(1, AnalysisSharedParse.parses);
 	var folding = request(s, "foldingRange", ""), symbols = request(s, "documentSymbol", "");
 	var selection = request(s, "selectionRange", ",\"positions\":[{\"line\":2,\"character\":3}]");
-	var ranges = replyItems(folding);
-	t.asserti(CLEAN_FOLDS.length, ranges.length);
-	for (i < ranges.length) {
-		var range = JsonValue.JObject.!(ranges[i]).v;
-		t.asserti(CLEAN_FOLDS[i].0, JsonValue.Int.!(range["startLine"]).v);
-		t.asserti(CLEAN_FOLDS[i].1, JsonValue.Int.!(range["endLine"]).v);
-	}
+	expectFoldLines(t, folding, CLEAN_FOLDS);
 	var items = replyItems(symbols), names = ["C", "f", "K", "new"];
 	t.asserti(names.length, items.length);
 	for (i < names.length) t.assert_string(names[i], JsonValue.String.!(JsonValue.JObject.!(items[i]).v["name"]).v);
@@ -320,10 +314,19 @@ def server(t: Tester) {
 	t.asserti(4, AnalysisSharedParse.parses);
 	notify(s, "didChange", change(2, "class K {\n\tdef f() {\n\t\treturn;\n\t}\n}\n"));
 	t.asserti(5, AnalysisSharedParse.parses);
-	t.assert(indexOf(request(s, "foldingRange", ""), "\"startLine\":1") >= 0, "the changed text's folds");
+	expectFoldLines(t, request(s, "foldingRange", ""), [(0, 3), (1, 2)]);
 	t.asserti(5, AnalysisSharedParse.parses);
 	notify(s, "didClose", "{\"textDocument\":{\"uri\":\"untitled:shared.v3\"}}");
 	t.assert(!AnalysisSharedParse.holds(), "dropped at close");
+}
+def expectFoldLines(t: Tester, reply: string, expected: Array<(int, int)>) {
+	var ranges = replyItems(reply);
+	t.asserti(expected.length, ranges.length);
+	for (i < expected.length) {
+		var range = JsonValue.JObject.!(ranges[i]).v;
+		t.asserti(expected[i].0, JsonValue.Int.!(range["startLine"]).v);
+		t.asserti(expected[i].1, JsonValue.Int.!(range["endLine"]).v);
+	}
 }
 def replyItems(reply: string) -> Array<JsonValue> {
 	return JsonValue.JArray.!(JsonValue.JObject.!(JsonRpcJsonParser.new(reply).parseDocument()).v["result"]).v;
@@ -345,8 +348,26 @@ def verify(t: Tester) {
 		answers(doc, []);
 		answers(doc, ["-lang:fun-exprs"]);
 	}
-	AnalysisSharedParse.verify = previous;
 	t.asserti(12, AnalysisSharedParse.reuses);
+
+	var doc = Arrays.dup("component C { def f() => 0; }\n");
+	for (enabled in [false, true]) {
+		AnalysisSharedParse.verify = enabled;
+		var records = AnalysisRetrospectiveWork.records, extra = if(enabled, 1, 0);
+		t.asserti(0, AeneasAdapter.parseDocument(PATH, doc, []).diagnostics.length);
+		records += 1 + extra;
+		t.asserti(records, AnalysisRetrospectiveWork.records);
+		AeneasAdapter.foldingRanges(PATH, doc, []);
+		records += extra;
+		t.asserti(records, AnalysisRetrospectiveWork.records);
+		AeneasAdapter.outline(PATH, doc, []);
+		records += extra;
+		t.asserti(records, AnalysisRetrospectiveWork.records);
+		AeneasAdapter.selectionRanges(PATH, doc, [], [0]);
+		records += extra;
+		t.asserti(records, AnalysisRetrospectiveWork.records);
+	}
+	AnalysisSharedParse.verify = previous;
 }
 
 def URI = "untitled:shared.v3";
