@@ -3,7 +3,7 @@
 These performance budgets record measured
 baselines and adopted targets for the roadmap's requirement that published
 performance budgets pass in CI or scheduled runs. The maintainer adopted the
-numbers, the reference environments, and the enforcement policy on
+original numbers, the reference environments, and the enforcement policy on
 2026-11-03 ([ADR-0016](decisions/0016-performance-budgets.md)). Enforcement
 of these latency and memory targets is advisory; no workflow, test setting,
 heap, or code changed with the adoption.
@@ -11,15 +11,17 @@ heap, or code changed with the adoption.
 | Item | Status |
 | --- | --- |
 | Adoption | Adopted |
-| Adoption date | 2026-11-03 |
+| Original adoption date | 2026-11-03 |
+| Target amendment date | 2026-12-10 ([`references_after_edit`](decisions/0016-performance-budgets.md#amendment-2026-12-10)) |
 | Measured baselines | 2026-11-29, with the worker on CPU 14; `references_after_edit` on 2026-12-10 |
 | Authority | The maintainer, per [ADR-0016](decisions/0016-performance-budgets.md) |
 
 ## Evidence
 
-The [measured baselines](#measured-baselines) below come from captures that
-ran on 2026-11-29 (UTC) on the reference host of the [reference
-baseline](benchmarks.md#reference-baseline): an Intel Core i7-14700KF
+The [measured baselines](#measured-baselines), except for the
+[`references_after_edit` rows](#references_after_edit-budgetsjson-of-2026-12-10),
+come from captures that ran on 2026-11-29 (UTC) on the host of the
+[reference baseline](benchmarks.md#reference-baseline): an Intel Core i7-14700KF
 (28 logical CPUs), Linux `7.0.0-44-generic` x86-64/glibc 2.43, Python
 3.14.4. The benchmark client and the server ran on CPU 12 and the analysis
 worker on CPU 14, a separate physical core, both with governor `powersave`
@@ -40,11 +42,12 @@ hashes: server `a661fb0c237d5b463261386722fe64b0fa061e6bab8330a0bb9b2872d146f789
 `bd603842ddc94b638349204e87b2b9793574c25f743570b1dfe49bd02fa886ab`, the
 corpus pinned for Virgil `4aa91254`.
 
-The adopted targets come from earlier captures at revision `139db845`, on
+The original targets come from earlier captures at revision `139db845`, on
 2026-11-03 with the worker on CPU 12. The [adoption
 captures](#adoption-captures-2026-11-03) section records them, and
 [Changes since the 2026-11-03 capture](#changes-since-the-2026-11-03-capture)
-compares the two sets.
+compares the two November sets. The `references_after_edit` targets come
+from the [2026-12-10 capture](#references_after_edit-budgetsjson-of-2026-12-10).
 
 | Capture | Command | Raw JSON |
 | --- | --- | --- |
@@ -55,7 +58,7 @@ compares the two sets.
 
 The three `bench-lsp.py` captures ran under the shared benchmark
 lock, each with six process blocks, two warmups, and five measured
-operations per scenario per block, so that every latency cell below
+operations per scenario per block, so that each of their latency cells
 summarizes 30 measured operations. The soak ran 80 measured cycles after two
 warmup cycles. Every capture passed its correctness checks. The helper moved
 every worker to CPU 14 (126, 252, and 42 in the three `bench-lsp.py` captures
@@ -111,8 +114,9 @@ load log, and the binary hashes are retained outside the repository in
 ## Changes since the 2026-11-03 capture
 
 Between the [adoption captures](#adoption-captures-2026-11-03) at `139db845`
-and these at `b987c84c`, 31 commits changed `src/`, across the releases from
-0.1.0-alpha.6 to 1.0.0. The Virgil pin moved from `b86f43f1` to `4aa91254`
+and the 2026-11-29 captures at `b987c84c`, 31 commits changed `src/`, across
+the releases from 0.1.0-alpha.6 to 1.0.0. The Virgil pin moved from
+`b86f43f1` to `4aa91254`
 ([#590](https://github.com/SaltedTan/virgil-language-server/pull/590)), which
 changed the Aeneas corpus and the soak's fixture. The kernel moved from
 `7.0.0-42-generic` to `7.0.0-44-generic`, and the worker moved to CPU 14
@@ -196,15 +200,17 @@ Aeneas `completion_miss` (118.729 to 132.963 ms), small `completion_hit`
 `reused_analysis` (13.087 to 15.003 ms), small first semantic config first
 (1.157 to 1.281 ms), and util first semantic source first (16.380 to
 19.023 ms). None of them moved against the 1.0.0 captures, and each is
-within its target. Every latency cell meets its adopted target, and every
-memory value its memory target; the targets don't change with a
-re-baseline ([Enforcement](#enforcement)).
+within its target. Every latency cell in the 2026-11-29 captures meets its
+adopted target, and every memory value its memory target. The targets stay
+fixed through a re-baseline ([Enforcement](#enforcement)).
 
 ## Measured baselines
 
 Every latency cell is in milliseconds over 30 measured operations, with p50,
-p95, p10, p90, and the median absolute deviation (MAD). These baselines were
-recorded on 2026-11-29 with the worker on CPU 14 ([Evidence](#evidence)).
+p95, p10, p90, and the median absolute deviation (MAD). The baselines were
+recorded on 2026-11-29, except for [`references_after_edit` on
+2026-12-10](#references_after_edit-budgetsjson-of-2026-12-10). Both used CPU
+14 for the worker ([Evidence](#evidence)).
 The earlier CPU 12 baselines are linked from the [adoption
 captures](#adoption-captures-2026-11-03). The definitions of the clocks,
 percentiles, sample counts, and correctness barriers are [below](#definitions).
@@ -352,10 +358,10 @@ target below applies to a program outside this envelope.
 ## Targets
 
 Every target is a p50/p95 pair in milliseconds on the reference host above.
-The targets were set from the [adoption
-captures](#adoption-captures-2026-11-03) of 2026-11-03, and the Measured
-columns below keep those captures' p50 and p95; the [measured
-baselines](#measured-baselines) are the current capture's. The margin
+The original targets were set from the [adoption
+captures](#adoption-captures-2026-11-03) of 2026-11-03. Their Measured
+columns keep those captures' p50 and p95. The [measured
+baselines](#measured-baselines) record the newer captures. The margin
 policy is: the p50 target is the measured p50 multiplied by 1.25, and the p95
 target is the measured p95 multiplied by 1.5, each rounded up to the value
 shown. The 25% p50 margin is larger than the ordinary analysis spread the
@@ -372,7 +378,7 @@ at the adoption captures, so its Measured columns and its targets, by the
 same margin policy, come from the [2026-12-10
 capture](#references_after_edit-budgetsjson-of-2026-12-10)
 ([ADR-0016 amendment](decisions/0016-performance-budgets.md#amendment-2026-12-10)).
-The targets reflect one successful merge per sample with no worker
+Those targets reflect one successful merge per sample with no worker
 transaction. An already complete snapshot serves the request directly.
 If merging is unavailable or refused, the request waits for one complete
 analysis. Without merging, the earlier Aeneas comparison measured a median
@@ -607,21 +613,22 @@ suite-wide test settings require a human merge.
 
 ## Adoption decision table
 
-The maintainer adopted every row on 2026-11-03, with the values exactly as
-proposed ([ADR-0016](decisions/0016-performance-budgets.md)).
+The maintainer adopted the original rows on 2026-11-03, with the values
+exactly as proposed ([ADR-0016](decisions/0016-performance-budgets.md)).
 
 | Question | Adopted value | Status |
 | --- | --- | --- |
-| Exact numeric rows | The target tables above, at revision `139db84582d7f230bd28e3609d2699a200878fe1` on the i7-14700KF reference host, CPU 12. Amended on 2026-11-29: the client and server on CPU 12 and the worker on CPU 14 ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-11-29)). Amended on 2026-12-10: the `references_after_edit` rows, at revision `244fa177821e75e6383af98bd8538fa205ab6525` ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-12-10)) | Adopted 2026-11-03 |
+| Exact numeric rows | The target tables above, at revision `139db84582d7f230bd28e3609d2699a200878fe1` on the i7-14700KF reference host, CPU 12. Amended on 2026-11-29: the client and server on CPU 12 and the worker on CPU 14 ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-11-29)) | Adopted 2026-11-03 |
 | Platforms | Linux x86-64 only; macOS/Rosetta unmeasured | Adopted 2026-11-03 |
 | Noise and sample policy | 30 measured operations per cell, p50/p95, no trimming; a second run before any failure is declared | Adopted 2026-11-03 |
 | Memory envelope | Server 256 MiB HWM, worker 256 MiB HWM, 512 MiB largest simultaneous total | Adopted 2026-11-03 |
 | Enforcement mode | Advisory; no CI gate enabled | Adopted 2026-11-03 |
 | Exception and retest authority | The maintainer | Adopted 2026-11-03 |
+| `references_after_edit` targets | The rows from the [2026-12-10 capture](#references_after_edit-budgetsjson-of-2026-12-10) at revision `244fa177821e75e6383af98bd8538fa205ab6525` ([ADR-0016](decisions/0016-performance-budgets.md#amendment-2026-12-10)) | Adopted 2026-12-10 |
 
 ## Adoption captures, 2026-11-03
 
-The adopted targets come from captures that ran on 2026-11-03 (UTC) on the
+The original targets come from captures that ran on 2026-11-03 (UTC) on the
 same reference host, pinned with `taskset` to CPU 12 (governor `powersave`),
 with the analysis worker on CPU 12 too, beside the client and the server:
 Linux `7.0.0-42-generic` x86-64/glibc 2.43 and Python 3.14.4. The
@@ -650,7 +657,7 @@ host slowed the last four blocks of the error-result capture; those blocks
 set its p95 values and the `error_analysis` p95 target, as the changes below
 describe. The raw JSON files, build log, and binary and corpus hashes were
 kept in a scratch directory that no longer exists. The [target
-tables](#targets) keep each cell's measured p50 and p95 and the [memory
+tables](#targets) keep each original cell's measured p50 and p95 and the [memory
 targets](#memory-targets) the measured maxima. See the [full baseline
 tables before the 2026-11-29 re-baseline](https://github.com/SaltedTan/virgil-language-server/blob/b987c84cb25036fe4baa753f384f0c2d789778a3/docs/performance-budgets.md#measured-baselines).
 
