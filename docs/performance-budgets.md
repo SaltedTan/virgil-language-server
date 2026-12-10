@@ -372,10 +372,12 @@ at the adoption captures, so its Measured columns and its targets, by the
 same margin policy, come from the [2026-12-10
 capture](#references_after_edit-budgetsjson-of-2026-12-10)
 ([ADR-0016 amendment](decisions/0016-performance-budgets.md#amendment-2026-12-10)).
-They apply to a build that merges partial analyses
-([ADR-0022](decisions/0022-merge-partial-results.md)); without merging,
-the scenario waits for a complete analysis, about 225 ms on Aeneas
-([measurements](benchmarks.md#merging-partial-analyses-2026-12-07)).
+The targets reflect one successful merge per sample with no worker
+transaction. An already complete snapshot serves the request directly.
+If merging is unavailable or refused, the request waits for one complete
+analysis. Without merging, the earlier Aeneas comparison measured a median
+of about 225 ms. ([ADR-0022](decisions/0022-merge-partial-results.md),
+[Aeneas comparison](benchmarks.md#merging-partial-analyses-2026-12-07))
 
 Targets are Linux reference-host values. The macOS/Rosetta cells are
 [unmeasured](#unmeasured-cells), so there is no macOS target.

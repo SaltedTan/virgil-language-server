@@ -186,7 +186,7 @@ severity, URI, and edited version.
 | `completion_hit` | Immediately repeat the identical completion at the same position and version. |
 | `syntax_diagnostic` | Full-text `didChange` appending `def benchBroken = ;` to a nonempty `publishDiagnostics` for that version. Only the edited file's parser runs on this path. |
 | `semantic_diagnostic` | Full-text `didChange` appending an unresolved global to its nonempty diagnostic publication, including the 200 ms debounce and the project's automatic analysis. With partial analyses ([ADR-0021](decisions/0021-partial-analysis-snapshots.md)), that analysis collects occurrences for the open query document only. |
-| `references_after_edit` | After the restore, which edits the query document and waits for that edit's automatic analysis, `references` at once, to its decoded reply. With partial analyses, the request merges the edit's partial snapshot into the last complete one, or waits for one complete analysis on a build that doesn't merge; see [Complete snapshots](#complete-snapshots). |
+| `references_after_edit` | After the restore edits the query document and waits for its automatic analysis, times `references` through the decoded reply. The request uses a complete snapshot directly. A partial snapshot needs one merge with no worker transaction, or one complete analysis if merging is unavailable or refused. See [Complete snapshots](#complete-snapshots). |
 
 Before each error edit, an untimed restore sends the original text, awaits a
 successful definition reply, and checks its version. That reply drains the
@@ -267,22 +267,22 @@ of the [benchmark workflow](../.github/workflows/benchmarks.yml), Aeneas
 records whether the second reply reported a complete snapshot. As in the
 navigation inspection, a missing member counts as complete only on a build
 known to predate version 19.
-With `--require-probes`, a sample whose snapshot was partial must
-show exactly one worker transaction, an automatic
-analysis whose `snapshot_complete` is 1, with no worker start, or, on a build
-that merges ([ADR-0022](decisions/0022-merge-partial-results.md)), one merge
-for the request (`merged` 2) and no worker transaction. A sample whose
-snapshot was complete must show no transaction. This covers a build that
+With `--require-probes`, a sample that starts partial and merges must show
+one request merge (`merged` 2) with no worker transaction. If merging is
+unavailable or refused, for example because the context has no base, the
+sample must show one automatic worker analysis with `snapshot_complete` 1
+and no worker start. A sample whose snapshot was already complete must show
+no transaction. This covers a build that
 predates version 19, a build with partial analyses off, and a project whose
 every file is open, where the automatic analysis selects every file and is
 complete. The scenario runs in every block, after `semantic_diagnostic`, and its
 `latency_ms` is summarized and compared like the other latency scenarios'.
 The [reference baseline](#reference-baseline) table doesn't list it. Its
 latency targets are in the [performance budgets](performance-budgets.md#targets).
-The [resource checks](#resource-checks) exclude it: on a build that merges, a
-measured sample has no worker transaction, and the complete analysis that a
-build without merging runs, or a build whose merge is refused, is not
-reviewed there.
+The resource checks exclude the scenario. A successful merge or an already
+complete snapshot uses no worker transaction. The exclusion also covers
+the complete analysis when merging is unavailable or refused.
+([Resource checks](#resource-checks), [ADR-0022](decisions/0022-merge-partial-results.md))
 
 ### Error-result regression
 

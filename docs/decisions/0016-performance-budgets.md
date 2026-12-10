@@ -60,14 +60,6 @@ The amendment changes only where the benchmark runs the worker. The adopted targ
 
 The maintainer adopted targets for the benchmark's `references_after_edit` scenario, which times the first every-file request after an edit ([benchmark guide](../benchmarks.md#complete-snapshots)). The scenario was added on 2026-12-06 with [ADR-0021](0021-partial-analysis-snapshots.md), after the adoption, so the adopted tables had no row for it.
 
-The rows come from a capture of 2026-12-10 at revision `244fa177821e75e6383af98bd8538fa205ab6525`, in the reference environment of the 2026-11-29 amendment and with the adopted sample policy, 30 measured operations per cell. That revision is the first that answers the request by merging the edit's partial snapshot into the last complete one ([ADR-0022](0022-merge-partial-results.md)), with no worker analysis. The targets follow the adopted margin policy, the measured p50 multiplied by 1.25 and the measured p95 by 1.5, each rounded up:
+The rows come from the 2026-12-10 capture at revision `244fa177821e75e6383af98bd8538fa205ab6525`, in the reference environment of the 2026-11-29 amendment, with 30 measured operations per cell. Each sample in that capture used one merge with no worker transaction. The targets follow the adopted margin policy. ([2026-12-10 baseline](../performance-budgets.md#references_after_edit-budgetsjson-of-2026-12-10), [target tables](../performance-budgets.md#targets), [ADR-0022](0022-merge-partial-results.md))
 
-| Project | Measured p50 / p95 | Target p50 / p95 |
-| --- | ---: | ---: |
-| small | 0.092 / 0.127 ms | 1 / 1 ms |
-| util | 0.537 / 0.601 ms | 1 / 1 ms |
-| Aeneas | 4.591 / 4.887 ms | 6 / 8 ms |
-
-[performance-budgets.md](../performance-budgets.md#targets) remains the source of the target numbers. The targets hold a build to the merge: a build that ran a complete analysis for this request, about 225 ms on Aeneas [without merging](../benchmarks.md#merging-partial-analyses-2026-12-07), would miss them.
-
-The amendment adds these rows only. The other targets, the reference environment, the noise and sample policy, the memory envelope, and the enforcement mode don't change, and the other measured baselines stay those of 2026-11-29. With it, the [resource checks](../benchmarks.md#resource-checks) exclude the scenario, since a measured sample has no worker transaction to check.
+The amendment adds these rows only. The other targets, the reference environment, the noise and sample policy, the memory envelope, and the enforcement mode don't change, and the other measured baselines stay those of 2026-11-29. The resource checks exclude the scenario whether it merges, uses an already complete snapshot, or waits for one complete analysis when merging is unavailable or refused. ([Resource checks](../benchmarks.md#resource-checks))
