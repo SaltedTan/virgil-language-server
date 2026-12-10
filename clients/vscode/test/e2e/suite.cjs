@@ -1585,10 +1585,10 @@ async function actionDuringRecovery(failures, words, action) {
     fs.rmSync(path.join(directory, 'hold'));
     await done;
     const replacement = action === 'restart' ? script : server;
-    await waitFor('the replacement to start, and the recovered server to exit', () => {
+    await waitFor('the replacement to start and both server exits to be logged', () => {
       const text = log();
       return text.includes(`Starting ${replacement} --stdio`) && text.includes('Started virgil-lsp ')
-        && recorded(directory, 'exits').length > 0;
+        && recorded(directory, 'exits').length > 0 && count(text, 'Server process exited ') >= 2;
     }, 20000);
     expectStoppedAfterRecovery(directory, held);
     assert.deepEqual(recorded(directory, 'released'), [`${held} removed`]);
