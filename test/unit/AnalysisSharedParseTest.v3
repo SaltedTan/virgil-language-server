@@ -9,6 +9,7 @@ def X = [
 	T("SharedParse:carriage_returns", carriage_returns),
 	T("SharedParse:parse_failure", parse_failure),
 	T("SharedParse:parse_budget", parse_budget),
+	T("SharedParse:size_limit", size_limit),
 	T("SharedParse:server", server),
 	T("SharedParse:verify", verify),
 	()
@@ -167,6 +168,35 @@ def parse_failure(t: Tester) {
 	AeneasAdapter.parseDocument(PATH, doc, []);
 	same(t, expected, answers(doc, []));
 	t.asserti(1, AnalysisSharedParse.parses);
+}
+// A text longer than the limit is parsed as before the sharing: nothing is
+// held, each consumer parses for itself, and the answers are the same. A text
+// of exactly the limit is held.
+def size_limit(t: Tester) {
+	var expected = separate(CLEAN, []);
+	start();
+	AnalysisSharedParse.maxTextBytes = CLEAN.length - 1;
+	var doc = Arrays.dup(CLEAN);
+	var result = AeneasAdapter.parseDocument(PATH, doc, []);
+	t.asserti(0, result.diagnostics.length);
+	t.assert(!AnalysisSharedParse.holds(), "a text over the limit is not held");
+	same(t, expected, answers(doc, []));
+	t.asserti(0, AnalysisSharedParse.reuses);
+	t.asserti(4, AnalysisSharedParse.parses);
+	// A held parse of another text is dropped, not left behind.
+	AnalysisSharedParse.maxTextBytes = AnalysisSharedParse.MAX_TEXT_BYTES;
+	AeneasAdapter.parseDocument(PATH, Arrays.dup(BROKEN), []);
+	t.assert(AnalysisSharedParse.holds(), "held within the limit");
+	AnalysisSharedParse.maxTextBytes = CLEAN.length - 1;
+	AeneasAdapter.parseDocument(PATH, doc, []);
+	t.assert(!AnalysisSharedParse.holds(), "the earlier parse is dropped");
+	AnalysisSharedParse.maxTextBytes = CLEAN.length;
+	start();
+	AeneasAdapter.parseDocument(PATH, doc, []);
+	t.assert(AnalysisSharedParse.holds(), "a text of exactly the limit is held");
+	same(t, expected, answers(doc, []));
+	t.asserti(3, AnalysisSharedParse.reuses);
+	AnalysisSharedParse.maxTextBytes = AnalysisSharedParse.MAX_TEXT_BYTES;
 }
 // A text over the parse budget is refused before the kept parse is read, and
 // the server drops the parse that it kept when a document's text goes over.

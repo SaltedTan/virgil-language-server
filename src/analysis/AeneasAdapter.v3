@@ -543,14 +543,15 @@ component AeneasAdapter {
 		return result;
 	}
 	// {parseFile} of an open document's text for its syntax diagnostics
-	// (LspParserDiagnostics). A text without a carriage return is parsed with
+	// (LspParserDiagnostics). A text without a carriage return, of at most
+	// AnalysisSharedParse.maxTextBytes, is parsed with
 	// a syntax index, and the parse is kept (AnalysisSharedParse) for folding
 	// ranges, document symbols, and selection ranges of the same text array
 	// with the same options, which would otherwise parse the same bytes again.
 	def parseDocument(path: string, input: Array<byte>, options: Array<string>) -> FileParseResult {
 		AnalysisSharedParse.clear();
 		AnalysisSharedParse.parses++;
-		if (hasCarriageReturn(input)) return parseFile(path, input, options);
+		if (input.length > AnalysisSharedParse.maxTextBytes || hasCarriageReturn(input)) return parseFile(path, input, options);
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
 		setLanguageOptions(options);
 		var file = AnalysisSingleFileParser.parse(path, input, errors, syntax, TypeCache.new(), null);
