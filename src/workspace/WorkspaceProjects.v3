@@ -55,7 +55,7 @@ class WorkspaceConfig(path: string) {
 // next instant probes the directories again.
 class ProjectLookupInstant {
 	def nearestByDir = OrderedStringMap<string>.new();
-	var directoryBytes: int;
+	var ancestorBytes: int;
 }
 // The owner of each of {sources}, as WorkspaceProjects.owners gives them, kept
 // for the context whose sources they are. Owners are a function of each
@@ -100,7 +100,7 @@ class WorkspaceProjects(store: DocumentStore) {
 	def MAX_RETAINED_BYTES = 4 * 1024 * 1024;
 	def MAX_SOURCE_REFERENCES = 8192;
 	def MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
-	def MAX_LOOKUP_DIRECTORY_BYTES = 256 * 1024;
+	def MAX_LOOKUP_ANCESTOR_BYTES = 256 * 1024;
 	// The work, in ProjectGlobMatcher steps, that one request may spend to find
 	// whether another program owns its files (otherProgram). Tests lower it.
 	def MAX_OWNERSHIP_STEPS = 8000000;
@@ -113,12 +113,13 @@ class WorkspaceProjects(store: DocumentStore) {
 	// dependency that a context's list still holds from the old root.
 	var virgilRoot: string;
 	var ownershipSteps = MAX_OWNERSHIP_STEPS;
-	var lookupDirectoryBudget = MAX_LOOKUP_DIRECTORY_BYTES;
+	var lookupAncestorBudget = MAX_LOOKUP_ANCESTOR_BYTES;
 	// Tests set it: sourceOwners then computes each reused owner from scratch
 	// and stops the process if the two differ.
 	var verifyReuse = false;
 	// The paths whose contexts select() has found and ranked, for tests.
 	def var selections: long;
+	def var directoryWalks: long;
 	var warn: string -> void;
 	var info: string -> void;
 	var onConfig: WorkspaceConfig -> void;
@@ -287,22 +288,26 @@ class WorkspaceProjects(store: DocumentStore) {
 	private def nearestIn(instant: ProjectLookupInstant, dir: string) -> string {
 		var known = instant.nearestByDir;
 		if (known.has(dir)) return known[dir];
+		directoryWalks++;
 		var boundary = nearestBoundary(dir);
-		var walked: Vector<string>, result: string, directoryBytes = instant.directoryBytes;
+		var walked: Vector<string>, result: string, ancestorBytes = instant.ancestorBytes;
 		for (d = dir; true; d = ProjectFiles.parent(d)) {
-			if (known.has(d)) { result = known[d]; break; }
-			if (d.length <= lookupDirectoryBudget - directoryBytes) {
-				if (walked == null) walked = Vector<string>.new();
-				walked.put(d);
-				directoryBytes += d.length;
+			if (d != dir) {
+				if (known.has(d)) { result = known[d]; break; }
+				if (d.length <= lookupAncestorBudget - ancestorBytes) {
+					if (walked == null) walked = Vector<string>.new();
+					walked.put(d);
+					ancestorBytes += d.length;
+				}
 			}
 			result = markerIn(d);
 			if (result != null) break;
 			if (Strings.equal(d, boundary) || Strings.equal(d, "/")) break;
 		}
+		known[dir] = result;
 		if (walked != null) {
 			for (i < walked.length) known[walked[i]] = result;
-			instant.directoryBytes = directoryBytes;
+			instant.ancestorBytes = ancestorBytes;
 		}
 		return result;
 	}

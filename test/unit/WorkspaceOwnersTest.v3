@@ -126,20 +126,29 @@ def test_owner_reuse_unchanged(t: Tester) {
 }
 def test_owner_probe_budget(t: Tester) {
 	var w = plainWorkspace(t);
+	write(t, "app/Extra.v3", "def extra = 1;\n");
 	write(t, "shared/.virgil-lsp.json", NESTED);
-	var app = context(t, w, "app");
+	var app = context(t, w, "app"), tool = context(t, w, "tool");
 	w.load(path("shared/.virgil-lsp.json"));
 	var paths = Array<string>.new(app.sources.length);
 	for (i < paths.length) paths[i] = app.sources[i].path;
-	var expected = [("app/Main.v3", "app"), ("shared/Greeting.v3", "nested"), ("shared/sub/Deep.v3", "nested")];
-	for (limit in [(w.lookupDirectoryBudget, 4), (path("app").length, 1), (0, 0)]) {
-		w.lookupDirectoryBudget = limit.0;
+	var expected = [("app/Extra.v3", "app"), ("app/Main.v3", "app"), ("shared/Greeting.v3", "nested"), ("shared/sub/Deep.v3", "nested")];
+	for (limit in [(w.lookupAncestorBudget, 4), (root().length - 1, 3), (0, 3)]) {
+		w.lookupAncestorBudget = limit.0;
 		var instant = ProjectLookupInstant.new();
+		var before = w.directoryWalks;
 		assertExpectedOwners(t, app, w.sourceOwners(app, instant), expected);
-		assertExpectedOwners(t, app, w.owners(paths), expected);
+		t.assertl(3, w.directoryWalks - before);
 		t.asserti(limit.1, instant.nearestByDir.length);
-		t.assert(instant.directoryBytes <= limit.0, "directory keys fit in the byte budget");
+		t.assert(instant.ancestorBytes <= limit.0, "ancestor keys fit in the byte budget");
+		before = w.directoryWalks;
+		assertExpectedOwners(t, tool, w.sourceOwners(tool, instant), [("tool/Tool.v3", "tool"), ("shared/Greeting.v3", "nested")]);
+		t.assertl(1, w.directoryWalks - before);
+		before = w.directoryWalks;
+		assertExpectedOwners(t, app, w.owners(paths), expected);
+		t.assertl(3, w.directoryWalks - before);
 	}
+	remove("app/Extra.v3");
 	remove("shared/.virgil-lsp.json");
 }
 // A project file's text changed on disk between two lookups.
