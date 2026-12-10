@@ -54,9 +54,11 @@ class WorkspaceConfig(path: string) {
 // A load that advances the workspace generation clears all directory answers.
 class ProjectLookupInstant {
 	def var nearestByDir = OrderedStringMap<string>.new();
+	def var epoch = 1;
 	var ancestorBytes: int;
 	def clear() {
 		nearestByDir = OrderedStringMap<string>.new();
+		epoch++;
 		ancestorBytes = 0;
 	}
 }
@@ -526,6 +528,7 @@ class WorkspaceProjects(store: DocumentStore) {
 	}
 	// Retires {c}'s projects and clears its published diagnostics.
 	private def forget(c: WorkspaceConfig) {
+		invalidateOwnerState();
 		for (ctx in c.contexts) parseableText.removeContext(ctx);
 		if (c.revision != null) c.revision.current = false;
 		c.revision = ProjectRevision.new(ProjectFiles.uri(c.path), ++nextRevision);
@@ -536,6 +539,7 @@ class WorkspaceProjects(store: DocumentStore) {
 	private def refreshConfigs(preflight: bool) {
 		pruneDeleted();
 		if (preflight) {
+			invalidateOwnerState();
 			for (i < configs.length) { for (ctx in configs[i].contexts) ctx.sources = []; }
 		}
 		if (!discovered) {
@@ -571,6 +575,7 @@ class WorkspaceProjects(store: DocumentStore) {
 				if (fd >= 0) HostOs.close(fd);
 				if (fd == -2 || fd == -20) {
 					update(c, false);
+					invalidateOwnerState();
 					c.revision.current = false;
 					continue;
 				}
@@ -731,6 +736,7 @@ class WorkspaceProjects(store: DocumentStore) {
 		}
 		var available = MAX_PROJECTS - projectCount;
 		var changed = c.revision == null || !same || c.unreadable != unreadable || (c.capacityRejected && c.rejectedAvailable != available);
+		if (changed || (preflight && c.contexts.length > 0)) invalidateOwnerState();
 		if (changed) {
 			for (ctx in c.contexts) parseableText.removeContext(ctx);
 			if (c.revision != null) c.revision.current = false;
@@ -850,12 +856,17 @@ class WorkspaceProjects(store: DocumentStore) {
 		var reuse = memo != null && memo.sources == sources && memo.generation == generation;
 		if (!reuse) memo = ProjectOwnerMemo.new(sources);
 		var start = generation, dirs = memo.dirs, nearest = Array<string>.new(dirs.length);
+		var resolvedAt = Array<int>.new(dirs.length);
 		var matched = if(reuse, Array<bool>.new(dirs.length));
 		var governingByPath = OrderedStringMap<WorkspaceConfig>.new();
 		var result = Array<ProjectContext>.new(sources.length);
 		for (i < sources.length) {
 			var d = memo.dirOf[i];
-			var path = nearest[d] = nearestIn(instant, dirs[d]);
+			if (resolvedAt[d] != instant.epoch) {
+				nearest[d] = nearestIn(instant, dirs[d]);
+				resolvedAt[d] = instant.epoch;
+			}
+			var path = nearest[d];
 			var governing = governingForLookup(instant, governingByPath, path);
 			if (generation != start) reuse = false;
 			if (reuse && !matched[d]) {
@@ -880,6 +891,13 @@ class WorkspaceProjects(store: DocumentStore) {
 		}
 		return result;
 	}
+	private def invalidateOwnerState() {
+		if (seenSources == null) return;
+		seenSources = null;
+		generation++;
+		for (i < memoContexts.length) memoContexts[i].ownerMemo = null;
+		memoContexts.clear();
+	}
 	// Moves the generation, and forgets every owner memo, unless what select()
 	// reads is still what it was when this last looked: the same
 	// configurations, in the same order, with the same revision, diagnostics
@@ -894,7 +912,7 @@ class WorkspaceProjects(store: DocumentStore) {
 	// memo and after each load; the other entry points that change
 	// configurations call it only to release stale memos at once.
 	private def checkState() {
-		var same = configs.length == seenRevisions.length, n = 0;
+		var same = seenSources != null && configs.length == seenRevisions.length, n = 0;
 		for (i < configs.length) {
 			if (!same) break;
 			var c = configs[i];
@@ -905,9 +923,7 @@ class WorkspaceProjects(store: DocumentStore) {
 			}
 		}
 		if (same && n == seenSources.length) return;
-		generation++;
-		for (i < memoContexts.length) memoContexts[i].ownerMemo = null;
-		memoContexts.clear();
+		invalidateOwnerState();
 		var revisions = Array<ProjectRevision>.new(configs.length), diagnostics = Array<Array<ProjectConfigDiagnostic>>.new(configs.length);
 		var counts = Array<int>.new(configs.length), sources = Vector<Array<ProjectSource>>.new();
 		for (i < configs.length) {

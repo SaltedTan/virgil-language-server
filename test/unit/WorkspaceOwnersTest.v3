@@ -260,12 +260,23 @@ def test_owner_config_overlay(t: Tester) {
 }
 // A source added to and removed from the expansions.
 def test_owner_reexpand(t: Tester) {
-	var w = plainWorkspace(t), app = context(t, w, "app");
+	var w = plainWorkspace(t);
+	w.refresh();
+	var app = context(t, w, "app"), config = w.load(path(".virgil-lsp.json"));
 	check(t, w, app, SHARED_TO_APP);
 	t.assert(app.ownerMemo != null, "lookup kept an owner memo");
 	var count = app.sources.length;
+	var published = [false];
+	config.published = null;
+	w.onConfig = fun (c: WorkspaceConfig) {
+		if (c != config) return;
+		published[0] = true;
+		t.assert(app.ownerMemo == null, "re-expansion released the owner memo before publishing");
+	};
 	write(t, "app/Extra.v3", "def extra = 1;\n");
 	w.reexpand();
+	w.onConfig = null;
+	t.assert(published[0], "re-expanded configuration was published");
 	t.asserti(count + 1, app.sources.length);
 	t.assert(app.ownerMemo == null, "re-expansion released the owner memo");
 	check(t, w, app, [("app/Main.v3", "app"), ("app/Extra.v3", "app"), ("shared/Greeting.v3", "app")]);
