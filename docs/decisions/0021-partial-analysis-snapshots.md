@@ -67,8 +67,7 @@ A request reads one of three things:
 | `textDocument/documentSymbol` | the outline; signatures from its own file's sites, when the snapshot matches the document | Named file; never waits |
 | `textDocument/prepareCallHierarchy` | its file's use; the target's signature and its file's outline | Named file |
 | `callHierarchy/outgoingCalls` | the item file's sites and calls | Named file (the item's). A wait for a closed item file needs a complete analysis. |
-| `typeHierarchy/supertypes` | the item file's sites and their parents | Named file (the item's). A wait for a closed item file needs a complete analysis. |
-| `textDocument/prepareTypeHierarchy` | the target's parent, for a variant case's `variant` data, which a partial result drops when the case is declared in an unselected file | Every file |
+| `textDocument/prepareTypeHierarchy`, `typeHierarchy/supertypes` | the parent of a returned case for its `data.variant`. A partial snapshot omits this link for cases in unselected files. A [supertype can be a case](../architecture.md#type-hierarchy) even though verification reports an error. | Every file |
 | `typeHierarchy/subtypes` | every file's parents | Every file |
 | `callHierarchy/incomingCalls` | every file's calls and sites | Every file |
 | `textDocument/references` | every file's occurrences | Every file |

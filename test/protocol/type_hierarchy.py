@@ -185,11 +185,49 @@ def run(exe, root):
         s.close()
 
 
+def run_closed_case_supertype(exe, root):
+    # W cannot legally extend a case, but verification still resolves V.A.
+    # Even when V.v3 is closed, the case item must expand back to V.
+    v_text = 'type V {\n\tcase A;\n}\n'
+    w_text = 'type W extends V.A {\n\tcase B;\n}\n'
+    v, w = root / 'V.v3', root / 'W.v3'
+    v.write_text(v_text)
+    w.write_text(w_text)
+    (root / '.virgil-lsp.json').write_text(json.dumps({'version': 1, 'projects': [
+        {'name': 'open', 'compilerArgs': ['-lang:open-types'], 'sources': ['V.v3', 'W.v3']}]}))
+    s = worker.Session(exe, '--idle-completion-ms=0')
+    try:
+        s.result(s.send('initialize', {'rootUri': root.as_uri()}))
+        open_file(s, w, w_text)
+        w_item = item(w, w_text, 'type W', 'W', '\n}', 'type W extends V.A')
+        a_item = item(v, v_text, 'case A', 'A', ';', 'case A', 'V')
+        v_item = item(v, v_text, 'type V', 'V', '\n}', 'type V')
+        assert prepare(s, w, w_text, 'type W', 5) == [w_item]
+        change(s, w, w_text + '\n', 2)
+        # Hover waits for the edit's partial analysis without completing it.
+        s.result(s.send('textDocument/hover', {
+            'textDocument': {'uri': w.as_uri()}, 'position': position(w_text, 'type W', 5)}))
+        assert s.result(s.send('virgil-lsp/snapshot'))['complete'] is False
+        got = supertypes(s, w_item)
+        assert got == [a_item], got
+        assert s.result(s.send('virgil-lsp/snapshot'))['complete'] is True
+        assert supertypes(s, got[0]) == [v_item]
+        s.shutdown()
+    except BaseException:
+        print(json.dumps(s.transcript, indent=2), file=sys.stderr)
+        print(s.logs(), file=sys.stderr)
+        raise
+    finally:
+        s.close()
+
+
 def main():
     exe = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix='type-hierarchy-', dir=exe.parent) as work:
         run(exe, Path(work))
-    print('protocol type hierarchy: UTF-16, open and closed files, stale edits, moved and deleted declarations, fallback, parse errors, no project, worker replacement, invalid params passed')
+    with tempfile.TemporaryDirectory(prefix='type-hierarchy-case-', dir=exe.parent) as work:
+        run_closed_case_supertype(exe, Path(work))
+    print('protocol type hierarchy: UTF-16, open and closed files, case supertype after an edit, stale edits, moved and deleted declarations, fallback, parse errors, no project, worker replacement, invalid params passed')
 
 
 if __name__ == '__main__':
