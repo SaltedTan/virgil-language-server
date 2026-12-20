@@ -267,6 +267,11 @@ def assertReferences(t: Tester, s: AnalysisSnapshot, sources: Array<AnalysisSour
 				var want = if(withName, named, Arrays.range(sorted, i, j)), got = s.references(d, withName);
 				var error = referencesError(want, got);
 				if (error != null) return t.fail3("references of %s%s: %s", describe(d), if(withName, " with its name", ""), error);
+				if (withName) for (file in got) {
+					if (!Arrays.equal(file.1, s.referencesIn(file.0, d))) {
+						return t.fail2("document references of %s differ in %s", describe(d), file.0);
+					}
+				}
 			}
 		}
 		i = j;

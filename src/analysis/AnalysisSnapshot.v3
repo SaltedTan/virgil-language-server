@@ -415,6 +415,48 @@ class AnalysisSnapshot {
 		if (decl == null) return [];
 		return referencesOf([decl], withName);
 	}
+	// For document highlights, the spans that references(decl, true) would
+	// return for one indexed file. Compare each use's target directly so we
+	// need neither the other files' uses nor a scan of all declarations.
+	def referencesIn(path: string, decl: AnalysisDeclaration) -> Array<int> {
+		var file = fileOf(path);
+		if (file == null || decl == null) return [];
+		var r = decl.range;
+		var hasName = r.beginOffset >= 0 && r.path != null && Strings.equal(r.path, path);
+		// Count first to allocate just the result. A use at the declaration's
+		// own span contributes only the name.
+		var count = if(hasName, 1);
+		for (i < file.targets.length) {
+			if (!sameNameToken(declarations[file.target(i)], decl)) continue;
+			if (hasName && file.spans(i, r.beginOffset, r.endOffset)) continue;
+			count++;
+		}
+		if (count == 0) return [];
+		var spans = Array<int>.new(2 * count), n = 0, needName = hasName;
+		for (i < file.targets.length) {
+			if (!sameNameToken(declarations[file.target(i)], decl)) continue;
+			var begin = file.occurrenceBegin(i), end = file.occurrenceEnd(i);
+			if (hasName && begin == r.beginOffset && end == r.endOffset) continue;
+			if (needName && r.beginOffset < begin) {
+				spans[n++] = r.beginOffset;
+				spans[n++] = r.endOffset;
+				needName = false;
+			}
+			spans[n++] = begin;
+			spans[n++] = end;
+		}
+		if (needName) {
+			spans[n++] = r.beginOffset;
+			spans[n++] = r.endOffset;
+		}
+		return spans;
+	}
+	private def sameNameToken(d: AnalysisDeclaration, decl: AnalysisDeclaration) -> bool {
+		if (d == decl) return true;
+		var r = decl.range, q = d.range;
+		return r.beginOffset >= 0 && q.beginOffset == r.beginOffset && q.endOffset == r.endOffset
+			&& r.path != null && q.path != null && Strings.equal(q.path, r.path);
+	}
 	// The references of every one of {decls}, as {references} gives them for
 	// one, merged: for each file that has any, in byte order of path, the
 	// begin and end offsets of the uses that resolve to any of them or to a
@@ -482,12 +524,8 @@ class AnalysisSnapshot {
 	private def sharingName(decls: Array<AnalysisDeclaration>) -> Array<int> {
 		var ids = Vector<int>.new();
 		if (decls.length == 1) {
-			var decl = decls[0], r = decl.range;
-			for (i < declarations.length) {
-				var d = declarations[i], q = d.range;
-				if (d == decl || (r.beginOffset >= 0 && q.beginOffset == r.beginOffset
-						&& q.endOffset == r.endOffset && Strings.equal(q.path, r.path))) ids.put(i);
-			}
+			var decl = decls[0];
+			for (i < declarations.length) if (sameNameToken(declarations[i], decl)) ids.put(i);
 			return ids.extract();
 		}
 		var located = Vector<AnalysisRange>.new(), unlocated = Vector<AnalysisDeclaration>.new();
