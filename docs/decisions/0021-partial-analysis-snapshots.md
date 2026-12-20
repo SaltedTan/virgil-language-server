@@ -60,7 +60,7 @@ A request reads one of three things:
 | --- | --- | --- |
 | `textDocument/hover` | its file's use or site; the target's signature, use type, and comment span in the declaration's record; the target file's text for the comment | Named file |
 | `textDocument/definition`, `textDocument/typeDefinition` | its file's use or site, and the declaration range of the definition or resolved type, including a target in an unselected file | Named file |
-| `textDocument/documentHighlight` | `references` restricted to its own file | Named file |
+| `textDocument/documentHighlight` | See [Document highlights](../architecture.md#document-highlights) | Named file |
 | `textDocument/inlayHint` | its file's hints and the ranges of their resolved-type targets, including targets in unselected files | Named file |
 | `textDocument/semanticTokens/full` | its file's uses and sites; targets' kinds, flags, and paths | Named file |
 | `textDocument/signatureHelp`, answered from the snapshot | its file's calls and their signatures | Named file |
