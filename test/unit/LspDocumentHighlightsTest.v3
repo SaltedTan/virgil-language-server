@@ -22,6 +22,7 @@ def X = [
 	T("LspDocumentHighlights:include_declaration", test_include_declaration),
 	T("LspDocumentHighlights:nothing_selected", test_nothing_selected),
 	T("LspDocumentHighlights:cross_file", test_cross_file),
+	T("LspDocumentHighlights:cross_file_shared_tokens", test_cross_file_shared_tokens),
 	T("LspDocumentHighlights:cross_file_matching_offsets", test_cross_file_matching_offsets),
 	T("LspSnapshotRequests:cancelled_cursor_burst", test_cancelled_cursor_burst),
 	T("LspSnapshotRequests:cancel_waiting_methods", test_cancel_waiting_methods),
@@ -530,6 +531,38 @@ def test_cross_file(t: Tester) {
 	var decl = HighlightSpot.new("Decl.v3", 1, 10, 14);
 	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", use.line, use.begin - 2), [S("Decl.thing", 0, 4)], "the component");
 	s.server.close();
+}
+// Both the data type and its single case are declared in the closed
+// file. Their uses in the open file stay together after a snapshot merge.
+def test_cross_file_shared_tokens(t: Tester) {
+	var mergeWasEnabled = AnalysisSnapshotMerge.enabled;
+	AnalysisSnapshotMerge.enabled = true;
+	var refs = "component Refs {\n\tdef make() -> Row {\n\t\treturn Row(1);\n\t}\n}\n";
+	var s = HighlightsTestSession.new(t, refs);
+	s.write(t, "Decl.v3", "type Row(m: int) { }\n");
+	s.open("Refs.v3", 1, refs);
+	s.settle();
+	var snap = s.context().snapshot;
+	t.assert(snap.verified && !snap.complete, "partial snapshot verified");
+	var uses = [HighlightSpot.new("Refs.v3", 1, 15, 18), HighlightSpot.new("Refs.v3", 2, 9, 12)];
+	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", 1, 15), uses, "from the type in a partial snapshot");
+	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", 2, 9), uses, "from the case in a partial snapshot");
+
+	var name = HighlightSpot.new("Decl.v3", 0, 5, 8);
+	name.kind = 1;
+	expectHighlightSpots(t, s, s.answerAfterWait(t, "Decl.v3", 0, 5), [name], "only the shared name in the closed file");
+	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", 2, 9), uses, "only the uses in a complete snapshot");
+
+	s.change("Refs.v3", 2, "component Refs {\n\tdef make() -> Row {\n\t\tvar r = Row(1);\n\t\treturn Row(r.m);\n\t}\n}\n");
+	s.settle();
+	var id = s.highlights("Decl.v3", 0, 5);
+	s.settle();
+	t.assert(s.context().snapshot.mergeTables != null, "the edit within the body merged");
+	expectHighlightSpots(t, s, s.result(t, id), [name], "closed file after the merge");
+	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", 3, 9),
+		[uses[0], HighlightSpot.new("Refs.v3", 2, 10, 13), HighlightSpot.new("Refs.v3", 3, 9, 12)], "updated uses after the merge");
+	s.server.close();
+	AnalysisSnapshotMerge.enabled = mergeWasEnabled;
 }
 // A closed file changed on disk without a file event keeps every stamp
 // current, but its bytes are no longer the ones analyzed. Highlights in the

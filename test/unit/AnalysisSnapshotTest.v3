@@ -3,6 +3,7 @@
 
 def X = [
 	UnitShards.register("AnalysisSnapshot:declaration_paths", declaration_paths),
+	UnitShards.register("AnalysisSnapshot:references_in", references_in),
 	()
 ];
 
@@ -25,4 +26,26 @@ def declaration_paths(t: Tester) {
 	for (i in [-1, int.min, expected.length, int.max]) t.assert(s.declarationPath(i) == null, "invalid declaration index");
 	var empty = AnalysisSnapshot.new(1, [], true, true, [], null, false, []);
 	t.assert(empty.declarationPath(0) == null, "empty declaration table");
+}
+
+// A data type and its single case share a token. Even a use recorded at
+// that token contributes it only once. The same offsets in another file
+// identify a different declaration.
+def references_in(t: Tester) {
+	var paths = ["/a.v3", "/b.v3"];
+	var decls = [
+		AnalysisDeclaration.new(AnalysisDeclKind.CLASS, "Row", AnalysisRange.new(paths[0], 2, 1, 2, 4, 20, 23)),
+		AnalysisDeclaration.new(AnalysisDeclKind.VARIANT_CASE, "Row", AnalysisRange.new(Arrays.dup(paths[0]), 2, 1, 2, 4, 20, 23)),
+		AnalysisDeclaration.new(AnalysisDeclKind.CLASS, "Row", AnalysisRange.new(paths[1], 2, 1, 2, 4, 20, 23))
+	];
+	var s = AnalysisSnapshot.new(1, paths, true, true, [], null, true, decls);
+	var files = AnalysisSnapshotFiles.new(paths);
+	var ranges = [1, 6, 5, 3, 1, 13, 12, 3, 2, 1, 20, 3, 3, 1, 30, 3];
+	files.add(0, AnalysisSnapshotFile.new(ranges, [0, 2, 1, 1], [], [], 0, 1));
+	s.setFiles(files);
+	s.recordSelection();
+	for (i < 2) {
+		t.assert(Arrays.equal([5, 8, 20, 23, 30, 33], s.referencesIn(paths[0], decls[i])), "both uses and the name once, in order");
+	}
+	t.assert(Arrays.equal([12, 15], s.referencesIn(paths[0], decls[2])), "only the use of the foreign declaration");
 }

@@ -16,23 +16,20 @@ component LspDocumentHighlights {
 	def answer(at: LspSnapshotPosition, offset: int, limit: int) -> (bool, JsonRpcReply) {
 		var decl = LspReferences.declaration(at, offset);
 		if (decl == null) return (false, JsonRpcReply.Result(JsonValue.Null));
+		var path = at.path(), spans = at.snapshot.referencesIn(path, decl);
 		var highlights = Vector<JsonValue>.new();
-		for (file in at.snapshot.references(decl, true)) {
-			if (!Strings.equal(file.0, at.path())) continue;
-			var spans = file.1;
-			for (k = 0; k < spans.length; k += 2) {
-				var begin = spans[k], end = spans[k + 1];
-				if (!at.maps(at.index, begin, end)) continue;
-				if (!LspReferences.names(at.text, begin, end, decl.name)) continue;
-				if (highlights.length == limit) {
-					return (true, JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED,
-						Strings.format2("the declaration %s has more than %d document highlights", decl.name, limit))));
-				}
-				var highlight = Strings.newMap<JsonValue>();
-				highlight["range"] = at.range(at.map, begin, end);
-				highlight["kind"] = JsonValue.Int(at.snapshot.highlightKind(at.path(), begin));
-				highlights.put(JsonValue.JObject(highlight));
+		for (k = 0; k < spans.length; k += 2) {
+			var begin = spans[k], end = spans[k + 1];
+			if (!at.maps(at.index, begin, end)) continue;
+			if (!LspReferences.names(at.text, begin, end, decl.name)) continue;
+			if (highlights.length == limit) {
+				return (true, JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED,
+					Strings.format2("the declaration %s has more than %d document highlights", decl.name, limit))));
 			}
+			var highlight = Strings.newMap<JsonValue>();
+			highlight["range"] = at.range(at.map, begin, end);
+			highlight["kind"] = JsonValue.Int(at.snapshot.highlightKind(path, begin));
+			highlights.put(JsonValue.JObject(highlight));
 		}
 		return (true, JsonRpcReply.Result(JsonValue.JArray(highlights.extract())));
 	}
