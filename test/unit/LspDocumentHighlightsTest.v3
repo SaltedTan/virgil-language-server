@@ -535,6 +535,8 @@ def test_cross_file(t: Tester) {
 // Both the data type and its single case are declared in the closed
 // file. Their uses in the open file stay together after a snapshot merge.
 def test_cross_file_shared_tokens(t: Tester) {
+	var mergeWasEnabled = AnalysisSnapshotMerge.enabled;
+	AnalysisSnapshotMerge.enabled = true;
 	var refs = "component Refs {\n\tdef make() -> Row {\n\t\treturn Row(1);\n\t}\n}\n";
 	var s = HighlightsTestSession.new(t, refs);
 	s.write(t, "Decl.v3", "type Row(m: int) { }\n");
@@ -560,6 +562,7 @@ def test_cross_file_shared_tokens(t: Tester) {
 	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", 3, 9),
 		[uses[0], HighlightSpot.new("Refs.v3", 2, 10, 13), HighlightSpot.new("Refs.v3", 3, 9, 12)], "updated uses after the merge");
 	s.server.close();
+	AnalysisSnapshotMerge.enabled = mergeWasEnabled;
 }
 // A closed file changed on disk without a file event keeps every stamp
 // current, but its bytes are no longer the ones analyzed. Highlights in the
