@@ -1848,7 +1848,7 @@ def everyFileReplies(t: Tester, waits: bool) -> Array<JsonValue> {
 	if (!waits) s.server.idleCompletion(IDLE_MS);
 	var first = s.snapshot();
 	t.assert(first != null && !first.complete, "the open document's analysis is partial");
-	var last: JsonValue;
+	var lastDocumentResult: JsonValue;
 	// Shape's name, area's in Shape, and unit's in Make.
 	var shape = s.at(0, 6, ""), area = s.at(1, 5, ""), unit = s.at(4, 5, "");
 	var steps = [
@@ -1857,6 +1857,7 @@ def everyFileReplies(t: Tester, waits: bool) -> Array<JsonValue> {
 		("textDocument/implementation", shape),
 		("textDocument/prepareTypeHierarchy", shape),
 		("typeHierarchy/subtypes", null),
+		("typeHierarchy/supertypes", null),
 		("textDocument/prepareCallHierarchy", unit),
 		("callHierarchy/incomingCalls", null),
 		("textDocument/prepareRename", area),
@@ -1864,9 +1865,9 @@ def everyFileReplies(t: Tester, waits: bool) -> Array<JsonValue> {
 	];
 	for (i < steps.length) {
 		var params = steps[i].1;
-		// An item request takes the item that the prepare request before it returned.
+		// Both directions of a hierarchy use the same prepared item.
 		if (params == null) {
-			var items = expectPartialArray(t, last, 1);
+			var items = expectPartialArray(t, lastDocumentResult, 1);
 			if (items.length != 1) break;
 			params = Strings.format1("{\"item\":%s}", rendered(items[0]));
 		}
@@ -1896,8 +1897,8 @@ def everyFileReplies(t: Tester, waits: bool) -> Array<JsonValue> {
 		var snapshot = s.snapshot();
 		if (everyFile) t.assert(snapshot != null && snapshot.complete, "the request was answered from a complete snapshot");
 		if (!waits) t.assert(snapshot == before, "without another analysis");
-		last = r["result"];
-		results.put(last);
+		if (steps[i].1 != null) lastDocumentResult = r["result"];
+		results.put(r["result"]);
 	}
 	var replies = results.extract();
 	if (replies.length == steps.length) expectEveryFileResults(t, s, replies);
@@ -1931,14 +1932,15 @@ def expectEveryFileResults(t: Tester, s: PartialServerSession, replies: Array<Js
 	expectPartialLocations(t, replies[0], [(a, 0, 6, 11), (b, 0, 21, 26), (b, 4, 14, 19)]);
 	expectPartialLocations(t, replies[1], [(b, 1, 5, 9)]);
 	expectPartialLocations(t, replies[2], [(b, 0, 6, 12)]);
-	for (e in [(3, a, "Shape"), (4, b, "Square"), (5, a, "unit")]) {
+	for (e in [(3, a, "Shape"), (4, b, "Square"), (6, a, "unit")]) {
 		for (item in expectPartialArray(t, replies[e.0], 1)) {
 			t.assert_string(e.1, JsonValue.String.!(field(item, "uri")).v);
 			t.assert_string(e.2, JsonValue.String.!(field(item, "name")).v);
 		}
 	}
+	expectPartialArray(t, replies[5], 0);
 	var callers = [(b, "Square", "area", 1, 33), (b, "Use", "total", 4, 53), (c, "Extra", "more", 1, 33)];
-	var calls = expectPartialArray(t, replies[6], callers.length);
+	var calls = expectPartialArray(t, replies[7], callers.length);
 	for (i < calls.length) {
 		var e = callers[i], from = field(calls[i], "from");
 		t.assert_string(e.0, JsonValue.String.!(field(from, "uri")).v);
@@ -1946,10 +1948,10 @@ def expectEveryFileResults(t: Tester, s: PartialServerSession, replies: Array<Js
 		t.assert_string(e.2, JsonValue.String.!(field(from, "name")).v);
 		for (range in expectPartialArray(t, field(calls[i], "fromRanges"), 1)) expectPartialRange(t, range, e.3, e.4, e.4 + 4);
 	}
-	t.assert_string("area", JsonValue.String.!(field(replies[7], "placeholder")).v);
-	expectPartialRange(t, field(replies[7], "range"), 1, 5, 9);
+	t.assert_string("area", JsonValue.String.!(field(replies[8], "placeholder")).v);
+	expectPartialRange(t, field(replies[8], "range"), 1, 5, 9);
 	var documents = [(a, JsonValue.Int(s.version), [(1, 5, 9)]), (b, JsonValue.Null, [(1, 5, 9), (4, 39, 43)])];
-	var changes = expectPartialArray(t, field(replies[8], "documentChanges"), documents.length);
+	var changes = expectPartialArray(t, field(replies[9], "documentChanges"), documents.length);
 	for (i < changes.length) {
 		var e = documents[i], doc = field(changes[i], "textDocument");
 		t.assert_string(e.0, JsonValue.String.!(field(doc, "uri")).v);
@@ -1968,8 +1970,8 @@ def expectEveryFileResults(t: Tester, s: PartialServerSession, replies: Array<Js
 // and override.
 def test_partial_every_file_requests(t: Tester) {
 	var complete = everyFileReplies(t, false), partial = everyFileReplies(t, true);
-	t.asserti(9, complete.length);
-	t.asserti(9, partial.length);
+	t.asserti(10, complete.length);
+	t.asserti(10, partial.length);
 	for (i < Ints.min(complete.length, partial.length)) {
 		var expected = rendered(complete[i]), actual = rendered(partial[i]);
 		if (!Strings.equal(expected, actual)) {

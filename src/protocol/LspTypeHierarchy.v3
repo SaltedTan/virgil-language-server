@@ -21,10 +21,11 @@ class LspTypeHierarchy {
 	var clientKinds = LspSymbolKind.symbols(null);
 
 	def register(dispatcher: JsonRpcDispatcher, requests: LspSnapshotRequests) {
-		// A variant case's item names its variant, which is its parent: a
-		// partial snapshot lacks the parent of a case in an unselected file.
+		// A case item needs its parent variant, which a partial snapshot
+		// omits for cases in unselected files. With -lang:open-types even
+		// an invalid "type W extends V.A" can resolve to the case A.
 		requests.registerPrepared(dispatcher, "textDocument/prepareTypeHierarchy", "type hierarchy", REQUIRES, preparePosition).everyFile = true;
-		requests.registerItem(dispatcher, "typeHierarchy/supertypes", "supertypes", ITEM_REQUIRES, prepareItem(_, false));
+		requests.registerItem(dispatcher, "typeHierarchy/supertypes", "supertypes", ITEM_REQUIRES, prepareItem(_, false)).everyFile = true;
 		requests.registerItem(dispatcher, "typeHierarchy/subtypes", "subtypes", ITEM_REQUIRES, prepareItem(_, true)).everyFile = true;
 	}
 	private def preparePosition(params: HashMap<string, JsonValue>) -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply) {
