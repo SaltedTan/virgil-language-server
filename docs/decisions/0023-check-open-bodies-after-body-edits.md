@@ -81,7 +81,7 @@ The same probe measured what skipping bodies without a comparison would do. Amon
 
 ## Consequences
 
-- While typing in a body, a partial analysis is 22 to 33% shorter, and the replies that wait for it arrive sooner ([measurements](../benchmarks.md#checking-only-the-open-files-bodies-2026-12-24)).
+- While typing in a body, a partial analysis is about 30% shorter, and the replies that wait for it arrive sooner ([measurements](../benchmarks.md#checking-only-the-open-files-bodies-2026-12-24)).
 - An edit to a signature, or any other edit outside bodies, takes as long as before.
 - A project with an error outside any method body, such as an unresolved field type, checks every body until it is fixed.
 - With every file of a project open, its analyses are complete and nothing changes.
