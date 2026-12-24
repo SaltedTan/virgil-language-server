@@ -1336,6 +1336,7 @@ class WorkerCpu(unittest.TestCase):
                 self.assertEqual(row["final_resources"][1]["cpus_allowed"], [mask])
                 self.assertEqual(row["worker_cpu"]["moved_at_end"], 1)
                 self.assertEqual(row["worker_cpu"]["moves"][0]["cpu_before_move_ns"], used)
+                self.assertEqual(row["worker_cpu"]["moves"][0]["cpu_at_move_ns"], used)
                 self.assertEqual(row["worker_cpu"]["problems"], problems)
 
 if __name__ == "__main__":

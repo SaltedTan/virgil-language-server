@@ -183,7 +183,7 @@ class WorkerCpu:
               "at nice 19, polling the servers' children in /proc about every millisecond")
 
     def __init__(self, cpu, executables, timeout=10):
-        self.cpu, self.offset, self.moves, self.late = cpu, 0, collections.defaultdict(list), {}
+        self.cpu, self.offset, self.moves, self.late, self.end_cpu = cpu, 0, collections.defaultdict(list), {}, {}
         self.out = tempfile.TemporaryFile()
         self.proc = subprocess.Popen([sys.executable, "-I", str(self.HELPER), str(os.getpid()), str(cpu),
                                       *(str(exe) for exe in executables)],
@@ -217,10 +217,19 @@ class WorkerCpu:
                 move = {"status": status, "worker": int(fields[1]),
                         "start_ticks": None if fields[2] == "-" else int(fields[2])}
                 if status == "moved":
-                    move["threads"], move["cpu_before_move_ns"] = map(int, fields[3].split())
+                    move["threads"], move["cpu_before_move_ns"], move["cpu_at_move_ns"] = map(int, fields[3].split())
                 elif status == "failed":
                     move["error"] = fields[3]
                 self.moves[int(fields[0])].append(move)
+
+    def live_cpu_time(self, server, worker, start):
+        """The worker's CPU time if it still has this identity as {server}'s child, else None."""
+        if worker_affinity.start_ticks(worker, server) != start:
+            return None
+        cpu = worker_affinity.cpu_time_ns(worker)
+        if cpu is None or worker_affinity.start_ticks(worker, server) != start:
+            return None
+        return cpu
 
     def settle(self, server, timeout=0.5):
         """Wait until the helper has reported each worker that {server} has now.
@@ -228,13 +237,16 @@ class WorkerCpu:
         The helper polls about every millisecond, so it can't move a worker
         before a shorter session ends; call this before the session's final
         observations. session() counts workers whose move was still pending
-        here and later succeeded as `moved_at_end`. It also checks workers
+        here and later succeeded as `moved_at_end`, and successful moves whose
+        raw CPU time at the move was nonzero and equals the end-of-session CPU
+        time read here for the same worker identity. It also checks workers
         that disappear while waiting or whose report doesn't come by {timeout}.
         Workers are (PID, start time), as in the helper's reports; one that
         exits before its start time is read is left to the other checks.
         """
         deadline = time.monotonic() + timeout
         late = self.late.setdefault(server, set())
+        end_cpu = self.end_cpu.setdefault(server, {})
         while True:
             self.collect()
             reported = {worker_key(move) for move in self.moves.get(server, ())}
@@ -243,6 +255,10 @@ class WorkerCpu:
             workers = {worker for worker in workers if worker[1] is not None}
             late.update(workers - reported)
             if workers <= reported or time.monotonic() >= deadline:
+                for pid, start in workers:
+                    cpu = self.live_cpu_time(server, pid, start)
+                    if cpu is not None:
+                        end_cpu[pid, start] = cpu
                 return
             time.sleep(0.001)
 
@@ -252,7 +268,12 @@ class WorkerCpu:
         moves = self.moves.pop(server, [])
         moved = {worker_key(move) for move in moves if move["status"] == "moved"}
         late = self.late.pop(server, set())
-        record = {"cpu": self.cpu, "moved": len(moved), "moved_at_end": len(moved & late), "moves": moves,
+        end_cpu = self.end_cpu.pop(server, {})
+        unchanged = {worker_key(move) for move in moves
+                     if move["status"] == "moved" and (move.get("cpu_at_move_ns") or 0) > 0
+                     and end_cpu.get(worker_key(move)) == move.get("cpu_at_move_ns")}
+        record = {"cpu": self.cpu, "moved": len(moved), "moved_at_end": len(moved & (late | unchanged)),
+                  "moves": moves,
                   "problems": worker_cpu_problems(self.cpu, moves, resources, summary, logged, late)}
         self.info["sessions"] += 1
         self.info["workers_moved"] += record["moved"]

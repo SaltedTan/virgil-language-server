@@ -339,7 +339,7 @@ class ObservationTest(unittest.TestCase):
         run = soak.Soak.__new__(soak.Soak)
         run.s, run.result, run.findings = Mock(proc=Mock(pid=5)), {}, []
         run.owned, run.cleanup = {7: 1}, Mock()
-        run.mover = fake_mover(soak.bench, ["moved 5 7 4321 1 1000000"])
+        run.mover = fake_mover(soak.bench, ["moved 5 7 4321 1 1000000 1000000"])
         now_us = 0
         rows = {5: ("server", 1, 1), 7: ("worker", 1, 1)}
         trees = iter([rows, None, rows, rows, rows])
@@ -457,6 +457,7 @@ print("    Replace the analysis worker after n analyses (default 100).")
                 self.assertEqual(capture["final_resources"][1]["cpus_allowed"], [mask])
                 self.assertEqual(capture["worker_cpu"]["moved_at_end"], 1)
                 self.assertEqual(capture["worker_cpu"]["moves"][0]["cpu_before_move_ns"], used)
+                self.assertEqual(capture["worker_cpu"]["moves"][0]["cpu_at_move_ns"], used)
                 findings = [{"bound": "worker_cpu", "detail": p} for p in problems]
                 if shutdown_fails:
                     self.assertIn("the whole-run deadline passed", capture["error"])

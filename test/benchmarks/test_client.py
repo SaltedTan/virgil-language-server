@@ -1485,7 +1485,8 @@ class WorkerCpuTest(unittest.TestCase):
         move = proc.mover("/server", "/alternate")
         move.poll()
         self.assertEqual(proc.moved, [(300, {14}), (301, {14}), (320, {14})])
-        self.assertEqual(proc.lines, ["moved 200 300 4321 2 1000000", "moved 202 320 4321 1 1000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 4321 2 1000000 1000000",
+                                      "moved 202 320 4321 1 1000000 1000000"])
         move.poll()
         self.assertEqual(len(proc.lines), 2)
 
@@ -1499,8 +1500,9 @@ class WorkerCpuTest(unittest.TestCase):
         move.poll()
         proc.children[200] = [300]  # A later worker with an old worker's PID.
         move.poll()
-        self.assertEqual(proc.lines, ["moved 200 300 4321 1 1000000", "moved 200 310 4321 1 1000000",
-                                      "moved 200 300 4321 1 1000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 4321 1 1000000 1000000",
+                                      "moved 200 310 4321 1 1000000 1000000",
+                                      "moved 200 300 4321 1 1000000 1000000"])
 
     def test_mover_moves_a_reused_pid_that_no_poll_saw_free(self):
         # Worker 300 exits and a replacement gets PID 300 between two polls
@@ -1512,7 +1514,8 @@ class WorkerCpuTest(unittest.TestCase):
         move.poll()
         starts[300] = 2000
         move.poll()
-        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000", "gone 200 301 -", "moved 200 300 2000 1 1000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000 1000000", "gone 200 301 -",
+                                      "moved 200 300 2000 1 1000000 1000000"])
         self.assertEqual(proc.moved, [(300, {14}), (300, {14})])
 
     def test_mover_keeps_the_report_for_a_retiring_worker(self):
@@ -1523,14 +1526,15 @@ class WorkerCpuTest(unittest.TestCase):
         start = None
         move.poll()
         move.poll()
-        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000 1000000"])
 
         proc.children[200] = []
         move.poll()
         proc.children[200] = [300]
         start = 2000
         move.poll()
-        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000", "moved 200 300 2000 1 1000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000 1000000",
+                                      "moved 200 300 2000 1 1000000 1000000"])
         self.assertEqual(proc.moved, [(300, {14}), (300, {14})])
 
     def test_mover_keeps_worker_reports_separate_by_server(self):
@@ -1542,11 +1546,11 @@ class WorkerCpuTest(unittest.TestCase):
         proc.children[100].append(201)
         proc.children[201] = [300]
         move.poll()
-        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000", "gone 201 300 -"])
+        self.assertEqual(proc.lines, ["moved 200 300 1000 1 1000000 1000000", "gone 201 300 -"])
         self.assertEqual(proc.moved, [(300, {14})])
 
     def test_mover_checks_worker_identity_after_moving_all_threads(self):
-        moved = "moved 200 300 1000 2 1000000"
+        moved = "moved 200 300 1000 2 1000000 1000000"
         for final_start, report in ((1000, moved), (None, moved),
                                     (2000, "failed 200 300 1000 worker PID reused during the move")):
             with self.subTest(final_start=final_start):
@@ -1577,7 +1581,7 @@ class WorkerCpuTest(unittest.TestCase):
         proc = FakeProc({100: [200], 200: [300]}, {300: [[300], [300, 302], [300, 302]]})
         proc.mover().poll()
         self.assertEqual(proc.moved, [(300, {14}), (302, {14})])
-        self.assertEqual(proc.lines, ["moved 200 300 4321 2 1000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 4321 2 1000000 1000000"])
 
     def test_mover_reads_cpu_time_just_before_the_main_thread_moves(self):
         # A moved worker can run on the helper's CPU for a whole scheduler slice
@@ -1606,7 +1610,7 @@ class WorkerCpuTest(unittest.TestCase):
         proc.setaffinity = setaffinity
         proc.mover(cpu_time=cpu_time, preemptions=lambda: switches, clock=clock).poll()
         self.assertEqual(events, [("cpu", 300), ("move", 300), ("move", 301)])
-        self.assertEqual(proc.lines, ["moved 200 300 4321 2 1400000"])
+        self.assertEqual(proc.lines, ["moved 200 300 4321 2 1400000 1400000"])
 
     def test_mover_bounds_cpu_time_when_preempted_before_migration(self):
         proc = FakeProc({100: [200], 200: [300]}, {300: [300, 301]})
@@ -1625,9 +1629,24 @@ class WorkerCpuTest(unittest.TestCase):
 
         proc.setaffinity = setaffinity
         proc.mover(cpu_time=cpu_time, preemptions=lambda: switches, clock=lambda: now_ns).poll()
-        self.assertEqual(proc.lines, ["moved 200 300 4321 2 6000000"])
+        self.assertEqual(proc.lines, ["moved 200 300 4321 2 6000000 400000"])
         session = fake_mover(bench, proc.lines).session(200, [{"role": "worker", "pid": 300, "cpus_allowed": [14]}])
         self.assertEqual(session["problems"], [("worker CPU time before its move exceeds the limit", 300, 6_000_000)])
+        self.assertEqual((session["moves"][0]["cpu_before_move_ns"], session["moves"][0]["cpu_at_move_ns"]),
+                         (6_000_000, 400_000))
+
+    def test_moved_at_end_uses_raw_cpu_time_even_when_preemption_adjusts_it(self):
+        # The raw reading at the move still shows all the worker's CPU time
+        # was before the move; the adjusted value remains for the 5 ms check.
+        move = fake_mover(bench, ["moved 200 300 4321 2 6000000 400000"])
+        with mock.patch.object(bench, "process_tree",
+                               return_value={200: ("server", 1, 1), 300: ("worker", 1, 1)}), \
+                mock.patch.object(bench.worker_affinity, "start_ticks", return_value=START), \
+                mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=400_000):
+            move.settle(200)
+        session = move.session(200, [{"role": "worker", "pid": 300, "cpus_allowed": [14]}])
+        self.assertEqual((session["moved_at_end"], session["problems"]),
+                         (1, [("worker CPU time before its move exceeds the limit", 300, 6_000_000)]))
 
     def test_mover_reports_gone_and_failed_workers(self):
         proc = FakeProc({100: [200, 201], 200: [300, 304], 201: [301, 302]},
@@ -1641,7 +1660,8 @@ class WorkerCpuTest(unittest.TestCase):
             proc.moved.append((tid, cpus))
         proc.setaffinity = setaffinity
         proc.mover().poll()
-        self.assertEqual(proc.lines, ["gone 200 300 4321", "gone 200 304 4321", "moved 201 301 4321 1 1000000",
+        self.assertEqual(proc.lines, ["gone 200 300 4321", "gone 200 304 4321",
+                                      "moved 201 301 4321 1 1000000 1000000",
                                       "failed 201 302 4321 Operation not permitted"])
 
     def test_mover_cannot_report_success_without_cpu_time(self):
@@ -1687,7 +1707,7 @@ class WorkerCpuTest(unittest.TestCase):
                "virgil-lsp: warning: analysis worker 8 crashed during an analysis; it ended with signal 9\n"
                "virgil-lsp: analysis worker 9 crashed during an analysis; it ended with signal 9\n"
                "virgil-lsp: replacing analysis worker 10 because its live heap reached 9 bytes (limit 8)\n")
-        move = fake_mover(bench, ["moved 5 6 4321 1 1000000", "moved 5 7 4321 1 1000000"])
+        move = fake_mover(bench, ["moved 5 6 4321 1 1000000 1000000", "moved 5 7 4321 1 1000000 1000000"])
         record = move.session(5, [{"role": "worker", "pid": 7, "cpus_allowed": [14]}], logged=bench.worker_pids(log))
         self.assertEqual(record["problems"], [("workers that weren't moved", [8, 9, 10])])
 
@@ -1780,11 +1800,12 @@ class WorkerCpuTest(unittest.TestCase):
                 self.assertEqual(process["worker_cpu"], {
                     "cpu": 14, "moved": 1, "moved_at_end": 1, "problems": problems,
                     "moves": [{"status": "moved", "worker": 7, "start_ticks": START, "threads": 1,
-                               "cpu_before_move_ns": used}]})
+                               "cpu_before_move_ns": used, "cpu_at_move_ns": used}]})
 
+    @mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=None)
     @mock.patch.object(bench.worker_affinity, "start_ticks", return_value=START)
-    def test_settle_gives_up_on_a_worker_the_helper_never_reports(self, _start_ticks):
-        move = fake_mover(bench, ["moved 5 7 4321 1 1000000"])
+    def test_settle_gives_up_on_a_worker_the_helper_never_reports(self, _start_ticks, _cpu_time_ns):
+        move = fake_mover(bench, ["moved 5 7 4321 1 1000000 1000000"])
         with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}):
             move.settle(5)  # Already reported: no wait.
         self.assertEqual(move.session(5, logged=[7])["moved_at_end"], 0)
@@ -1796,24 +1817,105 @@ class WorkerCpuTest(unittest.TestCase):
         self.assertEqual((record["moved_at_end"], record["problems"]), (0, [("workers that weren't moved", [8])]))
         self.assertEqual(move.info["problems"], [{"server": 5, "problem": ("workers that weren't moved", [8])}])
 
+    @mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=None)
     @mock.patch.object(bench.worker_affinity, "start_ticks", return_value=2000)
-    def test_session_keeps_each_lifetime_of_a_reused_pid(self, _start_ticks):
+    def test_session_keeps_each_lifetime_of_a_reused_pid(self, _start_ticks, _cpu_time_ns):
         # Two workers with PID 7 and different start times (#647) are two
         # moves, and a move of the first doesn't satisfy the second.
-        move = fake_mover(bench, ["moved 5 7 1000 1 1000000", "moved 5 7 2000 1 1000000"])
+        move = fake_mover(bench, ["moved 5 7 1000 1 1000000 1000000", "moved 5 7 2000 1 1000000 1000000"])
         with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}):
             move.settle(5)
         record = move.session(5, logged=[7])
         self.assertEqual((record["moved"], record["problems"]), (2, []))
         self.assertEqual([m["start_ticks"] for m in record["moves"]], [1000, 2000])
         self.assertEqual(move.info["workers_moved"], 2)
-        move = fake_mover(bench, ["moved 5 7 1000 1 1000000"])
+        move = fake_mover(bench, ["moved 5 7 1000 1 1000000 1000000"])
         with mock.patch.object(bench, "process_tree", return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}):
             move.settle(5, timeout=0.01)
         record = move.session(5, [{"role": "worker", "pid": 7, "cpus_allowed": [14]}], logged=[7])
         self.assertEqual((record["moved"], record["problems"]), (1, [("workers that weren't moved", [7])]))
         self.assertEqual(bench.worker_cpu_problems(14, [{"status": "gone", "worker": 8, "start_ticks": None}]),
                          [("workers that weren't moved", [8])])
+
+    def test_moved_at_end_counts_a_worker_that_finished_before_its_move(self):
+        for end_cpu, expected in ((1_000_000, 1), (1_000_001, 0), (None, 0)):
+            with self.subTest(end_cpu=end_cpu):
+                move = fake_mover(bench, ["moved 5 7 4321 1 1000000 1000000"])
+                with mock.patch.object(bench, "process_tree",
+                                       return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}), \
+                        mock.patch.object(bench.worker_affinity, "start_ticks", return_value=START), \
+                        mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=end_cpu):
+                    move.settle(5)
+                record = move.session(5, logged=[7])
+                self.assertEqual(record["moved_at_end"], expected)
+
+    def test_moved_at_end_does_not_count_zero_cpu_unchanged(self):
+        # A worker moved before it ran and that never ran did no work before
+        # its move, so 0 == 0 must not count as a late move.
+        move = fake_mover(bench, ["moved 5 7 4321 1 0 0"])
+        with mock.patch.object(bench, "process_tree",
+                               return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}), \
+                mock.patch.object(bench.worker_affinity, "start_ticks", return_value=START), \
+                mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=0):
+            move.settle(5)
+        record = move.session(5, logged=[7])
+        self.assertEqual(record["moved_at_end"], 0)
+
+    def test_pending_move_with_unchanged_end_cpu_counts_once(self):
+        move = fake_mover(bench, [], ["moved 5 7 4321 1 1000000 1000000"])
+        with mock.patch.object(bench, "process_tree",
+                               return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}), \
+                mock.patch.object(bench.worker_affinity, "start_ticks", return_value=START), \
+                mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=1_000_000):
+            move.settle(5)
+        self.assertIn((7, START), move.late[5])
+        self.assertEqual(move.end_cpu[5], {(7, START): 1_000_000})
+        self.assertEqual(move.session(5, logged=[7])["moved_at_end"], 1)
+
+    def test_settle_discards_end_cpu_when_the_worker_pid_is_reused(self):
+        move = fake_mover(bench, ["moved 5 7 4321 1 1000000 1000000"])
+        with mock.patch.object(bench, "process_tree",
+                               return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}), \
+                mock.patch.object(bench.worker_affinity, "start_ticks",
+                                  side_effect=[START, START, START + 1]), \
+                mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=1_000_000) as cpu:
+            move.settle(5)
+        self.assertEqual(move.end_cpu[5], {})
+        cpu.assert_called_once_with(7)
+        self.assertEqual(move.session(5, logged=[7])["moved_at_end"], 0)
+
+    def test_settle_skips_end_cpu_when_the_worker_exits_or_schedstat_is_unreadable(self):
+        for label, starts, cpu in (("exited", [START, None], mock.Mock()),
+                                   ("unreadable", [START, START], mock.Mock(return_value=None))):
+            with self.subTest(label=label):
+                move = fake_mover(bench, ["moved 5 7 4321 1 1000000 1000000"])
+                with mock.patch.object(bench, "process_tree",
+                                       return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}), \
+                        mock.patch.object(bench.worker_affinity, "start_ticks", side_effect=starts), \
+                        mock.patch.object(bench.worker_affinity, "cpu_time_ns", cpu):
+                    move.settle(5)
+                self.assertEqual(move.end_cpu[5], {})
+                if label == "exited":
+                    cpu.assert_not_called()
+                else:
+                    cpu.assert_called_once_with(7)
+                self.assertEqual(move.session(5, logged=[7])["moved_at_end"], 0)
+
+    def test_settle_keeps_earlier_end_cpu_across_repeated_settles(self):
+        move = fake_mover(bench, ["moved 5 7 1000 1 1000000 1000000"],
+                          ["moved 5 8 2000 1 1000000 1000000"])
+        with mock.patch.object(bench, "process_tree",
+                               return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}), \
+                mock.patch.object(bench.worker_affinity, "start_ticks", return_value=1000), \
+                mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=1_000_000):
+            move.settle(5)
+        with mock.patch.object(bench, "process_tree",
+                               return_value={5: ("server", 1, 1), 8: ("worker", 1, 1)}), \
+                mock.patch.object(bench.worker_affinity, "start_ticks", return_value=2000), \
+                mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=2_000_000):
+            move.settle(5)
+        record = move.session(5, logged=[7, 8])
+        self.assertEqual((record["moved"], record["moved_at_end"]), (2, 1))
 
     @unittest.skipUnless(hasattr(os, "sched_setaffinity") and Path("/proc/self/task").is_dir()
                          and len(os.sched_getaffinity(0)) > 1, "needs Linux and two allowed CPUs")

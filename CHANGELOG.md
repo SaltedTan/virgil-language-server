@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A cycle of fields whose types are inferred from each other across files, such as `def g = B.y;` in one file and `def y = (E.g, 1);` in another, no longer crashes the analysis worker when the field that the error names is on a line past the end of the other file. The project now gets the compiler's `cannot infer type of member` error at that field, and keeps its other diagnostics and semantic answers. The pinned compiler itself still crashes on such a program ([#699](https://github.com/SaltedTan/virgil-language-server/issues/699), [crash paths, row 26](docs/aeneas-crash-paths.md)).
+- For contributors, the performance benchmark's `moved_at_end` now also counts a worker whose move completed before the session's final wait but after the worker finished all its work: the move's raw CPU time at the move is nonzero and equals the worker's end-of-session CPU time, read while the worker is verified by PID and start time. Each successful move records this raw reading as `cpu_at_move_ns`; `cpu_before_move_ns` keeps its involuntary-switch adjustment for the 5 ms limit. A worker moved before doing any work, or one that exits or can't be read before the wait ends, is not counted this way. ([Run](docs/benchmarks.md#run), [#647](https://github.com/SaltedTan/virgil-language-server/issues/647))
 
 ## [1.1.0] - 2026-12-24
 

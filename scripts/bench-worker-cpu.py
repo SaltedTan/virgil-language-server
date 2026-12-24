@@ -17,14 +17,17 @@ start time (START, /proc/WORKER/stat field 22, in clock ticks after boot),
 so that a later worker that reuses an earlier one's PID is another worker.
 It writes `ready CPUS` once pinned, then one line per worker:
 
-    moved SERVER WORKER START THREADS CPU_BEFORE_MOVE_NS
+    moved SERVER WORKER START THREADS CPU_BEFORE_MOVE_NS CPU_AT_MOVE_NS
     gone SERVER WORKER START  (it exited before any thread could move)
     failed SERVER WORKER START ERROR
 
 START is `-` in a `gone` line when the worker exited before its start time
 could be read and the helper has no retained report for that PID from the
 same server. If the helper reads a different start time after moving the
-threads, it reports failure for the original start time.
+threads, it reports failure for the original start time. CPU_AT_MOVE_NS is
+the raw /proc/WORKER/schedstat accounted CPU time read just before moving
+the main thread; CPU_BEFORE_MOVE_NS adds elapsed wall time for involuntary
+switches (see cpu_before_move_ns and cpu_at_move_ns in docs/benchmarks.md).
 
 It exits when its standard input closes, which happens when the client
 closes it or exits. It runs on the worker's CPU, never the client's, and
@@ -133,7 +136,7 @@ class Mover:
 
     def move(self, server, worker, start):
         """Move every thread of {worker}, including threads it starts meanwhile."""
-        handled, moved, cpu_before_move = set(), 0, None
+        handled, moved, cpu_before_move, cpu_at_move = set(), 0, None, None
         while True:
             try:
                 tasks = {int(task) for task in self.listdir(f"/proc/{worker}/task")} - handled
@@ -146,6 +149,7 @@ class Mover:
                     started_ns = self.clock()
                     switches_before = self.preemptions()
                     cpu_before_move = self.cpu_time(worker)
+                    cpu_at_move = cpu_before_move
                 try:
                     self.setaffinity(task, {self.cpu})
                 except ProcessLookupError:
@@ -167,7 +171,7 @@ class Mover:
             return f"gone {server} {worker} {start}"
         if cpu_before_move is None:
             return f"failed {server} {worker} {start} could not read worker CPU time before moving its main thread"
-        return f"moved {server} {worker} {start} {moved} {cpu_before_move}"
+        return f"moved {server} {worker} {start} {moved} {cpu_before_move} {cpu_at_move}"
 
 
 def main():
