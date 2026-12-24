@@ -73,6 +73,24 @@ SLOWEST = 25
 DEFAULT_JOBS = 8
 
 
+def kill(process):
+    """Stops {process}'s process group, falling back to {process} itself
+    when macOS refuses the group while it exits."""
+    if process.returncode is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # macOS can report EPERM while a process group exits, before
+        # its child is waitable. Stop the child directly, then reap it.
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+
+
 class Children:
     """The running child processes. A signal is recorded and stops them all,
     and any started later, rather than raising in the middle of a launch or
@@ -82,17 +100,24 @@ class Children:
     def __init__(self):
         self.signum = 0
         self.processes = []
+        self.killing = False
 
     def stop(self, signum, _frame):
         if not self.signum:
             self.signum = signum
-        for process in list(self.processes):
-            process.kill()
+        if self.killing:
+            return
+        self.killing = True
+        try:
+            for process in list(self.processes):
+                kill(process)
+        finally:
+            self.killing = False
 
     def add(self, process):
         self.processes.append(process)
         if self.signum:
-            process.kill()
+            kill(process)
 
 
 def inventory():
@@ -146,14 +171,7 @@ def total(build, unit_tests, children):
         try:
             line = process.stdout.readline()
         finally:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                # macOS can report EPERM while a process group exits, before
-                # its child is waitable. Stop the child directly, then reap it.
-                process.kill()
+            kill(process)
             process.wait()
             children.processes.remove(process)
             process.stdout.close()
@@ -255,7 +273,8 @@ class Slots:
     def run(self, executable, group):
         """Runs {group}, copying its output, and times each test."""
         with (nullcontext() if self.live else tempfile.TemporaryFile()) as error:
-            process = subprocess.Popen([executable, f"{group.name}:*"], stdout=subprocess.PIPE, stderr=error)
+            process = subprocess.Popen([executable, f"{group.name}:*"], stdout=subprocess.PIPE, stderr=error,
+                                       start_new_session=True)
             self.children.add(process)
             output, test, started = bytearray(), None, 0.0
             for line in process.stdout:
@@ -339,7 +358,7 @@ def run_patterns(build, unit_tests, patterns, children):
             if children.signum:
                 break
             print(f"unit tests: {executable} {' '.join(patterns)}", flush=True)
-            process = subprocess.Popen([executable, *patterns])
+            process = subprocess.Popen([executable, *patterns], start_new_session=True)
             children.add(process)
             code = process.wait()
             children.processes.remove(process)
@@ -347,7 +366,7 @@ def run_patterns(build, unit_tests, patterns, children):
                 status = 128 - code if code < 0 else code
     finally:
         for process in list(children.processes):
-            process.kill()
+            kill(process)
             process.wait()
         prepare(build, "--cleanup")
     return status
@@ -389,7 +408,7 @@ def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
                 thread.join(0.1)
     finally:
         for process in list(children.processes):
-            process.kill()
+            kill(process)
         for thread in threads:
             thread.join()
         prepare(build, "--cleanup")

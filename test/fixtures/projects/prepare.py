@@ -268,12 +268,27 @@ if mode == "--run":
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
     _generate_worker_fakes(build)
+    process = None
     try:
         restrict()
-        status = subprocess.run(command).returncode
+        process = subprocess.Popen(command, start_new_session=True)
+        status = process.wait()
     except KeyboardInterrupt:
         status = 128 + signal.SIGINT
     finally:
+        if process is not None and process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                # macOS can report EPERM while a process group exits, before
+                # its child is waitable. Stop the child directly, then reap it.
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+            process.wait()
         restore()
     sys.exit(128 - status if status < 0 else status)
 if mode is not None:
