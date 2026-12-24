@@ -776,9 +776,9 @@ class AnalysisSnapshotStats(parseUs: int, verifyUs: int, collectUs: int, uidsUse
 // A snapshot's file indexes, one for each distinct path of its request, in
 // request order. A result names a file by its index here, so decoding never
 // looks a path up by text. Lookups by text binary-search the paths in byte
-// order, sorted once from the paths the server itself sent: Virgil's HashMap
-// stops growing at 1,024 buckets, and paths with equal hashes share one, so
-// hashing a large request's paths would take time quadratic in their count.
+// order, sorted once from the paths the server itself sent: paths with equal
+// hashes share a bucket of Virgil's HashMap, so hashing a large request's
+// paths could take time quadratic in their count.
 class AnalysisSnapshotFiles {
 	// The request's distinct paths, each once.
 	def var paths: Array<string>;

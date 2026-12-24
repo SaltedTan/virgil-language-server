@@ -9,9 +9,9 @@ class OrderedStringNode(key: string) {
 // A set of strings in byte order, as ProjectFiles.before orders them, for
 // keys such as paths that a workspace chooses. Strings.newMap hashes a string
 // polynomially, so equal-length keys built from "Aa" and "BB" blocks all
-// collide, and its table stops growing at 1,024 buckets. This set hashes
-// nothing: an AA tree keeps it balanced, so each operation visits at most
-// about 2 log2(n) keys, whatever the keys are.
+// collide in one bucket. This set hashes nothing: an AA tree keeps it
+// balanced, so each operation visits at most about 2 log2(n) keys, whatever
+// the keys are.
 //
 // Paths share long prefixes, so a search does not compare them again: every
 // key below a node lies between the nearest keys the search has passed on

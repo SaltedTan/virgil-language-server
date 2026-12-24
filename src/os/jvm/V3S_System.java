@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Adapted from Virgil's rt/jvm/src/V3S_System.java at revision
-// 4aa91254616288250b79b5456073107848ad6f39, under the Apache License 2.0 (see
+// 270a8c0db2865f7644809dabc1ea660097a640f5, under the Apache License 2.0 (see
 // THIRD_PARTY_NOTICES.md). The methods after "Unchanged from upstream" are
 // copied verbatim, and test/jvm/V3SSystemTest.java compares their behavior with
 // the compiled pinned copy. The I/O methods and the host bridge before it are this
@@ -1512,21 +1512,19 @@ public class V3S_System {
     }
 
     public static boolean query_ul2f(long v) {
-	if (v == U64_MAX || v == LONG_MAX) return false;
 	if (v < 0) {
 	    if ((v & 1) != 0) return false;
 	    v >>>= 1;
 	}
-	return v == (long)(float)v;
+	return v != LONG_MAX && v == (long)(float)v;
     }
 
     public static boolean query_ul2d(long v) {
-	if (v == U64_MAX || v == LONG_MAX) return false;
 	if (v < 0) {
 	    if ((v & 1) != 0) return false;
 	    v >>>= 1;
 	}
-	return v == (long)(double)v;
+	return v != LONG_MAX && v == (long)(double)v;
     }
 
     public static boolean query_d2f(double v) {

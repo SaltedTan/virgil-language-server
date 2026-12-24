@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "server_source_revision": "9a9e384dc371a88268762a66115c1bec8c283f0d",
-  "virgil_source_revision": "4aa91254616288250b79b5456073107848ad6f39",
+  "virgil_source_revision": "270a8c0db2865f7644809dabc1ea660097a640f5",
   "projects": {
     "small": {
       "base": "test/fixtures/analysis/two-file",
@@ -173,8 +173,8 @@
         },
         {
           "path": "vendor/virgil/lib/util/BitMatrix.v3",
-          "bytes": 7919,
-          "sha256": "9f28c998420a6000beefdaa0673c84e86be3d6710626c79aac51967793150770"
+          "bytes": 8071,
+          "sha256": "45b0bca22ad90c9f8c7b80786388df4dfac2179064813617b10ab0f031b1bbad"
         },
         {
           "path": "vendor/virgil/lib/util/Chars.v3",
@@ -248,8 +248,8 @@
         },
         {
           "path": "vendor/virgil/lib/util/Map.v3",
-          "bytes": 6896,
-          "sha256": "fef9a2b6e995bf427ac4bfe222030242d5997f8d557d11982a237cee0b17ca7b"
+          "bytes": 7208,
+          "sha256": "f3358dc1c7fb659d0856a8eebcf4691d9b149fa0835576e6d0eeb6f408748979"
         },
         {
           "path": "vendor/virgil/lib/util/NumberParser.v3",
@@ -332,8 +332,8 @@
           "sha256": "7e5a8a0c2fcd5ef98d20cf1a52b3856f314690f2fc428f75f47c4cd55f905fff"
         }
       ],
-      "source_bytes": 161421,
-      "lines": 5033,
+      "source_bytes": 161885,
+      "lines": 5045,
       "query": {
         "path": "vendor/virgil/lib/util/Vector.v3",
         "anchor": "return if(index >= 0 && index < length, array[index]);",
@@ -542,8 +542,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/arm64/Arm64Backend.v3",
-          "bytes": 11277,
-          "sha256": "05fb09cdb478b591d93bd2a52341d718f82721d3743529c0836556156fe084b1"
+          "bytes": 11783,
+          "sha256": "2ca4a73cc138e8c0b85a60b18996275eed99d951196eabb0958ee30ce672ef60"
         },
         {
           "path": "vendor/virgil/aeneas/src/arm64/Arm64Linux.v3",
@@ -552,18 +552,18 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/arm64/Arm64RegSet.v3",
-          "bytes": 7687,
-          "sha256": "ee2849fe9e1d1a0d17e36c1635944a061be31396d6cc05265c567f75cbc399f5"
+          "bytes": 7819,
+          "sha256": "490a967c67472eb4bad9b6c100f1b62577f1872134c1936e99ecd86b4be016de"
         },
         {
           "path": "vendor/virgil/aeneas/src/arm64/SsaArm64Gen.v3",
-          "bytes": 65261,
-          "sha256": "2a28246818befe929ef0c6bd1c502d265e783301d0f3ef11bf8864ae912aa95f"
+          "bytes": 66353,
+          "sha256": "e52c7b549a7d9e5e6e3afddbfa1ae05db4229c4510781087b1c1b5990b68ef27"
         },
         {
           "path": "vendor/virgil/aeneas/src/core/Eval.v3",
-          "bytes": 48190,
-          "sha256": "90f3b491da37c9dce17b18cee68788aa4fc2a96e8d6bb523ad86464c5a941562"
+          "bytes": 48756,
+          "sha256": "1e1dca94b900d9a938b35f0f8cb1511579eaf7fe7db5c93c54e2c8f794c4497b"
         },
         {
           "path": "vendor/virgil/aeneas/src/core/Member.v3",
@@ -572,23 +572,23 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/core/Opcode.v3",
-          "bytes": 11101,
-          "sha256": "82bea2503b80d5251818a4ebea49fc11c2feb067598d2333af94b38a511b12a3"
+          "bytes": 46766,
+          "sha256": "e7570f09a4f805c7fb912f5072072d8267430d938fb8cb80c05ee7821963cb23"
         },
         {
           "path": "vendor/virgil/aeneas/src/core/OpcodeVisitor.v3",
-          "bytes": 30129,
-          "sha256": "138e4d139edfe0b106c324cb828b07f69384a421402195d45e4dea1a81ffcf6e"
+          "bytes": 23104,
+          "sha256": "fa77f5beabb922799c66d55a9ba7b7853075f629efd63eff5cf2afdb2d16a9b9"
         },
         {
           "path": "vendor/virgil/aeneas/src/core/Operator.v3",
-          "bytes": 34321,
-          "sha256": "3b79fabd45b3833a4fae13d5aaa76b0ecd2c3b08fca53cffa9a543afa212c2f5"
+          "bytes": 2168,
+          "sha256": "afbb4eaa706bc3403cb5a573f2da4bed62cde935dd563c4e9137020c754f0608"
         },
         {
           "path": "vendor/virgil/aeneas/src/core/Program.v3",
-          "bytes": 8357,
-          "sha256": "6a9fe527599122e21a4cef53b8f31f89137e7b5a91f96e9bc0269be1c6d0cbf6"
+          "bytes": 8833,
+          "sha256": "4b17ed948f09985295aa3d58c256d353c0983c8b8adf5a3163ad06f5e6dcf1d3"
         },
         {
           "path": "vendor/virgil/aeneas/src/core/Value.v3",
@@ -617,13 +617,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/Facts.v3",
-          "bytes": 2689,
-          "sha256": "e3bccf2b94caa5d96e453bde0dbba91aee02d28e1be5a64a095ad0da79ee6bca"
+          "bytes": 2875,
+          "sha256": "6001cd949f1f6c21b73a7aeb238902c8e52d3bbfd35b8339bfd4281e15e645f0"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/FunctionWrappers.v3",
-          "bytes": 37088,
-          "sha256": "00f799af70ebf547d7ce3bd035a1231b07fe0b69b7272217b2c1754da6cea427"
+          "bytes": 37120,
+          "sha256": "5b3074d350420e80940733963f4829c235f82d56b56a82f213a2cbc3e3613781"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/IntNormalizer.v3",
@@ -632,13 +632,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/Ir.v3",
-          "bytes": 14539,
-          "sha256": "e77093426fd339b195f2ebc306f8644d0544326485bd8efe4f19fa173435b853"
+          "bytes": 14649,
+          "sha256": "851a4371f7892d703c1dc2e38696db8382fe47ffeaa4bc9f44b0fcaccd7ccdd8"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/IrOpMethodBuilder.v3",
-          "bytes": 8970,
-          "sha256": "a23a7794ce8bba170b737407ed43da4dcc67c3086fa7a048f8a9e4d550d590df"
+          "bytes": 8959,
+          "sha256": "50849396dede438d8e584e7109c65f6549c73299ddd769fb6968ea9cad2d1308"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/IrPrinter.v3",
@@ -647,13 +647,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/Normalization.v3",
-          "bytes": 37474,
-          "sha256": "a2f13fc8272c2a88ce58308e4738af470afa044bf21b2ca38c2ac609d58a4c1a"
+          "bytes": 37456,
+          "sha256": "122ce25de9c845b002ee37d89e9f1e4939317da3a64845371af161196e4dc20f"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/Packing.v3",
-          "bytes": 10207,
-          "sha256": "cd2864ebcdf197d96174ccec5d4c9b165f1f3447819529e6f47b5c3d51bb3bda"
+          "bytes": 10282,
+          "sha256": "ad848ef5ea169866cede23a3a6da19e85e94df5f930f496b9371c144c2028a0a"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/PackingSolver.v3",
@@ -662,13 +662,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/PartialSpecialization.v3",
-          "bytes": 19682,
-          "sha256": "8b201b54977f22797ea6ae5c457226058dfbe1f28a7720707b0e262f6b9f385e"
+          "bytes": 20361,
+          "sha256": "76414631ce5b352733a8a08c2d130eedae545d9655ddf3dd71fad8de17d85f93"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/Reachability.v3",
-          "bytes": 44557,
-          "sha256": "2b777eead01cbbc417b70e55c908ec1f5407789d123743c05c783b053b6c271c"
+          "bytes": 45629,
+          "sha256": "bc772a279e785f63cdaab5fc44b9ebb8054eb06f36c8eccaf588b5df0f8082b2"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/ScalarPattern.v3",
@@ -677,8 +677,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/SsaNormalizer.v3",
-          "bytes": 83360,
-          "sha256": "d8784c2dd363d2b987dede7b2a1c6366439295cfbf11365e81fe39432a0e2394"
+          "bytes": 84044,
+          "sha256": "012b67fbee3f83af6ba75ea9f2af760baff14540a7d6e2e93f4b1bd3060d6ef9"
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/TypeNorm.v3",
@@ -697,8 +697,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ir/VstIr.v3",
-          "bytes": 7040,
-          "sha256": "f6760d91f5de7012cc450b7f0f631f9a5508aaa2f2712ee40a4ef59b61596ba0"
+          "bytes": 7472,
+          "sha256": "c9745d03ab9b0c5883a5723f734ab3d0a86822b4ade863366a24bd1f34f2b582"
         },
         {
           "path": "vendor/virgil/aeneas/src/jvm/JARFile.v3",
@@ -742,8 +742,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/jvm/SsaJvmGen.v3",
-          "bytes": 40882,
-          "sha256": "5ef1f15ce9cd9b70bee553b70197eb966f930991eb9c4223fdc2f0060bb9b438"
+          "bytes": 40080,
+          "sha256": "98f9ad8a2acde34f802e0b62ded03968c913f09bd30c942d334897ce05958225"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/AnyRef.v3",
@@ -752,18 +752,18 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/CiRuntime.v3",
-          "bytes": 8826,
-          "sha256": "ff451d7ebe59ec311436df1234a45a2112c06f31596d4c2a3fea514fd2e302ec"
+          "bytes": 9665,
+          "sha256": "258cb879cfbaffba4d1a74757b2286a2e6338c68a4af0498394e802e3fdd691e"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/GlobalRegAlloc.v3",
-          "bytes": 48365,
-          "sha256": "d11ddd2ed2e4f70ae15b25b1c069fd8a1396634de1586dbb4ad2594d0ca1df8f"
+          "bytes": 50123,
+          "sha256": "f1a5e0c38281c0eba082e6c0b49dfd77c688a8bd812cefe5a9e2128f6883a0b9"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/LinearScanRegAlloc.v3",
-          "bytes": 24874,
-          "sha256": "a6d9c5667aced6a766507e37877cdc273f41e1d97fe33d6e9d3a42345581b39a"
+          "bytes": 25760,
+          "sha256": "4ad17349a3c517117f1895bacea91b7864c7f99c4835a89b9abe2467a3058f61"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/Linking.v3",
@@ -772,13 +772,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/LocalRegAlloc.v3",
-          "bytes": 6470,
-          "sha256": "e393e2556c2f0c886f46f6623c100a6d23350d16e27d1a7f621b000eef621f01"
+          "bytes": 6634,
+          "sha256": "9482ee34eb2be60112d5638e6a406cdf3f48cf9072a8347156d8930e6b7d8f47"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachBackend.v3",
-          "bytes": 46709,
-          "sha256": "1697bd341190c24679610fe618f745e33dba06f8bb57f64b12955b5a457ee31a"
+          "bytes": 48847,
+          "sha256": "2a91951a0aa823c2661b41da3b76b56b18e834e3f9b8648be69f321195d4511a"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachDataWriter.v3",
@@ -787,13 +787,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachImportAdapterGen.v3",
-          "bytes": 1302,
-          "sha256": "807b81865af5d13727fdd3db05567fccf8f5a6a52281584b01692b1c5c898b0f"
+          "bytes": 1306,
+          "sha256": "3ce1a4edaf391202fa71d6dab163ae3aca9d3950858921b8c81eee46d5876ecf"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachLowering.v3",
-          "bytes": 103476,
-          "sha256": "b67c9a73f16bf3c069f1ca51c9bcc2f8daebf5e65a3a9b3fddc041128f6069a9"
+          "bytes": 108039,
+          "sha256": "9233873e83dd11dc0ceb4640f3b9e525a5b70ab7b405cb51e2a70435b46772d8"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachModule.v3",
@@ -802,8 +802,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachProgram.v3",
-          "bytes": 28267,
-          "sha256": "d25f2fd140a147eefc58bfa0f66cc65e33737bc7ad0ae58647160ca0e1ca3d5a"
+          "bytes": 31810,
+          "sha256": "6ad29971a172bb88929f0c5bbf541338e538972a8b5ae053e8d56be2d69649c8"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachRtGcTables.v3",
@@ -817,8 +817,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachRuntime.v3",
-          "bytes": 12168,
-          "sha256": "70d051894ed4a0c510b7b101e7964c3050dc4006424eec2f9779c46da71bf1ee"
+          "bytes": 13975,
+          "sha256": "c6263256c1955fc6b3f9d94f5746ea4d209a7f85c7736f05f0e308033de4ce09"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/MachStackifier.v3",
@@ -842,13 +842,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/OldCodeGen.v3",
-          "bytes": 7616,
-          "sha256": "9e49179cee7e98a69b1190a865393349425e46ac696ee20dc7f6c99e1bb369c0"
+          "bytes": 7675,
+          "sha256": "ccd3ba1945d95a896a58c9613a93133f3acc7b05486ad9d7e283e0065e088c2d"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/Pointer.v3",
-          "bytes": 2257,
-          "sha256": "8b7c6a050a973eeb30ca1bc536a2fe58aedbf6dc5a2302282fe5624d91ed6bc7"
+          "bytes": 2361,
+          "sha256": "d35505fca1111956c5e8694e5381b4a75aa09020a31983b3e377a6514fa0363c"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/PointerTagger.v3",
@@ -862,13 +862,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/ShadowStackSpiller.v3",
-          "bytes": 14214,
-          "sha256": "cd53f341fc2085895b0e5e7035ec319e060f0cdde8a6e213bcc9847622f3d4d9"
+          "bytes": 14264,
+          "sha256": "5ebd3aaff74a2ddcdea5088cc19d1bce8e67e734df531359788996ad77f14bcf"
         },
         {
           "path": "vendor/virgil/aeneas/src/mach/SimpleRegAlloc.v3",
-          "bytes": 3742,
-          "sha256": "356491bb7a55def6dd8d5b2bbf6786d2a34ae61498b9d54f0de2aa5533f1befd"
+          "bytes": 3892,
+          "sha256": "7b8761fd04a408e400110ec127742b1c3b102fe382a8afeab3d352d985bc90bf"
         },
         {
           "path": "vendor/virgil/aeneas/src/main/Aeneas.v3",
@@ -877,13 +877,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/main/CLOptions.v3",
-          "bytes": 21289,
-          "sha256": "4d3e96e0cb53174a66cf0990eba7d04e77b5bf332852d543698cf463f341c8da"
+          "bytes": 21940,
+          "sha256": "0d88dac3d59e571aa5a991fe3245f991bf0d4ed9a4395effe9418037630b8692"
         },
         {
           "path": "vendor/virgil/aeneas/src/main/Compiler.v3",
-          "bytes": 16412,
-          "sha256": "7685fa5ba6de950cc3f34539952bb073c1643090293d4f92b8f545f4fea3ad47"
+          "bytes": 16665,
+          "sha256": "506174720b3544eaada5e33c86c91e7e0158a5a5d16dc9c43ceb236f8e1ffd1f"
         },
         {
           "path": "vendor/virgil/aeneas/src/main/Debug.v3",
@@ -892,8 +892,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/main/Error.v3",
-          "bytes": 10746,
-          "sha256": "227f0da4bb41722df5f1fbd3d7af0fca7b73fb79109c1a9f925d536254fd229e"
+          "bytes": 10339,
+          "sha256": "7008cb45937f30c55b2d4eafb8029cd32ecdcf5ef456aae8db20645197f177bf"
         },
         {
           "path": "vendor/virgil/aeneas/src/main/Profiler.v3",
@@ -903,27 +903,27 @@
         {
           "path": "vendor/virgil/aeneas/src/main/Version.v3",
           "bytes": 248,
-          "sha256": "ae789b9112db4ea706bd00de60aea4a1433c6c2c68778aa7cfc93e6bee357e23"
+          "sha256": "8ae716b18a76d980499632cfb9a76851c4bedf14f5e0c3a977dbc9c787183e74"
         },
         {
           "path": "vendor/virgil/aeneas/src/os/Darwin.v3",
-          "bytes": 3402,
-          "sha256": "8893403c5aef5887412c9382ac1cb2174716146026b2f446aec20394dca86f31"
+          "bytes": 3495,
+          "sha256": "76fc00c48d57a4f20d65bf21f89cbdcf304b9b7a749ca2778da729840aa07fba"
         },
         {
           "path": "vendor/virgil/aeneas/src/os/Kernel.v3",
-          "bytes": 1053,
-          "sha256": "74e065b4cf32ea9ca5e79e64e11bd60f33568e06ff6c1286e97191c44c3306fa"
+          "bytes": 894,
+          "sha256": "234560467985f6e7d79da9a39b39b9d57b81fef5a944b78d0ae766cb847c20f3"
         },
         {
           "path": "vendor/virgil/aeneas/src/os/Linux.v3",
-          "bytes": 20393,
-          "sha256": "356413319ebdeaadf995f99f12b2ee86e72dc6da75e97c6b7e2470ccbca5767c"
+          "bytes": 20486,
+          "sha256": "c612102a131eed5ee9f923297d54baa8feba8d7bf3f35b0bba3c9532a800d4ca"
         },
         {
           "path": "vendor/virgil/aeneas/src/riscv64/RiscV64Backend.v3",
-          "bytes": 8504,
-          "sha256": "8d15af5682253d5c92729419a408afd024eaddb9b3ce49e0842c1e8c83cbf8a3"
+          "bytes": 8746,
+          "sha256": "f779e05c9019389009b905c60a8c083b84645ef354a2fbebaf2c40d4bfa3a644"
         },
         {
           "path": "vendor/virgil/aeneas/src/riscv64/RiscV64Linux.v3",
@@ -932,13 +932,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/riscv64/RiscV64RegSet.v3",
-          "bytes": 8283,
-          "sha256": "143a8e00071f88b58d77b3227652fe8e066cefb141657dabec9a7aa893829868"
+          "bytes": 8375,
+          "sha256": "e9e9cd70cfcf41713c7e37066b47020cd89d8016bad7c141992b17080a959ed3"
         },
         {
           "path": "vendor/virgil/aeneas/src/riscv64/SsaRiscV64Gen.v3",
-          "bytes": 54586,
-          "sha256": "ceffd7d7d02ecb08a59360851912d34fcc189e44e050a2f457661af5407f9097"
+          "bytes": 56123,
+          "sha256": "ccf3e1c0b6b943e26504691f39f2955c06a43d63b8d425bf122b8f2ed41e5564"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/DbgLineEditor.v3",
@@ -947,23 +947,23 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/Gvn.v3",
-          "bytes": 3429,
-          "sha256": "daa8942670813133f0f0b9d42a2a603926d2171f676351457228ca7297452fdb"
+          "bytes": 3432,
+          "sha256": "4d09361e9aaaaba92410c1bb3fa5a9f133d4b752fb31e75e2e67b5a7ec2409ea"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/Ssa.v3",
-          "bytes": 16750,
-          "sha256": "e0fd16350e4945f497938ece6cd5a1b028edaffdf7955d7f04605c659bd4f0e8"
+          "bytes": 16470,
+          "sha256": "076c57a0e35f18a55e2e517ee85a7f6126c9e105fe9fe62ce0a7c250baa8c5b8"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaBlockOrder.v3",
-          "bytes": 10657,
-          "sha256": "1c00ea1cc65fe021ffd7c4936bf35930f2a9690d04d26d1e8147e6b64b453a77"
+          "bytes": 10544,
+          "sha256": "73a260d7230c0e7c5eeaa2a5495bec0ecdd6a43f598409d42bd765268a78d770"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaBuilder.v3",
-          "bytes": 42424,
-          "sha256": "c7ed70797b30a71d24ffac58cb2101bc13b49efd100b04feaff064ce7ad213b9"
+          "bytes": 43189,
+          "sha256": "3de92c2ead353992b6ff110c79f5a2a8583a2a6e2aad8ede6b3b1f5b77041712"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaContext.v3",
@@ -977,8 +977,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaDebugger.v3",
-          "bytes": 63860,
-          "sha256": "faec20e2848fbeaa0a882ad2f7bf7b5ff84b110b315722ddfa1e9a70c3ab9001"
+          "bytes": 63866,
+          "sha256": "0ee2869600befc70a18446d99e7bfcaf00eb8c256e5daf180bfb98177c7e73af"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaDeconstructor.v3",
@@ -992,8 +992,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaInliner.v3",
-          "bytes": 11280,
-          "sha256": "eb8d4450000f1e84120c0c549f59c03c3b2dfb8f287a3083d2051506afbf369f"
+          "bytes": 11392,
+          "sha256": "d40ed1402f7d0d8551e6a5809ce60c4563b7eaba7452bf48949f506468379b97"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaInstrVisitor.v3",
@@ -1002,8 +1002,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaInterpreter.v3",
-          "bytes": 11118,
-          "sha256": "23ce744fc8ebe975e64f3b1d8d2ab524eb1fdd3b545021d2939c18f1593f00dc"
+          "bytes": 10940,
+          "sha256": "18775b4ebfc28c8523d667676b035d2a970da868457fbd747ae19a07180ccc9a"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaMap.v3",
@@ -1012,8 +1012,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaOptimizer.v3",
-          "bytes": 90111,
-          "sha256": "935d550c1982806a2d4575855813e31717382f1e9f4f7c3eba4af7d96b2b812e"
+          "bytes": 89789,
+          "sha256": "4e05e7f66199083a925735cb9df816c6098299f1a3b5d3a14998558f3725b716"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaPrinter.v3",
@@ -1027,8 +1027,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaRebuilder.v3",
-          "bytes": 12218,
-          "sha256": "f48d3cb860c53861d93bd8c3f3acaa2a148b451d3e909ef72adff9037a859d4a"
+          "bytes": 12221,
+          "sha256": "2c85a460e28ba1f8c87b5c77de9f2b1f5569923c3b96abd87a633c16e6e0160b"
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/SsaTarget.v3",
@@ -1047,18 +1047,18 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/ssa/VstSsaGen.v3",
-          "bytes": 56763,
-          "sha256": "c430d6b78ca62cc22ce700db37e2770acacb3005dbc3925c070d8c6e2544d905"
+          "bytes": 58116,
+          "sha256": "c647a87957f3e6f31afcf9a9408df9d706255192d85eabd50026488459b4fd61"
         },
         {
           "path": "vendor/virgil/aeneas/src/test/Regression.v3",
-          "bytes": 15299,
-          "sha256": "449b56679e86bf777c757aec7e4973890673ee4601ec94e5446f60b486c59c37"
+          "bytes": 17752,
+          "sha256": "230fec8ccddfa3c6bb5fbe569dfa019d9da63d9947265d0d67e9c464dd7d6ec2"
         },
         {
           "path": "vendor/virgil/aeneas/src/types/Bool.v3",
-          "bytes": 932,
-          "sha256": "577e0c0a79e6351bd7dbf4e95df96380186ab7ff65e838e113da5e2aa1cff92a"
+          "bytes": 940,
+          "sha256": "ae7002c6e8e72901ff42cd30a5441da63fd1d014eeb68ffe9c225bdca13a5371"
         },
         {
           "path": "vendor/virgil/aeneas/src/types/Byte.v3",
@@ -1067,8 +1067,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/types/Float.v3",
-          "bytes": 9867,
-          "sha256": "dc2da70502a0b6a2c2b9c2fdd19b6d32836289bf4d8451c155e33aa17228ff7a"
+          "bytes": 9482,
+          "sha256": "b0950261cbe547518f41c8c642a9dd83bcd734822f83e0e77393fbaa00af554d"
         },
         {
           "path": "vendor/virgil/aeneas/src/types/Function.v3",
@@ -1077,8 +1077,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/types/Int.v3",
-          "bytes": 10840,
-          "sha256": "4b2a26bcaf759634ea07192f97ab021c7e6002998c0c90d973ba2d3586a35fd4"
+          "bytes": 10213,
+          "sha256": "3b22021a59fc7074b42dc1d353d8eaea085e2f8312bf2abec98d07249967fdc2"
         },
         {
           "path": "vendor/virgil/aeneas/src/types/IntRepresented.v3",
@@ -1157,8 +1157,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/v3/CiTest.v3",
-          "bytes": 889,
-          "sha256": "c70f6ae302fc7523875831600bd32f8a1d5ea9d8df6f972b7db859904ec9cfaf"
+          "bytes": 899,
+          "sha256": "75fde1866043b265f613293ffd9fdbfe269106f20f106582e5d73ba1285450dd"
         },
         {
           "path": "vendor/virgil/aeneas/src/v3/Mangle.v3",
@@ -1172,8 +1172,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/v3/SystemModule.v3",
-          "bytes": 6911,
-          "sha256": "a62734e2871ac5b26e3c166470f715033c3b990e8933358a943e0fdb4bfdf3e0"
+          "bytes": 6915,
+          "sha256": "2df834f1991609f937583f6d2ab4fc89516ba28b5b6f7d733b28f5103a4f3597"
         },
         {
           "path": "vendor/virgil/aeneas/src/v3/TypeSystem.v3",
@@ -1192,8 +1192,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/v3/V3Class.v3",
-          "bytes": 2983,
-          "sha256": "d43945e7235b475bbee2223d3191f48e6a4ad8c5ea085f5eaa566fe7bd9d7579"
+          "bytes": 2987,
+          "sha256": "282fa8eb0c2d7733ad86044191a1f5474323305bdcd49afee2e579a8b195defc"
         },
         {
           "path": "vendor/virgil/aeneas/src/v3/V3Component.v3",
@@ -1202,8 +1202,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/v3/V3Enum.v3",
-          "bytes": 2637,
-          "sha256": "5a1bfca6a9f93144627eb099c8434d9f35729ca86699f1114908b895a6e96178"
+          "bytes": 2692,
+          "sha256": "1f3e8038947d853c9651dd07c83078ee07ea4c143137c83641645ece126d0843"
         },
         {
           "path": "vendor/virgil/aeneas/src/v3/V3Infix.v3",
@@ -1217,13 +1217,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/vst/MethodEnv.v3",
-          "bytes": 47109,
-          "sha256": "4f6be5102082e094d1cb507fff40ed4420eb4f63c4bab20d9540b0e9033ed8fe"
+          "bytes": 47573,
+          "sha256": "3d25336af7dfa59862c227a58d362579564884bd4c8d67e024ed58f8746624f5"
         },
         {
           "path": "vendor/virgil/aeneas/src/vst/Parser.v3",
-          "bytes": 56447,
-          "sha256": "2a6c842604c45388553369372bbc09f2803cafe410cdae4bbf0f0924d8d7d503"
+          "bytes": 56455,
+          "sha256": "8860ef5825d10352793b4cde97a6b47c95ec305d5344d92dceb44f7cfee46609"
         },
         {
           "path": "vendor/virgil/aeneas/src/vst/ParserState.v3",
@@ -1237,13 +1237,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/vst/Verifier.v3",
-          "bytes": 106419,
-          "sha256": "54bf9b6df137aece8f39359342ae5b37f1f189062f77e7e745f7d9034f3fec3b"
+          "bytes": 106410,
+          "sha256": "eee8be10862ba299dab3958cc42ceea1aa5659e47735d4dccffb61ac924e6f40"
         },
         {
           "path": "vendor/virgil/aeneas/src/vst/Vst.v3",
-          "bytes": 39002,
-          "sha256": "143c0e9055211a853906f9b317e637b3ae7871eb0ced3945877f37e8799cc35f"
+          "bytes": 39105,
+          "sha256": "7b83cc0e69c40bc8e4f2f62c88a2ca009d908695c4c56c7f91fe8784b571a1fc"
         },
         {
           "path": "vendor/virgil/aeneas/src/vst/VstMatcher.v3",
@@ -1267,8 +1267,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/wasm/WasmCodeGen.v3",
-          "bytes": 75649,
-          "sha256": "6724d07950d8d9f65450a75342d7d7a9e45d105889affe8b6eb32a3fe91b2e8c"
+          "bytes": 77287,
+          "sha256": "34a93937824ed9e997ea0cc044447e3f20edd57b8f596944173fc2db3a44c359"
         },
         {
           "path": "vendor/virgil/aeneas/src/wasm/WasmCommon.v3",
@@ -1277,13 +1277,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/wasm/WasmGcLowering.v3",
-          "bytes": 43506,
-          "sha256": "1651b74f9a5dafcee304cac99cfd98dd584469b081f5b3835cdbac8fa4ab9b4a"
+          "bytes": 43963,
+          "sha256": "93a93641330389e0c80edf879f695aa9482931ae5edda962ea8a40897e9f8b53"
         },
         {
           "path": "vendor/virgil/aeneas/src/wasm/WasmGcTarget.v3",
-          "bytes": 61590,
-          "sha256": "ad8a5588fc8e52762b2eefdb845736a4b2bd0e9ea003ec8f32c81da4b5c059d2"
+          "bytes": 62061,
+          "sha256": "bb7f3919ae2777b3fe1451b7bb005b0e905f8b81e66a6fafd0a00ed40a54e156"
         },
         {
           "path": "vendor/virgil/aeneas/src/wasm/WasmGcType.v3",
@@ -1297,8 +1297,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/wasm/WasmTarget.v3",
-          "bytes": 22641,
-          "sha256": "6541a3f7ea57a6070d5566c97b6c3da6d5bc22fa513043057f2644122e7e28c4"
+          "bytes": 22649,
+          "sha256": "3fa60a159f695dd98bdb2799034826ac6f58b9deb1c339d6de95a1ffea5fee2d"
         },
         {
           "path": "vendor/virgil/aeneas/src/wasm/WasmType.v3",
@@ -1312,28 +1312,28 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/x86/X86Backend.v3",
-          "bytes": 10369,
-          "sha256": "bfe11598a995adc9f0765cf4b67f4460ab3c69efcb83583ecb2588a2ffd000a9"
+          "bytes": 10832,
+          "sha256": "79405d3e503e0143edeaf3ac2697831604901d5d224aabf448bc44a2ebe6003b"
         },
         {
           "path": "vendor/virgil/aeneas/src/x86/X86CodeGen.v3",
-          "bytes": 66269,
-          "sha256": "3bb4a61951ade2935c5c8b6f3d872b53a28c98c5671ad6174234bc48d6d1db35"
+          "bytes": 63806,
+          "sha256": "c8eb041f96a8541eda6c74bf0ae7bc821a02ba5e9928d90e404f00b0cd2ace56"
         },
         {
           "path": "vendor/virgil/aeneas/src/x86/X86Darwin.v3",
-          "bytes": 8411,
-          "sha256": "5da37c8051fe1fc231e4ba32b55b85ed3adf526ebcb90156be0d3dee0af2be7a"
+          "bytes": 8410,
+          "sha256": "0466b1f373149dd34368018b6849336cd86b8a5eaf55b3b68212194dbd8b8346"
         },
         {
           "path": "vendor/virgil/aeneas/src/x86/X86Linux.v3",
-          "bytes": 3469,
-          "sha256": "274b3185885ff01f75bfa84023fdc62c2c8854dc5e529d7a82d84487179cc361"
+          "bytes": 3468,
+          "sha256": "388d4faa24c38382d7915c0d574210c4b0bc0d9dfab875a7f2e75001d1a3c0db"
         },
         {
           "path": "vendor/virgil/aeneas/src/x86/X86MacroAssembler.v3",
-          "bytes": 39762,
-          "sha256": "fc792b9542e86817687f5633ba621810d0eb7e80e27396ced6c62fa04d788864"
+          "bytes": 22300,
+          "sha256": "610496ea77bd9f97f07573d042f36d534381436183eb2fc609f192a39495df8f"
         },
         {
           "path": "vendor/virgil/aeneas/src/x86/X86RegSet.v3",
@@ -1342,13 +1342,13 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/x86-64/SsaX86_64Gen.v3",
-          "bytes": 62826,
-          "sha256": "f0e4eb1cb731f4ce3b9cd0e9038ef9a8c7d7111fc76f2f1ca58d028d9cd6d674"
+          "bytes": 68667,
+          "sha256": "a1c00db17c5ad4748312e5f0941d06a5f98fbde92f59780bbf7a2dea4f5308b3"
         },
         {
           "path": "vendor/virgil/aeneas/src/x86-64/X86_64Backend.v3",
-          "bytes": 12909,
-          "sha256": "926326e532ec71e41b0af5b68435452583aa50b0a16993786f827d36e870bf27"
+          "bytes": 15858,
+          "sha256": "db861fd7f81be015062ecc101372452554b5d79895181f6c00530b0dc32c19f3"
         },
         {
           "path": "vendor/virgil/aeneas/src/x86-64/X86_64CallConv.v3",
@@ -1372,8 +1372,8 @@
         },
         {
           "path": "vendor/virgil/aeneas/src/x86-64/X86_64RegSet.v3",
-          "bytes": 5248,
-          "sha256": "91bc157297f1325f0bc44bb4cddbed574dcb4a8fa676f3781f5648f26fbc22a4"
+          "bytes": 5380,
+          "sha256": "29129c655433e88adc78c00f7a3d591befbc8447caa86d40b8669f33dd409f75"
         },
         {
           "path": "vendor/virgil/lib/util/Arrays.v3",
@@ -1382,8 +1382,8 @@
         },
         {
           "path": "vendor/virgil/lib/util/BitMatrix.v3",
-          "bytes": 7919,
-          "sha256": "9f28c998420a6000beefdaa0673c84e86be3d6710626c79aac51967793150770"
+          "bytes": 8071,
+          "sha256": "45b0bca22ad90c9f8c7b80786388df4dfac2179064813617b10ab0f031b1bbad"
         },
         {
           "path": "vendor/virgil/lib/util/Chars.v3",
@@ -1457,8 +1457,8 @@
         },
         {
           "path": "vendor/virgil/lib/util/Map.v3",
-          "bytes": 6896,
-          "sha256": "fef9a2b6e995bf427ac4bfe222030242d5997f8d557d11982a237cee0b17ca7b"
+          "bytes": 7208,
+          "sha256": "f3358dc1c7fb659d0856a8eebcf4691d9b149fa0835576e6d0eeb6f408748979"
         },
         {
           "path": "vendor/virgil/lib/util/NumberParser.v3",
@@ -1552,8 +1552,8 @@
         },
         {
           "path": "vendor/virgil/lib/asm/x86-64/X86_64Assembler.v3",
-          "bytes": 125561,
-          "sha256": "29af340541e2b2f9822e48ecc6aba742999c55e8e9298f119de68f65b0187934"
+          "bytes": 125883,
+          "sha256": "5354ee1bed1ef60c6335e483c3b70e0661baebea28b3d0ff0955d8e4675d9022"
         },
         {
           "path": "vendor/virgil/lib/asm/x86-64/X86_64Disassembler.v3",
@@ -1576,21 +1576,21 @@
           "sha256": "5bd6f0d77fd5df7f8b23f475dd5a32c47e070fa3aada989f1550ad4db365b4d2"
         }
       ],
-      "source_bytes": 3070435,
-      "lines": 84316,
+      "source_bytes": 3086848,
+      "lines": 84166,
       "query": {
         "path": "vendor/virgil/aeneas/src/core/Program.v3",
         "anchor": "if (explicitName != null) return explicitName;",
         "token": "explicitName",
         "occurrence": 0,
-        "offset": 1600,
+        "offset": 1683,
         "range": {
           "start": {
-            "line": 50,
+            "line": 51,
             "character": 6
           },
           "end": {
-            "line": 50,
+            "line": 51,
             "character": 18
           }
         }
@@ -1636,14 +1636,14 @@
           "anchor": "if (explicitName != null) return explicitName;",
           "token": "explicitName",
           "occurrence": 0,
-          "offset": 1600,
+          "offset": 1683,
           "range": {
             "start": {
-              "line": 50,
+              "line": 51,
               "character": 6
             },
             "end": {
-              "line": 50,
+              "line": 51,
               "character": 18
             }
           }
@@ -1653,14 +1653,14 @@
           "anchor": "if (explicitName != null) return explicitName;",
           "token": "explicitName",
           "occurrence": 1,
-          "offset": 1629,
+          "offset": 1712,
           "range": {
             "start": {
-              "line": 50,
+              "line": 51,
               "character": 35
             },
             "end": {
-              "line": 50,
+              "line": 51,
               "character": 47
             }
           }
@@ -1686,11 +1686,11 @@
       "completion_label": "explicitName",
       "completion_positions": [
         {
-          "line": 50,
+          "line": 51,
           "character": 7
         },
         {
-          "line": 50,
+          "line": 51,
           "character": 8
         }
       ],
@@ -1699,7 +1699,7 @@
         "syntax": {
           "anchor": "EOF",
           "position": {
-            "line": 237,
+            "line": 249,
             "character": 0
           },
           "append": "\ndef benchBroken = ;\n",
@@ -1708,11 +1708,11 @@
             "message": "invalid start of expression",
             "range": {
               "start": {
-                "line": 238,
+                "line": 250,
                 "character": 18
               },
               "end": {
-                "line": 238,
+                "line": 250,
                 "character": 18
               }
             },
@@ -1723,7 +1723,7 @@
         "semantic": {
           "anchor": "EOF",
           "position": {
-            "line": 237,
+            "line": 249,
             "character": 0
           },
           "append": "\ndef benchMissing = benchUnresolved;\n",
@@ -1732,11 +1732,11 @@
             "message": "identifier \"benchUnresolved\" cannot be found",
             "range": {
               "start": {
-                "line": 238,
+                "line": 250,
                 "character": 19
               },
               "end": {
-                "line": 238,
+                "line": 250,
                 "character": 34
               }
             },

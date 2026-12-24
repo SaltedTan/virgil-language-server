@@ -44,10 +44,9 @@ class AnalysisScopeFinder(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 	private var constants: bool;
 	// The answer: candidates, their levels, and the names each kind of name
 	// has bound so far, nearest first, which hide later ones. AA trees keep
-	// the names, not Virgil's HashMaps: a map stops growing at 1,024 buckets,
-	// so each of tens of thousands of names scans a long chain, and its
-	// polynomial string hash lets equal-length names built from "Aa" and
-	// "BB" blocks all collide in one (OrderedStringSet).
+	// the names, not Virgil's HashMaps, whose polynomial string hash lets
+	// equal-length names built from "Aa" and "BB" blocks all collide in one
+	// bucket (OrderedStringSet).
 	private def found = Vector<AnalysisDeclaration>.new();
 	private def levels = Vector<int>.new();
 	private def valueNames = OrderedStringSet.new();
