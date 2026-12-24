@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Diagnostics, inlay hints, semantic tokens, and document highlights arrive sooner while typing inside method bodies in projects with files that aren't open. After such an edit the server checks only the open files' bodies, and keeps the other files' diagnostics, which the edit can't change. Every other edit still checks the whole project, and no diagnostic is delayed ([ADR-0023](docs/decisions/0023-check-open-bodies-after-body-edits.md), [#708](https://github.com/SaltedTan/virgil-language-server/issues/708)).
+- CI's and the nightly run's protocol conformance jobs use [lspcheck](https://github.com/SaltedTan/lspcheck) 0.7.1, which fixes verdicts that could be wrong, inconclusive or timing-dependent, and goes on answering the server's requests for 300 ms before it sends `shutdown`. Both of the jobs' steps give the same verdicts as with 0.6.0.
 
 ### Fixed
 
