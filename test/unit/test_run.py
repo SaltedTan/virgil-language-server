@@ -673,8 +673,8 @@ class RunTest(_Fixture):
                         def kill_group(pid, sig):
                             if boundary in ("probe-exiting", "probe-exited"):
                                 if boundary == "probe-exited":
-                                    children[0].kill()
-                                    children[0].wait(timeout=10)
+                                    os.kill(children[0].pid, signal.SIGKILL)
+                                    sys.modules[runner["Children"].__module__].await_exit(children[0])
                                 # macOS can report EPERM for an exited process group.
                                 raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
                             killpg(pid, sig)
