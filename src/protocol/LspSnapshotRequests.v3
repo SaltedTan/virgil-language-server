@@ -115,14 +115,17 @@ class LspSnapshotPosition(store: DocumentStore, snapshot: AnalysisSnapshot, inde
 }
 // A request waiting for an analysis, with its answer function, {lookup}, where
 // its reply goes, and the state of its document when it arrived: the identity
-// of the open overlay, or null and the disk stamp. None retains the
-// document's text. It reads {everyFile} or only its named file, and it waits
-// for a complete analysis if it {needsComplete}. A request with a {search},
-// such as workspace/symbol, names no document: it waits for {pending}
-// analyses, and its reply is the search's once all have ended.
+// of the open overlay, or null, the disk stamp, and the length and hash of the
+// {bytes} on disk (LspAnalysisCapture.diskBytes), since a change without a
+// file event keeps the stamp. None retains the document's text. It reads
+// {everyFile} or only its named file, and it waits for a complete analysis if
+// it {needsComplete}. A request with a {search}, such as workspace/symbol,
+// names no document: it waits for {pending} analyses, and its reply is the
+// search's once all have ended.
 class LspSnapshotRequest(lookup: (LspSnapshotPosition, int) -> (bool, JsonRpcReply),
 	failure: string -> JsonRpcReply, deliver: JsonRpcReply -> void, id: JsonRpcId, uri: string,
-	line: int, character: int, identity: DocumentVersionIdentity, disk: DocumentVersionIdentity) {
+	line: int, character: int, identity: DocumentVersionIdentity, disk: DocumentVersionIdentity,
+	bytes: (int, u64)) {
 	var answered: bool;
 	var anchor: LspSnapshotAnchor;
 	var documentRefusal: string -> string;
@@ -414,8 +417,11 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		// Take the oldest waiting request's slot before answering it, so that
 		// a request sent from within that reply cannot exceed the bound.
 		var evicted = if(waitingCount >= MAX_WAITING, takeOldest());
+		// The position refers to a closed file's bytes as they are now, which
+		// the analysis may not have captured yet.
+		var bytes = if(overlay == null, LspAnalysisCapture.diskBytes(key), (-1, 0ul));
 		var r = LspSnapshotRequest.new(lookup, failure, deliver, request.id, key, line, character,
-			if(overlay != null, overlay.identity), if(overlay == null, store.diskStamp(key)));
+			if(overlay != null, overlay.identity), if(overlay == null, store.diskStamp(key)), bytes);
 		r.anchor = anchor;
 		r.documentRefusal = documentRefusal;
 		r.partialRefusal = partialRefusal;
@@ -443,7 +449,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		for (waiters in listeners) { if (waiters != null && !waiters.fired) pending++; }
 		if (pending == 0) return false;
 		var evicted = if(waitingCount >= MAX_WAITING, takeOldest());
-		var r = LspSnapshotRequest.new(null, null, null, request.id, null, 0, 0, null, null);
+		var r = LspSnapshotRequest.new(null, null, null, request.id, null, 0, 0, null, null, (-1, 0ul));
 		r.search = fun () => search(query);
 		r.pending = pending;
 		for (waiters in listeners) {
@@ -508,7 +514,11 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 				continue;
 			}
 			// The position refers to the text the request was made against.
-			var same = if(doc != null, doc.identity == r.identity, r.identity == null && store.diskStamp(r.uri) == r.disk);
+			// A closed file is read again rather than compared with the
+			// snapshot, which may be older than the request if its analysis
+			// failed; {locate} checks the analyzed bytes against the disk.
+			var same = if(doc != null, doc.identity == r.identity, r.identity == null
+				&& store.diskStamp(r.uri) == r.disk && LspAnalysisCapture.diskBytes(r.uri) == r.bytes);
 			if (!active.has(r.uri)) active[r.uri] = projects.forDocument(r.uri).active;
 			if (!same) {
 				finish(r, reject(r.failure, if(r.failure != null, "the document changed while the rename request waited", "the document changed")));
