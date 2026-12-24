@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check test/unit/run.py with a stand-in for the unit-test executable.
 
-Each test copies run.py and the project fixtures, prepare.py among them, into a
-temporary tree whose test/unit registers two groups, Alpha (two tests) and
+Each test copies run.py, process_groups.py, and the project fixtures,
+prepare.py among them, into a temporary tree whose test/unit registers two groups, Alpha (two tests) and
 Beta (one), so the runner scans those instead of the real sources. Tests run
 one group at a time unless they say otherwise.
 """
@@ -58,6 +58,72 @@ ALPHA_PASSES = "printf '##>2 unit tests\\n##+Alpha:one\\n##-ok\\n##+Alpha:two\\n
 BETA_PASSES = "printf '##>1 unit tests\\n##+Beta:one\\n##-ok\\n'"
 SLEEPS = "printf '##>1 unit tests\\n##+{group}:one\\n'; exec sleep 60"
 
+# Runs a script, sending it signals at exact points around the first group it
+# launches, once that group's grandchild has started. MOMENT is "launch", as
+# Popen returns; "exited", the same once the leader has exited unreaped;
+# "reaped", as soon as the leader has been reaped; or "none". A nonzero REPEAT
+# also arrives around each killpg and before each fixture directory's
+# restoration.
+SIGNALLER = """\
+import os, runpy, subprocess, sys, time
+from pathlib import Path
+
+moment, signum, repeat, grandchildren = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4])
+sys.argv = sys.argv[5:]
+popen, killpg, chmod = subprocess.Popen, os.killpg, Path.chmod
+
+
+def until(condition):
+    deadline = time.monotonic() + 30
+    while not condition():
+        if time.monotonic() >= deadline:
+            sys.exit("the group did not reach its state")
+        time.sleep(0.01)
+
+
+def state(pid):
+    return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+
+
+def launch(command, **kwargs):
+    child = popen(command, **kwargs)
+    if moment == "none" or not str(command[-1]).endswith(":*"):
+        return child
+    until(lambda: grandchildren.exists() and grandchildren.read_text().endswith("\\n"))
+    if moment == "reaped":
+        wait = child.wait
+
+        def reap(*args, **kwargs):
+            status = wait(*args, **kwargs)
+            os.kill(os.getpid(), signum)
+            return status
+
+        child.wait = reap
+        return child
+    if moment == "exited":
+        until(lambda: state(child.pid).startswith("Z"))
+    os.kill(os.getpid(), signum)
+    return child
+
+
+def kill_group(pid, sig):
+    os.kill(os.getpid(), repeat)
+    killpg(pid, sig)
+    os.kill(os.getpid(), repeat)
+
+
+def change_mode(path, mode, **kwargs):
+    if mode == 0o700:
+        os.kill(os.getpid(), repeat)
+    chmod(path, mode, **kwargs)
+
+
+subprocess.Popen = launch
+if repeat:
+    os.killpg, Path.chmod = kill_group, change_mode
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
 
 def meeting(group, other, header, tests):
     """Waits up to ten seconds for the other group to start, so that the
@@ -79,16 +145,20 @@ class _Fixture(unittest.TestCase):
         unit = root / "test" / "unit"
         unit.mkdir(parents=True)
         shutil.copy(DIR / "run.py", unit / "run.py")
+        shutil.copy(DIR.parent / "process_groups.py", root / "test" / "process_groups.py")
         for name, text in self.SOURCES.items():
             (unit / name).write_text(text, encoding="utf-8")
         shutil.copytree(PROJECTS, root / "test" / "fixtures" / "projects")
         self.run_py = unit / "run.py"
+        self.prepare_py = root / "test" / "fixtures" / "projects" / "prepare.py"
         self.build = root / "build"
         self.restricted = [self.build / "project-fixtures" / relative for relative in RESTRICTED]
         for directory in self.restricted:
             directory.mkdir(parents=True)
         self.log = root / "log"
         self.log.touch()
+        self.grandchildren = root / "grandchildren"
+        self.leaders = root / "leaders"
         self.executable = self.build / "unit-tests"
 
     def tearDown(self):
@@ -123,6 +193,104 @@ class _Fixture(unittest.TestCase):
         for directory in self.restricted:
             self.assertEqual(0o700, stat.S_IMODE(directory.stat().st_mode), directory)
         self.assertEqual(["project-fixtures", "unit-tests"], sorted(path.name for path in self.build.iterdir()))
+
+    def leads_grandchild(self, exits=False):
+        """Shell commands for a group's leader that start a grandchild and
+        wait for it, or that exit at once and leave it running, detached from
+        the runner's pipe so that the runner sees the group's output end."""
+        return (f"echo $$ >> '{self.leaders}'; sleep 60 {'>/dev/null 2>&1 ' if exits else ''}& "
+                f"echo $! >> '{self.grandchildren}'{'' if exits else '; wait'}")
+
+    def signaller(self, command, moment, signum=0, repeat=0):
+        """{command}, a Python script's, run through SIGNALLER."""
+        return [sys.executable, "-c", SIGNALLER, moment, str(int(signum)), str(int(repeat)),
+                str(self.grandchildren), *command[1:]]
+
+    def read_pids(self, path):
+        if not path.exists():
+            return []
+        return [int(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def read_grandchildren(self):
+        return self.read_pids(self.grandchildren)
+
+    def wait_for_grandchildren(self, count, process, timeout=30):
+        deadline = time.monotonic() + timeout
+        while True:
+            pids = self.read_grandchildren()
+            if len(pids) >= count:
+                return pids
+            if process.poll() is not None:
+                self.fail(f"the runner exited with {process.returncode} after starting "
+                          f"{len(pids)} of {count} grandchildren")
+            if time.monotonic() >= deadline:
+                self.fail(f"only {len(pids)} of {count} grandchildren started")
+            time.sleep(0.05)
+
+    def process_running(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return False  # another user's process has taken the ID
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                               capture_output=True, text=True, check=False).stdout.strip()
+        return bool(state) and not state.startswith("Z")
+
+    def assert_stopped(self, pids, stopped, timeout=5):
+        """Waits for {pids} to stop, adding each to {stopped} once it has."""
+        deadline = time.monotonic() + timeout
+        while True:
+            stopped.update(pid for pid in pids if pid not in stopped and not self.process_running(pid))
+            remaining = [pid for pid in pids if pid not in stopped]
+            if not remaining:
+                return
+            if time.monotonic() >= deadline:
+                self.fail(f"processes outlived the runner: {remaining}")
+            time.sleep(0.05)
+
+    def check_grandchildren(self, command, expected, status, signum=None):
+        """Runs {command}, sending it {signum}, if any, once {expected}
+        grandchildren have started, and checks its exit status and that it
+        left no leader or grandchild running."""
+        self.grandchildren.unlink(missing_ok=True)
+        self.leaders.unlink(missing_ok=True)
+        # Another process can take a stopped one's ID, so the cleanup only
+        # signals those not seen to stop.
+        stopped = set()
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if signum is not None:
+                self.wait_for_grandchildren(expected, process)
+                process.send_signal(signum)
+            self.assertEqual(status, process.wait(timeout=10 if signum is not None else 40))
+            pids = self.read_grandchildren()
+            self.assertEqual(expected, len(pids))
+            self.assert_stopped(pids + self.read_pids(self.leaders), stopped)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            for pid in self.read_pids(self.leaders) + self.read_grandchildren():
+                if pid not in stopped and self.process_running(pid):
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def cancel_with_grandchildren(self, command, expected, signum):
+        self.check_grandchildren(command, expected, 128 + signum, signum)
+
+    def check_signals_around_a_group(self, command, install):
+        """Checks {command} with signals at each point of SIGNALLER.
+        {install} writes the stand-ins, given their leaders' commands."""
+        for moment in ("launch", "exited", "reaped"):
+            for signum in (signal.SIGTERM, signal.SIGINT):
+                with self.subTest(moment=moment, signal=signum):
+                    install(self.leads_grandchild(exits=moment != "launch"))
+                    self.check_grandchildren(self.signaller(command, moment, signum), 1, 128 + signum)
+                    self.assert_restored()
 
 
 class RunTest(_Fixture):
@@ -316,6 +484,63 @@ class RunTest(_Fixture):
         self.assertNotIn("slowest", result.stdout)
         self.assert_restored()
 
+    def test_termination_stops_grandchildren_in_grouped_runs(self):
+        hanging = self.leads_grandchild()
+        for jobs in (1, 2):
+            for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                with self.subTest(jobs=jobs, signal=signum):
+                    self.stand_in(alpha=hanging, beta=hanging)
+                    self.cancel_with_grandchildren(self.command(jobs=jobs), jobs, signum)
+                    self.assert_restored()
+
+    def test_termination_stops_grandchildren_in_a_single_shard_run(self):
+        hanging = self.leads_grandchild()
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(signal=signum):
+                self.stand_in(alpha=hanging)
+                self.cancel_with_grandchildren(self.command("Alpha:*"), 1, signum)
+                self.assert_restored()
+
+    def prepare_command(self):
+        return [sys.executable, str(self.prepare_py), str(self.build), "--run", str(self.executable), "Alpha:*"]
+
+    def test_signals_around_a_group_stop_its_grandchildren(self):
+        self.check_signals_around_a_group(self.command(), lambda leader: self.stand_in(alpha=leader))
+
+    def test_signals_around_a_single_shard_run_stop_its_grandchildren(self):
+        self.check_signals_around_a_group(self.prepare_command(), lambda leader: self.stand_in(alpha=leader))
+
+    def test_repeated_signals_do_not_interrupt_a_single_shard_cleanup(self):
+        self.stand_in(alpha=self.leads_grandchild())
+        signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+        for signum, repeat in zip(signals, signals[1:] + signals[:1]):
+            with self.subTest(signal=signum, repeat=repeat):
+                command = self.signaller(self.prepare_command(), "none", repeat=repeat)
+                self.cancel_with_grandchildren(command, 1, signum)
+                self.assert_restored()
+
+    def test_a_single_shard_run_ends_its_group_with_its_leader(self):
+        for status in (0, 3):
+            with self.subTest(status=status):
+                self.stand_in(alpha=f"{self.leads_grandchild(exits=True)}; exit {status}")
+                self.check_grandchildren(self.prepare_command(), 1, status)
+                self.assert_restored()
+
+    def test_a_signal_during_the_handshake_capture_stops_the_worker(self):
+        # The worker sends no handshake, so the capture would wait 30 seconds.
+        self.stand_in()
+        worker = self.build / "virgil-lsp-worker"
+        worker.write_text(f"#!/bin/sh\necho $$ >> '{self.grandchildren}'\nexec sleep 60\n", encoding="utf-8")
+        worker.chmod(0o755)
+        try:
+            for signum in (signal.SIGTERM, signal.SIGINT):
+                with self.subTest(signal=signum):
+                    self.cancel_with_grandchildren(self.prepare_command(), 1, signum)
+                    self.assertEqual([], self.logged())
+        finally:
+            worker.unlink()
+        self.assert_restored()
+
     def test_termination_stops_the_group_and_restores(self):
         for signum in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(signal=signum):
@@ -448,7 +673,8 @@ class RunTest(_Fixture):
                         def kill_group(pid, sig):
                             if boundary in ("probe-exiting", "probe-exited"):
                                 if boundary == "probe-exited":
-                                    children[0].wait(timeout=10)
+                                    os.kill(children[0].pid, signal.SIGKILL)
+                                    sys.modules[runner["Children"].__module__].await_exit(children[0])
                                 # macOS can report EPERM for an exited process group.
                                 raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
                             killpg(pid, sig)
@@ -667,6 +893,38 @@ class ShardTest(_Fixture):
             executable.write_text(SHARD_STAND_IN.format(total=total, tests=names, log=f"'{self.log}'"),
                                   encoding="utf-8")
             executable.chmod(0o755)
+
+    def leading_shards(self, leader):
+        for executable in self.shards:
+            executable.write_text(
+                "#!/bin/sh\n"
+                'if [ "$#" = 1 ] && [ "$1" = "*" ]; then\n'
+                "    printf '##>1 unit tests\\n'\n"
+                "    exec sleep 60\n"
+                "fi\n"
+                f"{leader}\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+
+    def test_termination_stops_grandchildren_in_focused_runs(self):
+        cases = [
+            (("Alpha:*",), 1),
+            (("Alpha:*", "Gamma:*"), 1),
+        ]
+        for patterns, expected in cases:
+            for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                with self.subTest(patterns=patterns, signal=signum):
+                    self.leading_shards(self.leads_grandchild())
+                    command = [sys.executable, str(self.run_py), "--jobs=2", str(self.build),
+                               *map(str, self.shards), "--", *patterns]
+                    self.cancel_with_grandchildren(command, expected, signum)
+                    self.assert_restored()
+
+    def test_signals_around_a_focused_run_stop_its_grandchildren(self):
+        command = [sys.executable, str(self.run_py), str(self.build), *map(str, self.shards),
+                   "--", "Alpha:*", "Gamma:*"]
+        self.check_signals_around_a_group(command, self.leading_shards)
 
     def run_shards(self, *patterns, jobs=1):
         return subprocess.run([sys.executable, str(self.run_py), f"--jobs={jobs}", str(self.build),

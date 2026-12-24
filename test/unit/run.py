@@ -43,7 +43,6 @@ import random
 import re
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -51,6 +50,10 @@ import threading
 import time
 
 DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(DIR.parent))
+
+from process_groups import Children  # noqa: E402
+
 PREPARE = DIR.parent / "fixtures" / "projects" / "prepare.py"
 REGISTRATION = re.compile(
     r"""
@@ -71,28 +74,6 @@ WORKER = "virgil-lsp-worker"
 SLOWEST = 25
 # Each slot's fixtures hold about 23,000 files, and the groups' work is short.
 DEFAULT_JOBS = 8
-
-
-class Children:
-    """The running child processes. A signal is recorded and stops them all,
-    and any started later, rather than raising in the middle of a launch or
-    a cleanup. Signal handlers run on the main thread, between the slots'
-    threads' list operations, so the handler kills a copy of the list."""
-
-    def __init__(self):
-        self.signum = 0
-        self.processes = []
-
-    def stop(self, signum, _frame):
-        if not self.signum:
-            self.signum = signum
-        for process in list(self.processes):
-            process.kill()
-
-    def add(self, process):
-        self.processes.append(process)
-        if self.signum:
-            process.kill()
 
 
 def inventory():
@@ -146,16 +127,7 @@ def total(build, unit_tests, children):
         try:
             line = process.stdout.readline()
         finally:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                # macOS can report EPERM while a process group exits, before
-                # its child is waitable. Stop the child directly, then reap it.
-                process.kill()
-            process.wait()
-            children.processes.remove(process)
+            children.reap(process)
             process.stdout.close()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -255,7 +227,8 @@ class Slots:
     def run(self, executable, group):
         """Runs {group}, copying its output, and times each test."""
         with (nullcontext() if self.live else tempfile.TemporaryFile()) as error:
-            process = subprocess.Popen([executable, f"{group.name}:*"], stdout=subprocess.PIPE, stderr=error)
+            process = subprocess.Popen([executable, f"{group.name}:*"], stdout=subprocess.PIPE, stderr=error,
+                                       start_new_session=True)
             self.children.add(process)
             output, test, started = bytearray(), None, 0.0
             for line in process.stdout:
@@ -275,9 +248,7 @@ class Slots:
                         group.failed.append(test)
                     test = None
             process.stdout.close()
-            group.status = process.wait()
-            with self.lock:
-                self.children.processes.remove(process)
+            group.status = self.children.finish(process)
             self.write(output, error)
 
     def write(self, output, error=None):
@@ -313,8 +284,7 @@ def main(jobs, build, unit_tests, patterns, shuffle=False, seed=None):
         if len(unit_tests) == 1:
             os.execv(sys.executable, [sys.executable, str(PREPARE), build, "--run", unit_tests[0], *patterns])
     children = Children()
-    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(signum, children.stop)
+    children.record_signals()
     try:
         if patterns:
             status = run_patterns(build, unit_tests, patterns, children)
@@ -339,16 +309,13 @@ def run_patterns(build, unit_tests, patterns, children):
             if children.signum:
                 break
             print(f"unit tests: {executable} {' '.join(patterns)}", flush=True)
-            process = subprocess.Popen([executable, *patterns])
+            process = subprocess.Popen([executable, *patterns], start_new_session=True)
             children.add(process)
-            code = process.wait()
-            children.processes.remove(process)
+            code = children.finish(process)
             if not status:
                 status = 128 - code if code < 0 else code
     finally:
-        for process in list(children.processes):
-            process.kill()
-            process.wait()
+        children.close()
         prepare(build, "--cleanup")
     return status
 
@@ -388,8 +355,7 @@ def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
             while thread.is_alive():
                 thread.join(0.1)
     finally:
-        for process in list(children.processes):
-            process.kill()
+        children.kill()
         for thread in threads:
             thread.join()
         prepare(build, "--cleanup")
