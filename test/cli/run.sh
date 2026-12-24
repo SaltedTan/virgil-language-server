@@ -1404,6 +1404,16 @@ printf '%s\n' 'class A extends B { def m() -> V { return V.X; } } class B extend
     > "$TMP/cyclic-overrides.v3"
 expect "analyze reports an inheritance cycle through overriding methods" 1 'InheritanceError: cyclic inheritance detected' "" -- \
     analyze "$TMP/cyclic-overrides.v3"
+# The compiler looks up the source line of E.g's cycle error in B.v3, which has
+# fewer lines, and traps (docs/aeneas-crash-paths.md, row 26); the adapter
+# doesn't look it up. In the other order the error is at B.y.
+CYCLE=$A/field-inference-cycle
+expect "analyze reports a field-inference cycle past the other file's last line" 1 \
+    'E\.v3:8:13: TypeInferError: cannot infer type of member \(cycle in g -> y -> g\)$' "" -- \
+    analyze "$CYCLE/E.v3" "$CYCLE/B.v3"
+expect "analyze reports a field-inference cycle in the other order" 1 \
+    'B\.v3:5:13: TypeInferError: cannot infer type of member \(cycle in y -> g -> y\)$' "" -- \
+    analyze "$CYCLE/B.v3" "$CYCLE/E.v3"
 # The real worker's test-only build stalls after arming its orphan alarm,
 # preserving deterministic coverage after upstream fixed the old verifier loop.
 mkdir "$TMP/stalled"
