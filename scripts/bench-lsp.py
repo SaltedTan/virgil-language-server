@@ -246,7 +246,7 @@ class WorkerCpu:
         """
         deadline = time.monotonic() + timeout
         late = self.late.setdefault(server, set())
-        self.end_cpu[server] = {}
+        end_cpu = self.end_cpu.setdefault(server, {})
         while True:
             self.collect()
             reported = {worker_key(move) for move in self.moves.get(server, ())}
@@ -258,7 +258,7 @@ class WorkerCpu:
                 for pid, start in workers:
                     cpu = self.live_cpu_time(server, pid, start)
                     if cpu is not None:
-                        self.end_cpu[server][pid, start] = cpu
+                        end_cpu[pid, start] = cpu
                 return
             time.sleep(0.001)
 

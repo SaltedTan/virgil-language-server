@@ -68,9 +68,10 @@ time and the helper has no retained report for that PID from the same server.
 If the server still lists the PID after a report and its start time is
 unreadable, the helper keeps the earlier report. A different start time read
 after moving the threads produces a failed move for the original start time.
-Captures made before
+Older captures made before [#667](https://github.com/SaltedTan/virgil-language-server/pull/667)
+have no `start_ticks`, and captures made before the completion of
 [#647](https://github.com/SaltedTan/virgil-language-server/issues/647) have no
-`start_ticks`. For each successful move, `cpu_at_move_ns` is the main
+`cpu_at_move_ns`. For each successful move, `cpu_at_move_ns` is the main
 thread's accounted CPU time from `/proc/PID/schedstat`, read just before the
 helper moves it. `cpu_before_move_ns` starts with that raw reading. The sample
 excludes CPU time the worker can accrue on the

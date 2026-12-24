@@ -1901,6 +1901,22 @@ class WorkerCpuTest(unittest.TestCase):
                     cpu.assert_called_once_with(7)
                 self.assertEqual(move.session(5, logged=[7])["moved_at_end"], 0)
 
+    def test_settle_keeps_earlier_end_cpu_across_repeated_settles(self):
+        move = fake_mover(bench, ["moved 5 7 1000 1 1000000 1000000"],
+                          ["moved 5 8 2000 1 1000000 1000000"])
+        with mock.patch.object(bench, "process_tree",
+                               return_value={5: ("server", 1, 1), 7: ("worker", 1, 1)}), \
+                mock.patch.object(bench.worker_affinity, "start_ticks", return_value=1000), \
+                mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=1_000_000):
+            move.settle(5)
+        with mock.patch.object(bench, "process_tree",
+                               return_value={5: ("server", 1, 1), 8: ("worker", 1, 1)}), \
+                mock.patch.object(bench.worker_affinity, "start_ticks", return_value=2000), \
+                mock.patch.object(bench.worker_affinity, "cpu_time_ns", return_value=2_000_000):
+            move.settle(5)
+        record = move.session(5, logged=[7, 8])
+        self.assertEqual((record["moved"], record["moved_at_end"]), (2, 1))
+
     @unittest.skipUnless(hasattr(os, "sched_setaffinity") and Path("/proc/self/task").is_dir()
                          and len(os.sched_getaffinity(0)) > 1, "needs Linux and two allowed CPUs")
     def test_real_helper_moves_each_worker_and_its_replacement(self):
