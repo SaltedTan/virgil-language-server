@@ -188,7 +188,7 @@ The largest program tested is the Aeneas sources and their dependencies. [Suppor
 
 A project's program may also select at most 1,024 files and 4 MiB of paths and source ([Patterns](configuration.md#patterns)), and each analysis gets the worker's heap, 384 MB in the native build and 256 MB in the JVM build, and a time limit, 10 seconds in the native build and 30 seconds in the JVM build. The JVM build analyzes several times more slowly: on macOS CI runners, an analysis of the Aeneas sources took up to 6 seconds in it, and runners slower than usual took more than 10, where the native build takes about 0.35 seconds. A project over the file or source limit gets a configuration diagnostic. A program whose result is over budget gets no semantic results: its analyses fail with a warning. Analyze fewer files together, as a smaller project; a larger `WORKER_HEAP` doesn't raise the result budget.
 
-Every analysis checks the whole program again. For the Aeneas sources, diagnostics arrived about 220 ms after a save on the measured machine ([measurements](architecture.md#semantic-diagnostics)).
+Every diagnostic analysis checks the whole program again. For the Aeneas sources, diagnostics arrived about 220 ms after a save on the measured machine ([measurements](architecture.md#semantic-diagnostics)).
 
 Open documents share 1 MiB of text and metadata. Beyond that, the server shows one warning per pressure episode and ignores each open or edit, logging every rejection; closing an accepted document or making one shorter rearms the warning. Close other documents, then reopen the document or edit it again ([Document store](architecture.md#document-store)).
 
