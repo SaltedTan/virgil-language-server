@@ -210,6 +210,14 @@ component LspAnalysisCapture {
 		}
 		return (inputs, null);
 	}
+	// The length and {hash} of the bytes that the closed file {key}, a
+	// canonical URI, has on disk, read as {capture} reads a project's source;
+	// or (-1, 0) if it is missing, unreadable, a symlink, or over the budget.
+	def diskBytes(key: string) -> (int, u64) {
+		var path = DocumentUri.filePath(key);
+		var text = if(path != null, ProjectFiles.load(path, MAX_SOURCE_BYTES));
+		return if(text != null, (text.length, hash(text)), (-1, 0ul));
+	}
 	// XXH64 with seed 0, from the xxHash specification
 	// (https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md). It
 	// reads eight little-endian bytes at a time, as AnalysisTables.sipHash

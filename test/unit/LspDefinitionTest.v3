@@ -32,6 +32,8 @@ def X = [
 	T("LspDefinition:partial_named_file_at_once", test_partial_named_file_at_once),
 	T("LspDefinition:partial_closed_item_waits", test_partial_closed_item_waits),
 	T("LspDefinition:partial_document_changed", test_partial_document_changed),
+	T("LspDefinition:partial_closed_changed_on_disk", test_partial_closed_changed_on_disk),
+	T("LspDefinition:partial_closed_refusal_order", test_partial_closed_refusal_order),
 	T("LspDefinition:partial_excluded_body", test_partial_excluded_body),
 	T("LspDefinition:partial_incomplete_fails", test_partial_incomplete_fails),
 	T("LspDefinition:partial_waiting_bounded", test_partial_waiting_bounded),
@@ -99,6 +101,11 @@ class DefinitionTestSession {
 		if (fd < 0) return;
 		System.fileWriteK(fd, text, 0, text.length);
 		System.fileClose(fd);
+	}
+	// Writes {text} as {name}, or removes the file if {text} is null.
+	def replace(t: Tester, name: string, text: string) {
+		if (text != null) return write(t, name, text);
+		t.asserti(0, HostOs.unlink(path(name)));
 	}
 	def open(name: string, version: int, text: string) {
 		var doc = Strings.newMap<JsonValue>();
@@ -839,6 +846,84 @@ def test_partial_document_changed(t: Tester) {
 	expectNull(t, s.result(t, id), "the document changed");
 	s.server.close();
 }
+// A closed file whose bytes change on disk without a file event while a request
+// about it waits behind a running partial analysis, before the complete
+// analysis captures it (#687). Each row has the file's text when the request
+// arrives and when the complete analysis captures it, null for a missing
+// file, and whether the request resolves.
+def test_partial_closed_changed_on_disk(t: Tester) {
+	var decl = "component Decl {\n\tdef thing = 1;\n\tdef other = 2;\n}\n";
+	var use = "component Use {\n\tdef get() -> int { return Decl.thing; }\n}\n";
+	var swapped = "component Use {\n\tdef get() -> int { return Decl.other; }\n}\n";
+	t.asserti(use.length, swapped.length);
+	var large = Array<byte>.new(LspAnalysisCapture.MAX_SOURCE_BYTES + 1);
+	for (i < large.length) large[i] = '\n';
+	var p = at(use, "Decl.thing", 5);
+	var rows: Array<(string, string, bool)> = [
+		(use, use, true),
+		(use, swapped, false),
+		(use, Arrays.concat(use, "\n"), false),
+		(null, use, false),
+		(large, use, false)
+	];
+	for (row in rows) {
+		var s = DefinitionTestSession.new("definition", t);
+		s.write(t, "Decl.v3", decl);
+		s.write(t, "Use.v3", use);
+		s.open("Kinds.v3", 1, KINDS);
+		s.settle();
+		// An edit nothing schedules, then a save, whose partial analysis runs.
+		t.assert(s.store.change(s.uri("Kinds.v3"), 2, Strings.format1("%s\n", KINDS)) == null, "edit");
+		s.save("Kinds.v3");
+		t.assertz(true, s.supervisor.busy());
+		s.replace(t, "Use.v3", row.0);
+		var id = s.request("Use.v3", p.0, p.1);
+		t.assert(s.reply(id) == null, "the request waits for a complete analysis");
+		if (row.0 != row.1) s.replace(t, "Use.v3", row.1);
+		s.settle();
+		t.assertz(true, s.complete());
+		if (row.2) expectLocation(t, s.result(t, id), s.uri("Decl.v3"), 1, 5, 10);
+		else expectNull(t, s.result(t, id), "the closed document changed on disk");
+		// The complete analysis captured the later text, which a new request reads.
+		var line = if(row.1 == swapped, 2, 1);
+		expectLocation(t, s.definition(t, "Use.v3", p.0, p.1), s.uri("Decl.v3"), line, 5, 10);
+		s.server.close();
+	}
+}
+// The refusals of requests about a closed file, whatever names their position
+// and whether or not their method has a failure reply: that the file changed
+// while they waited, then the analysis's failure. A change on disk before
+// they arrived, which the held snapshot predates, is not a change while they
+// waited, nor is a file that stays missing.
+def test_partial_closed_refusal_order(t: Tester) {
+	var later = Strings.format1("%s\n", KINDS), last = Strings.format1("%s\n\n", KINDS);
+	var rows: Array<(string, string, bool)> = [(later, later, false), (later, last, true), (null, null, false),
+		(null, later, true), (later, null, true)];
+	for (row in rows) {
+		var s = partialSession(t), stub = CompletenessStub.new(), dispatcher = stubbedRequests(s, stub);
+		var uri = s.uri("Kinds.v3");
+		s.replace(t, "Kinds.v3", row.0);
+		dispatcher.handle(payload(1, "textDocument/definition", s.at("Kinds.v3", 0, 6, "")));
+		dispatcher.handle(payload(2, "textDocument/references", s.at("Kinds.v3", 0, 6, ",\"context\":{\"includeDeclaration\":true}")));
+		dispatcher.handle(payload(3, "callHierarchy/outgoingCalls", Strings.format1(
+			"{\"item\":{\"data\":{\"uri\":\"%s\",\"position\":{\"line\":3,\"character\":5},\"kind\":\"method\",\"name\":\"grow\",\"container\":\"Box\"}}}", uri)));
+		dispatcher.handle(payload(4, "test/range", Strings.format1(
+			"{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":0,\"character\":0}}}", uri)));
+		dispatcher.handle(payload(5, "test/document", Strings.format1("{\"textDocument\":{\"uri\":\"%s\"}}", uri)));
+		t.asserti(0, stub.replies.length);
+		t.asserti(5, stub.candidates.length);
+		if (row.0 != row.1) s.replace(t, "Kinds.v3", row.1);
+		for (i < stub.candidates.length) stub.candidates[i].failure = "the run failed";
+		stub.fire();
+		for (id = 1; id <= 5; id++) {
+			var r = stub.reply(id);
+			if (!row.2) expectRequestFailed(t, r, "the run failed");
+			else if (id >= 4) expectRequestFailed(t, r, "the document changed");
+			else t.assert(r != null && r.has("result") && r["result"] == JsonValue.Null, "the document changed");
+		}
+		s.server.close();
+	}
+}
 // A scheduler stand-in that records whether each waiting request needs a
 // complete analysis and notifies them when told to.
 class CompletenessStub {
@@ -862,8 +947,9 @@ class CompletenessStub {
 	}
 }
 // Requests for {s}'s documents, answered by snapshot requests that wait with
-// {stub}: references, which read every file, and definitions and outgoing
-// calls, which read their named file.
+// {stub}: references, which read every file, and definitions, outgoing calls,
+// and a range and a document method that report why they fail, which read
+// their named file.
 def stubbedRequests(s: DefinitionTestSession, stub: CompletenessStub) -> JsonRpcDispatcher {
 	var requests = LspSnapshotRequests.new(s.store, s.server.projects, stub.send), dispatcher = JsonRpcDispatcher.new();
 	requests.whenAnalyzed = stub.whenAnalyzed;
@@ -871,7 +957,22 @@ def stubbedRequests(s: DefinitionTestSession, stub: CompletenessStub) -> JsonRpc
 	requests.register(dispatcher, "textDocument/definition", "definition", LspDefinition.answer);
 	var calls = LspCallHierarchy.new();
 	requests.registerItem(dispatcher, "callHierarchy/outgoingCalls", "outgoing calls", calls.ITEM_REQUIRES, calls.prepareItem(_, false));
+	requests.registerRange(dispatcher, "test/range", "range", prepareUnanswered, failWith);
+	requests.registerDocument(dispatcher, "test/document", "document", prepareUnanswered, failDocument);
 	return dispatcher;
+}
+def prepareUnanswered(params: HashMap<string, JsonValue>) -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply) {
+	return unanswered;
+}
+def unanswered(at: LspSnapshotPosition, offset: int) -> (bool, JsonRpcReply) {
+	return (true, JsonRpcReply.Result(JsonValue.Null));
+}
+// A failure policy that reports its reason.
+def failWith(reason: string) -> JsonRpcReply {
+	return JsonRpcReply.Error(JsonRpcError.new(LspErrorCode.REQUEST_FAILED, reason));
+}
+def failDocument(uri: string, identity: DocumentVersionIdentity, reason: string) -> JsonRpcReply {
+	return failWith(reason);
 }
 def payload(id: int, method: string, params: string) -> string {
 	return Strings.format3("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}", id, method, params);

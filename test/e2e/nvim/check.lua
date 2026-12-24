@@ -559,21 +559,42 @@ local function check()
   passed("Shape's implementations were Polygon, Square, and Circle, its area's were the two overrides, "
     .. "and Circle had none")
 
-  -- nvim.implementation.jump: Polygon's one subclass is Square, so the
-  -- client jumps to it in the same file.
+  -- nvim.implementation.jump: Polygon's one subclass is Square. Before Neovim
+  -- 0.13, vim.lsp.buf.implementation() jumps to a single result directly; from
+  -- 0.13, it populates the Implementation quickfix list and opens it instead.
   begin("nvim.implementation.jump")
   vim.cmd.edit(shapes)
   local shapes_buf = vim.api.nvim_get_current_buf()
   wait_for("Shapes.v3 attachment", function() return vim.lsp.buf_is_attached(shapes_buf, client.id) end)
   vim.api.nvim_win_set_cursor(0, { 8, 6 })
-  vim.lsp.buf.implementation()
-  wait_for("implementation to jump to Square", function()
+  if vim.fn.has("nvim-0.13") == 1 then
+    vim.fn.setqflist({}, " ", { title = "before implementation" })
+    vim.lsp.buf.implementation()
+    wait_for("implementation quickfix list with Square", function()
+      return vim.fn.getqflist({ title = 0 }).title == "Implementation"
+    end)
+    local items = vim.fn.getqflist()
+    assert(#items == 1 and vim.api.nvim_buf_get_name(items[1].bufnr) == shapes
+      and items[1].lnum == 11 and items[1].col == 7,
+      "unexpected implementation quickfix list: " .. vim.inspect(items))
+    assert(vim.fn.getqflist({ winid = 0 }).winid ~= 0, "implementation quickfix window did not open")
+    vim.cmd.cclose()
+    vim.cmd.cfirst()
     local cursor = vim.api.nvim_win_get_cursor(0)
-    return vim.api.nvim_get_current_buf() == shapes_buf and cursor[1] == 11 and cursor[2] == 6
-  end)
+    assert(vim.api.nvim_get_current_buf() == shapes_buf and cursor[1] == 11 and cursor[2] == 6,
+      "unexpected cursor after implementation quickfix jump: " .. vim.inspect(cursor))
+  else
+    vim.lsp.buf.implementation()
+    wait_for("implementation to jump to Square", function()
+      local cursor = vim.api.nvim_win_get_cursor(0)
+      return vim.api.nvim_get_current_buf() == shapes_buf and cursor[1] == 11 and cursor[2] == 6
+    end)
+  end
   vim.api.nvim_set_current_buf(words_buf)
   print("PASS: nvim.implementation.jump")
-  passed("vim.lsp.buf.implementation() jumped from Polygon to Square in words/Shapes.v3")
+  passed(vim.fn.has("nvim-0.13") == 1
+    and "vim.lsp.buf.implementation() listed Square in the Implementation quickfix list and :cfirst jumped to it in words/Shapes.v3"
+    or "vim.lsp.buf.implementation() jumped from Polygon to Square in words/Shapes.v3")
 
   -- nvim.type-hierarchy.response: Polygon's item, with its declaration's
   -- range and the data that later requests resolve, and one level up and
