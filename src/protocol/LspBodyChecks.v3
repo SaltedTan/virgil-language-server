@@ -6,7 +6,9 @@
 // body (docs/decisions/0023-check-open-bodies-after-body-edits.md). It does so
 // when every edit since that analysis stayed inside block bodies, by ADR-0022's
 // comparison (AnalysisBodyOutline.sameOutside): the closed files' bodies then
-// see the same declarations, so their diagnostics still hold.
+// see the same declarations, so their diagnostics still hold. Inference that
+// depends on which bodies are checked reports its errors outside block bodies,
+// so an error there, in either analysis, makes the next ones check every body.
 component LspBodyChecks {
 	// Whether partial analyses may skip bodies. A build can turn it off
 	// (Makefile, BODY_CHECKS), and a test.
@@ -29,6 +31,20 @@ component LspBodyChecks {
 		while (k < own.length) out.put(own[k++]);
 		for (d in partial) if (!holds(checked, d) && !contains(last, d)) out.put(d);
 		return out.extract();
+	}
+	// Whether every diagnostic of {diagnostics} lies within a block body of its
+	// file, one of {paths}, by {outline} of its index, called only for the
+	// files that have diagnostics.
+	def withinBodies(diagnostics: Array<AnalysisDiagnostic>, paths: Array<string>, outline: int -> AnalysisBodyOutline) -> bool {
+		var outlines = Array<AnalysisBodyOutline>.new(paths.length);
+		for (i < paths.length) {
+			for (d in diagnostics) {
+				if (!equal(paths[i], d.path)) continue;
+				outlines[i] = outline(i);
+				break;
+			}
+		}
+		return AnalysisMergeDiagnostics.withinBodies(diagnostics, paths, outlines);
 	}
 	private def holds(checked: OrderedStringMap<bool>, d: AnalysisDiagnostic) -> bool {
 		return d.path != null && checked.has(d.path);
@@ -54,6 +70,8 @@ component LspBodyCheckRefusal {
 	def CLOSED = 3;		// a file closed in either changed
 	def UNPARSEABLE = 4;	// a changed file doesn't parse alone
 	def OUTSIDE = 5;	// a changed file's bytes outside its bodies, or names, differ
+	def DECLARATION_ERROR = 6;	// the reference has a diagnostic outside block bodies
+	def ORDER = 7;		// inference depends on the skipped bodies (ProjectContext.orderDependent)
 }
 
 component LspCheckedPrograms {
@@ -88,6 +106,9 @@ class LspCheckedProgram(paths: Array<string>, texts: Array<Array<byte>>, version
 		options: Array<string>, diagnostics: Array<AnalysisDiagnostic>) {
 	// The outlines of {texts}, each made when first compared.
 	private def outlines = Array<AnalysisBodyOutline>.new(texts.length);
+	// Whether a diagnostic lies outside every block body, once {examined}.
+	private var declarationError: bool;
+	private var examined: bool;
 	// What this is charged against WorkspaceProjects.checkedBudget.
 	def retainedBytes = LspCheckedPrograms.charge(paths, texts, versions, diagnostics);
 
@@ -115,11 +136,21 @@ class LspCheckedProgram(paths: Array<string>, texts: Array<Array<byte>>, version
 			var i = changed[k];
 			var after = AeneasAdapter.bodyOutline(paths[i], sources[i].input, options);
 			if (after == null) return LspBodyCheckRefusal.UNPARSEABLE;
-			if (outlines[i] == null) outlines[i] = AeneasAdapter.bodyOutline(paths[i], texts[i], options);
-			if (outlines[i] == null) return LspBodyCheckRefusal.UNPARSEABLE;
-			if (!outlines[i].sameOutside(after)) return LspBodyCheckRefusal.OUTSIDE;
+			var before = outline(i);
+			if (before == null) return LspBodyCheckRefusal.UNPARSEABLE;
+			if (!before.sameOutside(after)) return LspBodyCheckRefusal.OUTSIDE;
 		}
-		return 0;
+		if (!examined) {
+			// The closed files' bytes are those of {inputs}, as compared above.
+			declarationError = !LspBodyChecks.withinBodies(diagnostics, paths, fun (i: int) =>
+				if(texts[i] != null, outline(i), AeneasAdapter.bodyOutline(paths[i], sources[i].input, options)));
+			examined = true;
+		}
+		return if(declarationError, LspBodyCheckRefusal.DECLARATION_ERROR);
+	}
+	private def outline(i: int) -> AnalysisBodyOutline {
+		if (outlines[i] == null) outlines[i] = AeneasAdapter.bodyOutline(paths[i], texts[i], options);
+		return outlines[i];
 	}
 	private def same(a: Array<byte>, b: Array<byte>) -> bool {
 		if (a == b) return true;

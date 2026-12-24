@@ -12,13 +12,15 @@ class AnalysisSyntaxParse(text: Array<byte>, options: Array<string>, file: VstFi
 }
 
 // The last parse of an open document's text for its syntax diagnostics
-// (AeneasAdapter.parseDocument), which folding ranges, document symbols, and
-// selection ranges of the same text reuse instead of parsing it again. A hit
+// (AeneasAdapter.parseDocument), which folding ranges, document symbols,
+// selection ranges, and body outlines (AeneasAdapter.bodyOutline) of the same
+// text reuse instead of parsing it again. A hit
 // is the same text array, not equal bytes, and the same language options.
 // It holds one document's parse at most: the next parseDocument replaces it,
 // and a close of the document, or a text over the parse budget, drops it.
 // A parse of the raw bytes reads a carriage return differently from the
-// consumers' normalizing parse (AeneasAdapter.normalizedRange). See
+// normalizing parse of the consumers other than body outlines
+// (AeneasAdapter.normalizedRange). See
 // docs/architecture.md#folding-ranges.
 component AnalysisSharedParse {
 	// Set {verify}, or build with -redef-field=AnalysisSharedParse.VERIFY=true,
@@ -33,9 +35,9 @@ component AnalysisSharedParse {
 	// of heap per token. Multiplying by the 87,381-slot limit gives a
 	// calculated estimate of about 10 MB for dense text at the limit.
 	def MAX_TOKEN_SLOTS = MAX_TEXT_BYTES / AnalysisSingleFileParser.BYTES_PER_TOKEN;
-	// The parses that parseDocument and the three consumers ran, and the
-	// answers that reused one, for tests. Verification's parses are not
-	// counted.
+	// The parses that parseDocument and the consumers ran, and the answers
+	// that reused one, for tests. Verification's parses and those that body
+	// outlines run are not counted.
 	var parses: int;
 	var reuses: int;
 	private var last: AnalysisSyntaxParse;
@@ -112,6 +114,12 @@ component AnalysisSharedParse {
 				if (x[j].begin != y[j].begin || x[j].end != y[j].end || x[j].selectable != y[j].selectable) return false;
 			}
 		}
+		return true;
+	}
+	def sameOutline(a: AnalysisBodyOutline, b: AnalysisBodyOutline) -> bool {
+		if (a == null || b == null) return a == b;
+		if (!a.sameOutside(b)) return false;
+		for (i < a.bodies.length) if (a.bodies[i] != b.bodies[i]) return false;
 		return true;
 	}
 	private def sameString(a: string, b: string) -> bool {

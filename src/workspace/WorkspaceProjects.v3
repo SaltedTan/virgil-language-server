@@ -21,6 +21,11 @@ class ProjectContext(config: ProjectRevision, definition: ProjectDefinition) {
 	// (LspBodyChecks), or null; the next analysis then checks every body. See
 	// WorkspaceProjects.keepChecked.
 	var checked: LspCheckedProgram;
+	// An analysis that checked only the open files' bodies reported an error
+	// outside block bodies, so what it infers depends on the bodies it skipped.
+	// Analyses check every body until an edit outside bodies clears this
+	// (LspSemanticDiagnostics.bodyReference).
+	var orderDependent: bool;
 	// Snapshot admission evicted {snapshot} to make room, and no automatic
 	// analysis of this context has started since. A request that needs the
 	// snapshot may then analyze the context again, once (see

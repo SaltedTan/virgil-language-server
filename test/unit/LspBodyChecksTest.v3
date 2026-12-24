@@ -17,6 +17,9 @@ def X = [
 	T("LspBodyChecks:body_edit_merges", test_merges),
 	T("LspBodyChecks:error_limit", test_error_limit),
 	T("LspBodyChecks:closed_without_saving", test_closed_without_saving),
+	T("LspBodyChecks:lost_error", test_lost_error),
+	T("LspBodyChecks:stale_error", test_stale_error),
+	T("LspBodyChecks:added_error", test_added_error),
 	T("LspBodyChecks:budget", test_budget),
 	T("LspBodyChecks:budget_order", test_budget_order),
 	T("LspBodyChecks:disabled", test_disabled),
@@ -53,10 +56,10 @@ def edit(t: Tester, s: PartialScheduler, version: int, text: string) -> Analysis
 	s.change(t, "A.v3", version, text);
 	return run(s);
 }
-// Writes C.v3 on disk, closed.
-def write(t: Tester, s: PartialScheduler, text: string) {
-	var fd = System.fileOpen(s.path("C.v3"), false);
-	t.assert(fd >= 0, "C.v3 written");
+// Writes {name} on disk, closed.
+def write(t: Tester, s: PartialScheduler, name: string, text: string) {
+	var fd = System.fileOpen(s.path(name), false);
+	t.assert(fd >= 0, "source written");
 	if (fd < 0) return;
 	System.fileWriteK(fd, text, 0, text.length);
 	System.fileClose(fd);
@@ -102,9 +105,9 @@ def test_header_edit(t: Tester) {
 
 def test_closed_changed(t: Tester) {
 	var s = scheduler(t, C_ERROR);
-	write(t, s, C_OK);
+	write(t, s, "C.v3", C_OK);
 	t.asserti(0, edit(t, s, 2, A_BODY).diagnostics.length);
-	write(t, s, C_ERROR);
+	write(t, s, "C.v3", C_ERROR);
 	var checked = s.context().checked, again = edit(t, s, 3, A);
 	t.asserti(1, count(s, again, "C.v3"));
 	t.assert(s.context().checked != checked, "every body was checked");
@@ -205,6 +208,88 @@ def test_closed_without_saving(t: Tester) {
 	t.asserti(1, count(s, run(s), "C.v3"));
 	t.assert(s.store.close(s.uri("C.v3")) == null, "close");
 	t.asserti(0, run(s).diagnostics.length);
+	s.close();
+}
+
+// Errors that depend on which body uses a member first. The project analyzes
+// A.v3, B.v3, and C.v3 in that order.
+def USE_COPY = "component A {\n\tdef f() { var x = B.copy; }\n}\n";
+def NO_USE = "component A {\n\tdef f() { var x = 1; }\n}\n";
+def COPY = "component B {\n\tdef value = 1;\n\tdef copy = this.value;\n\tdef g() { }\n}\n";
+def COPY_EDITED = "component B {\n\tdef value = 1;\n\tdef copy = this.value;\n\tdef g() { var y = 2; }\n}\n";
+def EMPTY = "component Other {\n}\n";
+
+// A scheduler for {files}, the texts of A.v3, B.v3, and C.v3, with {name}
+// open, after its first analysis, which checked every body.
+def ordered(t: Tester, files: Array<string>, name: string) -> PartialScheduler {
+	var s = PartialScheduler.new(t, files[2]).idleCompletion(0);
+	write(t, s, "A.v3", files[0]);
+	write(t, s, "B.v3", files[1]);
+	for (i < files.length) if (Strings.equal(name, NAMES[i])) s.open(t, name, files[i]);
+	run(s);
+	t.assert(!s.context().snapshot.complete, "partial");
+	expectFull(t, s, files);
+	return s;
+}
+def NAMES = ["A.v3", "B.v3", "C.v3"];
+// The context's diagnostics are those of an analysis of {files} that checks
+// every body.
+def expectFull(t: Tester, s: PartialScheduler, files: Array<string>) {
+	var sources = Array<AnalysisSource>.new(files.length);
+	for (i < files.length) sources[i] = AnalysisSource.new(s.path(NAMES[i]), files[i]);
+	var want = AeneasAdapter.analyzeProgram(sources, [], null, false).diagnostics, got = s.context().snapshot.diagnostics;
+	t.asserti(want.length, got.length);
+	if (want.length != got.length) return;
+	for (i < want.length) t.assert_string(want[i].toString(), got[i].toString());
+}
+
+// A.v3's body infers B.copy without {this}, which is an error at its
+// initializer. Skipping that body would infer it in B's constructor.
+def test_lost_error(t: Tester) {
+	var s = ordered(t, [USE_COPY, COPY, EMPTY], "B.v3");
+	t.asserti(2, count(s, s.context().snapshot, "B.v3"));
+	s.change(t, "B.v3", 2, COPY_EDITED);
+	var after = run(s);
+	t.asserti(2, count(s, after, "B.v3"));
+	t.assertz(false, after.verified);
+	expectFull(t, s, [USE_COPY, COPY_EDITED, EMPTY]);
+	s.close();
+}
+def test_stale_error(t: Tester) {
+	var s = ordered(t, [USE_COPY, COPY, EMPTY], "A.v3");
+	t.asserti(2, count(s, s.context().snapshot, "B.v3"));
+	t.asserti(0, edit(t, s, 2, NO_USE).diagnostics.length);
+	expectFull(t, s, [NO_USE, COPY, EMPTY]);
+	s.close();
+}
+
+// A.v3's body infers K.f before K.X's initializer is converted. An analysis
+// that skips it compares the converted value, and reports a duplicate.
+def test_added_error(t: Tester) {
+	var use = "component A {\n\tdef go() { var x = K.f; }\n}\n";
+	var k = "component K {\n\tdef X: i8 = 0xFF;\n\tnew() { }\n\tdef f() => fun (b: i8) { match (b) { K.X => ; -1 => ; } };\n}\n";
+	var s = ordered(t, [use, k, "component Open {\n\tdef h() { }\n}\n"], "C.v3");
+	t.asserti(0, s.context().snapshot.diagnostics.length);
+	for (version = 2; version <= 5; version++) {
+		var text = Strings.format1("component Open {\n\tdef h() { var z = %d; }\n}\n", version);
+		var checked = s.context().checked;
+		s.change(t, "C.v3", version, text);
+		run(s);
+		if (version == 2) {
+			t.assert(s.context().checked == checked, "the closed bodies were skipped");
+			continue;
+		}
+		t.assert(s.context().checked != checked, "every body was checked");
+		t.asserti(0, s.context().snapshot.diagnostics.length);
+		expectFull(t, s, [use, k, text]);
+	}
+	// An edit outside bodies lets the next body edit skip them again.
+	s.change(t, "C.v3", 6, "component Open {\n\tdef h() { }\n\tdef i() { }\n}\n");
+	run(s);
+	var checked = s.context().checked;
+	s.change(t, "C.v3", 7, "component Open {\n\tdef h() { }\n\tdef i() { var z = 1; }\n}\n");
+	run(s);
+	t.assert(checked != null && s.context().checked == checked, "the closed bodies were skipped");
 	s.close();
 }
 

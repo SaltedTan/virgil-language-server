@@ -24,11 +24,16 @@ A partial analysis skips the closed files' bodies when all of these hold for its
 
 - the same paths, in the same order;
 - every file closed in either has the same length and XXH64 hash;
-- every changed file was open in both, parses alone in both versions, and has the same bytes outside its block bodies and the same names `void` and `Pointer` in them. This is [ADR-0022](0022-merge-partial-results.md#1-when-a-merge-is-allowed)'s comparison (`AnalysisBodyOutline.sameOutside`).
+- every changed file was open in both, parses alone in both versions, and has the same bytes outside its block bodies and the same names `void` and `Pointer` in them. This is [ADR-0022](0022-merge-partial-results.md#1-when-a-merge-is-allowed)'s comparison (`AnalysisBodyOutline.sameOutside`);
+- the reference has no error outside block bodies, in any file.
 
 So a changed signature, field, or `=>` body, a file that doesn't parse, a file changed on disk, and a file opened or closed with different text each make the analysis check every body, and its result becomes the new reference. The reference and the latest inputs are compared directly, so any number of edits can lie between them. A project revision with other options or files makes a new context, which has no reference.
 
 ADR-0022 argues why such edits leave what other files see the same, and tested it. A closed file's diagnostics depend on its own text, which is unchanged, and on those declarations.
+
+The last condition is there because some inference depends on which body uses a member first: which member an inference cycle is entered from, and whether an initializer that names `this` is checked from its constructor. Both report their errors outside bodies, so skipping bodies could lose such an error or keep one that an edit fixed.
+
+The reference can also lack such an error where skipping bodies adds one. So when an analysis that skipped bodies reports an error outside block bodies, in any file, the context is marked as depending on the skipped bodies (`ProjectContext.orderDependent`). Its analyses then check every body until an edit outside bodies, or another of the changes above, clears the mark. That one result is still published, so the extra error can show until the next keystroke or the complete analysis after a pause, whichever is first.
 
 ### 2. The request
 
@@ -46,7 +51,7 @@ The snapshot budget doesn't count them. The server's 200 MiB heap leaves 100 MiB
 
 ### 5. Development
 
-`BODY_CHECKS=0` (`LspBodyChecks.DEFAULT=false`) builds a server that always checks every body, for A/B benchmarks. The server probes `body_checks` and `body_checks_us` give the reason and the time of each decision ([benchmarks](../benchmarks.md)).
+`BODY_CHECKS=0` (`LspBodyChecks.DEFAULT=false`) builds a server that always checks every body, for A/B benchmarks. The server probes `body_checks` and `body_checks_us` give the reason and the time of each decision ([benchmarks](../benchmarks.md)). Reason 6 is an error outside bodies in the reference, and 7 is the mark of section 1.
 
 ### Amendments to ADR-0021
 
@@ -60,12 +65,15 @@ An in-process probe applied each generated edit to a program, analyzed it with e
 | --- | ---: | ---: | ---: | ---: |
 | Aeneas sources | 951 | 375 | 2 | 2 |
 | Wizard unit-test project | 951 | 375 | 1 | 1 |
-| 184 small programs | 8,985 | 1,407 | 28 | 28 |
-| Targeted programs | 99 | 82 | 3 | 0 |
+| 184 small programs | 8,985 | 891 | 4 | 4 |
+| Targeted programs | 129 | 85 | 9 | 0 |
 
 - **At the error limit.** Aeneas stops at 15 errors. A full check then reports the first 15 in its order, and the completed list can also hold closed files' errors that it stopped before. The extra errors are real.
-- **Targeted programs.** The three hold an inference cycle, which is already an error. Aeneas reports a cycle at the member it enters it from, which depends on the bodies it checks and their order, so the completed list can show the cycle at another of its members.
-- In 42 further edits of the small programs, the list holds the same diagnostics in another order.
+- **Targeted programs.** All 9 add one error outside a body, a "duplicate value" in a match on a typed literal constant, and the mark of section 1 detects all of them.
+- In 10 further edits of the small programs and 2 of the targeted ones, the list holds the same diagnostics in another order.
+- The encoded snapshots are otherwise equal in every edit that skips bodies, apart from those at the error limit.
+
+Without the condition on errors outside bodies, 1,407 of the small programs' edits would skip bodies, and the lost and stale errors of section 1 would occur. The condition costs nothing on the Aeneas and Wizard sets, which have no errors.
 
 Merging refuses a partial snapshot at the error limit or with an error outside the edited bodies, so in both cases the analysis that follows a pause in typing is a full one, which replaces the list about 1 second after the last key.
 
@@ -75,6 +83,7 @@ The same probe measured what skipping bodies without a comparison would do. Amon
 
 - While typing in a body, a partial analysis is 22 to 33% shorter, and the replies that wait for it arrive sooner ([measurements](../benchmarks.md#checking-only-the-open-files-bodies-2026-12-24)).
 - An edit to a signature, or any other edit outside bodies, takes as long as before.
+- A project with an error outside any method body, such as an unresolved field type, checks every body until it is fixed.
 - With every file of a project open, its analyses are complete and nothing changes.
 - Each decision costs the server a comparison of the closed files' hashes and a parse of each changed file, about 0.5 ms at the median.
 - The diagnostics of files that the editor hasn't opened now rest on ADR-0022's comparison as well as on verification. A pin bump must run this probe with ADR-0022's.

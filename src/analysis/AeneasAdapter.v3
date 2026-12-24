@@ -546,7 +546,8 @@ component AeneasAdapter {
 	// (LspParserDiagnostics). A text without a carriage return, of at most
 	// AnalysisSharedParse.MAX_TEXT_BYTES, is parsed with a syntax index.
 	// AnalysisSharedParse can keep it for folding ranges, document symbols,
-	// and selection ranges of the same text array with the same options.
+	// selection ranges, and body outlines of the same text array with the same
+	// options.
 	def parseDocument(path: string, input: Array<byte>, options: Array<string>) -> FileParseResult {
 		AnalysisSharedParse.clear();
 		AnalysisSharedParse.parses++;
@@ -639,7 +640,14 @@ component AeneasAdapter {
 		// An open document's text as sent is usually the array whose parse for
 		// its syntax diagnostics is kept, and that parse is of the raw bytes.
 		var shared = AnalysisSharedParse.find(input, options);
-		if (shared != null) return if(shared.errorCount == 0, outlineFrom(input, shared.file, shared.syntax));
+		if (shared == null) return separateOutline(path, input, options);
+		var outline = if(shared.errorCount == 0, outlineFrom(input, shared.file, shared.syntax));
+		if (AnalysisSharedParse.verify) {
+			AnalysisSharedParse.check(AnalysisSharedParse.sameOutline(outline, separateOutline(path, input, options)), "body outline");
+		}
+		return outline;
+	}
+	private def separateOutline(path: string, input: Array<byte>, options: Array<string>) -> AnalysisBodyOutline {
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
 		var file = parseSingleFile(path, input, options, syntax, errors);
 		return if(errors.numErrors == 0, outlineFrom(input, file, syntax));

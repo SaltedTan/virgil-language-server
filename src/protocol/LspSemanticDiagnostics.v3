@@ -613,7 +613,12 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	private def bodyReference(ctx: ProjectContext, inputs: LspAnalysisInputs) -> LspCheckedProgram {
 		if (!LspBodyChecks.enabled) return null;
 		var start = if(BenchProbe.enabled, BenchProbe.now(), 0);
-		var why = if(ctx.checked == null, LspBodyCheckRefusal.NO_REFERENCE, ctx.checked.refusal(inputs));
+		var why = LspBodyCheckRefusal.NO_REFERENCE;
+		if (ctx.checked != null) {
+			why = ctx.checked.refusal(inputs);
+			if (why != 0) ctx.orderDependent = false;
+			else if (ctx.orderDependent) why = LspBodyCheckRefusal.ORDER;
+		}
 		if (BenchProbe.enabled) {
 			BenchProbe.server(0, "body_checks", why);
 			BenchProbe.server(0, "body_checks_us", long.view(BenchProbe.now() - start));
@@ -621,9 +626,14 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		return if(why == 0, ctx.checked);
 	}
 	// Completes the diagnostics of {snapshot}, {run}'s result, if it checked
-	// only the open files' bodies, before anything reads them.
+	// only the open files' bodies, before anything reads them. The reference has
+	// no error outside block bodies, so one there in the result depends on the
+	// skipped bodies (ProjectContext.orderDependent).
 	private def completeDiagnostics(run: LspSemanticRun, snapshot: AnalysisSnapshot) {
 		if (run.reference == null || !snapshot.parsed) return;
+		var ctx = run.context, sources = run.inputs.sources, options = ctx.definition.compilerArgs;
+		if (!LspBodyChecks.withinBodies(snapshot.diagnostics, run.reference.paths, fun (i: int) =>
+				AeneasAdapter.bodyOutline(sources[i].path, sources[i].input, options))) ctx.orderDependent = true;
 		snapshot.replaceDiagnostics(LspBodyChecks.merge(run.reference.diagnostics, snapshot.diagnostics, run.checkedPaths));
 	}
 	// After {snapshot}, {run}'s result, is installed: if it checked every
