@@ -918,7 +918,7 @@ def test_partial_closed_refusal_order(t: Tester) {
 		for (id = 1; id <= 5; id++) {
 			var r = stub.reply(id);
 			if (!row.2) expectRequestFailed(t, r, "the run failed");
-			else if (id >= 4) expectRequestFailed(t, r, "the document changed while the rename request waited");
+			else if (id >= 4) expectRequestFailed(t, r, "the document changed");
 			else t.assert(r != null && r.has("result") && r["result"] == JsonValue.Null, "the document changed");
 		}
 		s.server.close();

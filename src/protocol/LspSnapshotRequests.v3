@@ -395,7 +395,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		var ctx = projects.forDocument(key).active;
 		if (ctx == null || whenAnalyzed == null || (ctx.snapshot != null && answers(ctx, ctx.snapshot, key, everyFile))) {
 			reply(deliver, request.id, locate(lookup, failure, ctx, key, line, character, anchor,
-				partialRefusal, everyFile, needsComplete));
+				partialRefusal, everyFile, needsComplete, false, (-1, 0ul)));
 			return null;
 		}
 		// After any refusal about the request's own document, a request
@@ -405,21 +405,21 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 			reply(deliver, request.id, requestFailed(ctx.completionFailure));
 			return null;
 		}
+		// The position refers to a closed file's bytes as they are now, before
+		// scheduling can capture an analysis.
+		var bytes = if(overlay == null, LspAnalysisCapture.diskBytes(key), (-1, 0ul));
 		// Join the waiters of the analysis this request waits for.
 		var candidate = LspSnapshotWaiters.new(this);
 		var waiters = whenAnalyzed(ctx, candidate, needsComplete);
 		if (waiters == null) {
 			reply(deliver, request.id, locate(lookup, failure, ctx, key, line, character, anchor,
-				partialRefusal, everyFile, needsComplete));
+				partialRefusal, everyFile, needsComplete, overlay == null, bytes));
 			return null;
 		}
 		if (waiters == candidate && !waiters.fired) batches.put(waiters);
 		// Take the oldest waiting request's slot before answering it, so that
 		// a request sent from within that reply cannot exceed the bound.
 		var evicted = if(waitingCount >= MAX_WAITING, takeOldest());
-		// The position refers to a closed file's bytes as they are now, which
-		// the analysis may not have captured yet.
-		var bytes = if(overlay == null, LspAnalysisCapture.diskBytes(key), (-1, 0ul));
 		var r = LspSnapshotRequest.new(lookup, failure, deliver, request.id, key, line, character,
 			if(overlay != null, overlay.identity), if(overlay == null, store.diskStamp(key)), bytes);
 		r.anchor = anchor;
@@ -514,14 +514,15 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 				continue;
 			}
 			// The position refers to the text the request was made against.
-			// A closed file is read again rather than compared with the
+			// A closed file is read again rather than compared only with the
 			// snapshot, which may be older than the request if its analysis
-			// failed; {locate} checks the analyzed bytes against the disk.
+			// failed; {locate} also checks the snapshot's recorded length and
+			// hash against {r.bytes} and the disk.
 			var same = if(doc != null, doc.identity == r.identity, r.identity == null
 				&& store.diskStamp(r.uri) == r.disk && LspAnalysisCapture.diskBytes(r.uri) == r.bytes);
 			if (!active.has(r.uri)) active[r.uri] = projects.forDocument(r.uri).active;
 			if (!same) {
-				finish(r, reject(r.failure, if(r.failure != null, "the document changed while the rename request waited", "the document changed")));
+				finish(r, reject(r.failure, changedReason(r.anchor, r.failure)));
 				continue;
 			}
 			// The run's failure follows refusals about the request's own
@@ -531,7 +532,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 				continue;
 			}
 			finish(r, locate(r.lookup, r.failure, active[r.uri], r.uri, r.line, r.character, r.anchor,
-				r.partialRefusal, r.everyFile, r.needsComplete));
+				r.partialRefusal, r.everyFile, r.needsComplete, r.identity == null, r.bytes));
 		}
 		compact();
 	}
@@ -611,7 +612,7 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	private def locate(lookup: (LspSnapshotPosition, int) -> (bool, JsonRpcReply),
 			failure: string -> JsonRpcReply, ctx: ProjectContext, key: string, line: int,
 			character: int, anchor: LspSnapshotAnchor, partialRefusal: LspSnapshotPosition -> string,
-			everyFile: bool, needsComplete: bool) -> JsonRpcReply {
+			everyFile: bool, needsComplete: bool, checkClosed: bool, closedBytes: (int, u64)) -> JsonRpcReply {
 		var s = if(ctx != null, ctx.snapshot);
 		if (ctx == null) return reject(failure, LspSnapshotReasons.UNOWNED);
 		if (s == null) return reject(failure, "the document's project has not been analyzed");
@@ -620,6 +621,12 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 		if (!s.hasOccurrences) return reject(failure, "the project's analysis has no occurrences");
 		var i = s.documentIndex(key);
 		if (i < 0) return reject(failure, "the document is not part of the project's analysis");
+		if (checkClosed) {
+			var v = s.documentVersions[i];
+			if (v.identity != null || v.length != closedBytes.0 || v.hash != closedBytes.1) {
+				return reject(failure, changedReason(anchor, failure));
+			}
+		}
 		var text = LspAnalysisCapture.analyzedText(store, s, i);
 		if (text == null) return reject(failure, "the analyzed text of the document is no longer available");
 		var currentText = LspAnalysisCapture.currentText(store, s, i, text);
@@ -658,6 +665,10 @@ class LspSnapshotRequests(store: DocumentStore, projects: WorkspaceProjects, sen
 	// {failure}'s reply for {reason}, or null if the method has no failure.
 	private def reject(failure: string -> JsonRpcReply, reason: string) -> JsonRpcReply {
 		return if(failure != null, failure(reason), NULL);
+	}
+	private def changedReason(anchor: LspSnapshotAnchor, failure: string -> JsonRpcReply) -> string {
+		return if(anchor == LspSnapshotAnchor.POSITION && failure != null,
+			"the document changed while the rename request waited", "the document changed");
 	}
 	private def objectMember(obj: HashMap<string, JsonValue>, key: string) -> HashMap<string, JsonValue> {
 		if (obj == null || !obj.has(key) || !JsonValue.JObject.?(obj[key])) return null;
