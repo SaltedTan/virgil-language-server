@@ -65,11 +65,11 @@
   "headroom_warning_bytes": 2097152,
   "baselines": [
     {
-      "approval": "by the maintainer (SaltedTan) on 2026-11-23 for Virgil pin 4aa91254, from benchmark run 45122139826 on main",
+      "approval": "by the maintainer (SaltedTan) on 2026-12-25 for Virgil pin 270a8c0d, from benchmark run 51679112016 on main",
       "source": {
-        "revision": "0c0352b9a627063bb4eeaba9b520625952a8adde",
-        "started_utc": "2026-11-23T06:08:48.034560+00:00",
-        "host": "Intel(R) Xeon(R) 6975P-C",
+        "revision": "a6832e95fbeda312839b414b427dcb1efaa753ca",
+        "started_utc": "2026-12-24T22:33:55.289704+00:00",
+        "host": "AMD EPYC 9V74 80-Core Processor",
         "samples": {
           "blocks": 3,
           "operations": 5,
@@ -78,13 +78,17 @@
           "typing_burst": false,
           "inlay_refresh": false,
           "first_semantic": false,
-          "parse_work": false
+          "parse_work": false,
+          "editor_session": false,
+          "editor_hints": "every-change",
+          "editor_oracle": "end",
+          "key_ms": 100
         }
       },
       "compatibility": {
-        "virgil_revision": "4aa91254616288250b79b5456073107848ad6f39",
+        "virgil_revision": "270a8c0db2865f7644809dabc1ea660097a640f5",
         "compiler_sha256": "5cb4a2f5e0133fd0fb7ec94f1c938da8560964bad99f1f4ba06252788efac65e",
-        "corpus_sha256": "bd603842ddc94b638349204e87b2b9793574c25f743570b1dfe49bd02fa886ab",
+        "corpus_sha256": "5b8db49380d2583715081b7a9910063993c456c53886310ce92cca4b4b2cf1b7",
         "target": "x86-64-linux",
         "benchmark_probes": true,
         "worker_heap": "384m",
@@ -103,99 +107,99 @@
       "scenarios": {
         "aeneas/completion_miss": {
           "allocated_bytes": {
-            "min": 145651008,
-            "median": 145655136,
-            "max": 145662144
+            "min": 92427208,
+            "median": 92427976,
+            "max": 92440040
           },
           "result_bytes": {
-            "min": 62961,
-            "median": 62961,
-            "max": 62961
+            "min": 63589,
+            "median": 63589,
+            "max": 63589
           },
           "worker_gc_max": 0,
-          "room_bytes": 52373544,
+          "room_bytes": 102399008,
           "ceiling": {
-            "allocated_bytes": 152937893,
+            "allocated_bytes": 97049375,
             "worker_gc": null
           }
         },
         "aeneas/fresh_analysis": {
           "allocated_bytes": {
-            "min": 188384680,
-            "median": 188384680,
-            "max": 188384680
+            "min": 176802088,
+            "median": 176802088,
+            "max": 176802088
           },
           "result_bytes": {
-            "min": 4381849,
-            "median": 4381849,
-            "max": 4381849
+            "min": 4419997,
+            "median": 4419997,
+            "max": 4419997
           },
           "worker_gc_max": 0,
-          "room_bytes": 9846600,
+          "room_bytes": 21412904,
           "ceiling": {
-            "allocated_bytes": 197803914,
+            "allocated_bytes": 185642193,
             "worker_gc": 0
           }
         },
         "aeneas/rename": {
           "allocated_bytes": {
-            "min": 188225928,
-            "median": 188231880,
-            "max": 188233864
+            "min": 163298632,
+            "median": 163299592,
+            "max": 163302088
           },
           "result_bytes": {
-            "min": 4381849,
-            "median": 4381849,
-            "max": 4381849
+            "min": 4419997,
+            "median": 4419997,
+            "max": 4419997
           },
           "worker_gc_max": 0,
-          "room_bytes": 9801832,
+          "room_bytes": 31536960,
           "ceiling": {
-            "allocated_bytes": 197643474,
+            "allocated_bytes": 171464572,
             "worker_gc": null
           }
         },
         "aeneas/reused_analysis": {
           "allocated_bytes": {
-            "min": 188222536,
-            "median": 188231592,
-            "max": 188239944
+            "min": 163081248,
+            "median": 163095232,
+            "max": 163097728
           },
           "result_bytes": {
-            "min": 4381849,
-            "median": 4381849,
-            "max": 4381849
+            "min": 4419997,
+            "median": 4419997,
+            "max": 4419997
           },
           "worker_gc_max": 0,
-          "room_bytes": 9810824,
+          "room_bytes": 31756392,
           "ceiling": {
-            "allocated_bytes": 197643172,
+            "allocated_bytes": 171249994,
             "worker_gc": 0
           }
         },
         "aeneas/semantic_diagnostic": {
           "allocated_bytes": {
-            "min": 185349592,
-            "median": 185352280,
-            "max": 185355224
+            "min": 114793000,
+            "median": 114805064,
+            "max": 114810824
           },
           "result_bytes": {
-            "min": 4382120,
-            "median": 4382120,
-            "max": 4382120
+            "min": 19562,
+            "median": 19562,
+            "max": 19562
           },
           "worker_gc_max": 0,
-          "room_bytes": 12680432,
+          "room_bytes": 80028184,
           "ceiling": {
-            "allocated_bytes": 194619894,
+            "allocated_bytes": 120545318,
             "worker_gc": null
           }
         },
         "small/completion_miss": {
           "allocated_bytes": {
-            "min": 64840,
-            "median": 64840,
-            "max": 64840
+            "min": 57352,
+            "median": 57352,
+            "max": 57352
           },
           "result_bytes": {
             "min": 284,
@@ -203,17 +207,17 @@
             "max": 284
           },
           "worker_gc_max": 0,
-          "room_bytes": 201259680,
+          "room_bytes": 201266328,
           "ceiling": {
-            "allocated_bytes": 68082,
+            "allocated_bytes": 60220,
             "worker_gc": null
           }
         },
         "small/fresh_analysis": {
           "allocated_bytes": {
-            "min": 57056,
-            "median": 57056,
-            "max": 57056
+            "min": 55520,
+            "median": 55520,
+            "max": 55520
           },
           "result_bytes": {
             "min": 651,
@@ -221,17 +225,17 @@
             "max": 651
           },
           "worker_gc_max": 0,
-          "room_bytes": 201268360,
+          "room_bytes": 201270024,
           "ceiling": {
-            "allocated_bytes": 59909,
+            "allocated_bytes": 58296,
             "worker_gc": 0
           }
         },
         "small/rename": {
           "allocated_bytes": {
-            "min": 56032,
-            "median": 56032,
-            "max": 56032
+            "min": 52320,
+            "median": 52320,
+            "max": 52320
           },
           "result_bytes": {
             "min": 665,
@@ -239,53 +243,53 @@
             "max": 665
           },
           "worker_gc_max": 0,
-          "room_bytes": 201268488,
+          "room_bytes": 201271376,
           "ceiling": {
-            "allocated_bytes": 58834,
+            "allocated_bytes": 54936,
             "worker_gc": null
           }
         },
         "small/reused_analysis": {
           "allocated_bytes": {
-            "min": 55976,
-            "median": 55976,
-            "max": 55976
+            "min": 51544,
+            "median": 51544,
+            "max": 51544
           },
           "result_bytes": {
             "min": 651,
             "median": 651,
-            "max": 652
+            "max": 651
           },
           "worker_gc_max": 0,
-          "room_bytes": 201268552,
+          "room_bytes": 201272160,
           "ceiling": {
-            "allocated_bytes": 58775,
+            "allocated_bytes": 54122,
             "worker_gc": 0
           }
         },
         "small/semantic_diagnostic": {
           "allocated_bytes": {
-            "min": 59416,
-            "median": 59416,
-            "max": 59416
+            "min": 54088,
+            "median": 54088,
+            "max": 54096
           },
           "result_bytes": {
-            "min": 885,
-            "median": 885,
-            "max": 886
+            "min": 720,
+            "median": 720,
+            "max": 721
           },
           "worker_gc_max": 0,
-          "room_bytes": 201265080,
+          "room_bytes": 201269568,
           "ceiling": {
-            "allocated_bytes": 62387,
+            "allocated_bytes": 56793,
             "worker_gc": null
           }
         },
         "util/completion_miss": {
           "allocated_bytes": {
-            "min": 8088688,
-            "median": 8097888,
-            "max": 8101632
+            "min": 5172992,
+            "median": 5173184,
+            "max": 5173376
           },
           "result_bytes": {
             "min": 4449,
@@ -293,91 +297,91 @@
             "max": 4449
           },
           "worker_gc_max": 0,
-          "room_bytes": 192996336,
+          "room_bytes": 195742832,
           "ceiling": {
-            "allocated_bytes": 8502783,
+            "allocated_bytes": 5431844,
             "worker_gc": null
           }
         },
         "util/fresh_analysis": {
           "allocated_bytes": {
-            "min": 9814488,
-            "median": 9814488,
-            "max": 9814488
+            "min": 9370680,
+            "median": 9370680,
+            "max": 9370688
           },
           "result_bytes": {
-            "min": 178085,
-            "median": 178085,
-            "max": 178085
+            "min": 178248,
+            "median": 178248,
+            "max": 178249
           },
           "worker_gc_max": 0,
-          "room_bytes": 191346592,
+          "room_bytes": 191790056,
           "ceiling": {
-            "allocated_bytes": 10305213,
+            "allocated_bytes": 9839214,
             "worker_gc": 0
           }
         },
         "util/rename": {
           "allocated_bytes": {
-            "min": 9761472,
-            "median": 9762784,
-            "max": 9779696
+            "min": 8418640,
+            "median": 8420176,
+            "max": 8431680
           },
           "result_bytes": {
-            "min": 178125,
-            "median": 178125,
-            "max": 178125
+            "min": 178288,
+            "median": 178288,
+            "max": 178288
           },
           "worker_gc_max": 0,
-          "room_bytes": 191318248,
+          "room_bytes": 192484528,
           "ceiling": {
-            "allocated_bytes": 10250924,
+            "allocated_bytes": 8841185,
             "worker_gc": null
           }
         },
         "util/reused_analysis": {
           "allocated_bytes": {
-            "min": 9754696,
-            "median": 9767608,
-            "max": 9777224
+            "min": 8324768,
+            "median": 8325152,
+            "max": 8339344
           },
           "result_bytes": {
-            "min": 178085,
-            "median": 178085,
-            "max": 178085
+            "min": 178248,
+            "median": 178248,
+            "max": 178248
           },
           "worker_gc_max": 0,
-          "room_bytes": 191338976,
+          "room_bytes": 192595120,
           "ceiling": {
-            "allocated_bytes": 10255989,
+            "allocated_bytes": 8741410,
             "worker_gc": 0
           }
         },
         "util/semantic_diagnostic": {
           "allocated_bytes": {
-            "min": 9599368,
-            "median": 9614072,
-            "max": 9616504
+            "min": 6260664,
+            "median": 6262200,
+            "max": 6284248
           },
           "result_bytes": {
-            "min": 178318,
-            "median": 178318,
-            "max": 178318
+            "min": 5402,
+            "median": 5402,
+            "max": 5402
           },
           "worker_gc_max": 0,
-          "room_bytes": 191481432,
+          "room_bytes": 194631952,
           "ceiling": {
-            "allocated_bytes": 10094776,
+            "allocated_bytes": 6575310,
             "worker_gc": null
           }
         }
       }
     },
     {
-      "approval": "by the maintainer (SaltedTan) on 2026-11-23 for Virgil pin 4aa91254, from benchmark run 45122139826 on main",
+      "approval": "by the maintainer (SaltedTan) on 2026-12-25 for Virgil pin 270a8c0d, from benchmark run 51679112016 on main",
       "source": {
-        "revision": "0c0352b9a627063bb4eeaba9b520625952a8adde",
-        "started_utc": "2026-11-23T06:09:15.557119+00:00",
+        "revision": "a6832e95fbeda312839b414b427dcb1efaa753ca",
+        "started_utc": "2026-12-24T22:34:24.512710+00:00",
         "host": "Apple M1 (Virtual)",
         "samples": {
           "blocks": 3,
@@ -387,13 +391,17 @@
           "typing_burst": false,
           "inlay_refresh": false,
           "first_semantic": false,
-          "parse_work": false
+          "parse_work": false,
+          "editor_session": false,
+          "editor_hints": "every-change",
+          "editor_oracle": "end",
+          "key_ms": 100
         }
       },
       "compatibility": {
-        "virgil_revision": "4aa91254616288250b79b5456073107848ad6f39",
+        "virgil_revision": "270a8c0db2865f7644809dabc1ea660097a640f5",
         "compiler_sha256": "034965176ded68f01bc8ecf8250ed9788e9ff648a2f43451b13810142a9fd1f1",
-        "corpus_sha256": "bd603842ddc94b638349204e87b2b9793574c25f743570b1dfe49bd02fa886ab",
+        "corpus_sha256": "5b8db49380d2583715081b7a9910063993c456c53886310ce92cca4b4b2cf1b7",
         "target": "x86-64-darwin",
         "benchmark_probes": true,
         "worker_heap": "384m",
@@ -412,117 +420,117 @@
       "scenarios": {
         "aeneas/completion_miss": {
           "allocated_bytes": {
-            "min": 145651208,
-            "median": 145655336,
-            "max": 145662344
+            "min": 92427408,
+            "median": 92428176,
+            "max": 92440240
           },
           "result_bytes": {
-            "min": 62961,
-            "median": 62961,
-            "max": 62961
+            "min": 63589,
+            "median": 63589,
+            "max": 63589
           },
           "worker_gc_max": 0,
-          "room_bytes": 52373136,
+          "room_bytes": 102398400,
           "ceiling": {
-            "allocated_bytes": 152938103,
+            "allocated_bytes": 97049585,
             "worker_gc": null
           }
         },
         "aeneas/fresh_analysis": {
           "allocated_bytes": {
-            "min": 188384880,
-            "median": 188384880,
-            "max": 188384880
+            "min": 176802288,
+            "median": 176802288,
+            "max": 176802288
           },
           "result_bytes": {
-            "min": 4381849,
-            "median": 4381849,
-            "max": 4381849
+            "min": 4419997,
+            "median": 4419997,
+            "max": 4419997
           },
           "worker_gc_max": 0,
-          "room_bytes": 9846192,
+          "room_bytes": 21412496,
           "ceiling": {
-            "allocated_bytes": 197804124,
+            "allocated_bytes": 185642403,
             "worker_gc": 0
           }
         },
         "aeneas/rename": {
           "allocated_bytes": {
-            "min": 188226128,
-            "median": 188232080,
-            "max": 188234064
+            "min": 163298832,
+            "median": 163299792,
+            "max": 163302288
           },
           "result_bytes": {
-            "min": 4381849,
-            "median": 4381849,
-            "max": 4381849
+            "min": 4419997,
+            "median": 4419997,
+            "max": 4419997
           },
           "worker_gc_max": 0,
-          "room_bytes": 9801424,
+          "room_bytes": 31536352,
           "ceiling": {
-            "allocated_bytes": 197643684,
+            "allocated_bytes": 171464782,
             "worker_gc": null
           }
         },
         "aeneas/reused_analysis": {
           "allocated_bytes": {
-            "min": 188222736,
-            "median": 188231792,
-            "max": 188240144
+            "min": 163081448,
+            "median": 163095432,
+            "max": 163097928
           },
           "result_bytes": {
-            "min": 4381849,
-            "median": 4381849,
-            "max": 4381849
+            "min": 4419997,
+            "median": 4419997,
+            "max": 4419997
           },
           "worker_gc_max": 0,
-          "room_bytes": 9810416,
+          "room_bytes": 31755784,
           "ceiling": {
-            "allocated_bytes": 197643382,
+            "allocated_bytes": 171250204,
             "worker_gc": 0
           }
         },
         "aeneas/semantic_diagnostic": {
           "allocated_bytes": {
-            "min": 185349800,
-            "median": 185352488,
-            "max": 185355432
+            "min": 114793200,
+            "median": 114805264,
+            "max": 114811024
           },
           "result_bytes": {
-            "min": 4382121,
-            "median": 4382121,
-            "max": 4382121
+            "min": 19563,
+            "median": 19563,
+            "max": 19563
           },
           "worker_gc_max": 0,
-          "room_bytes": 12680016,
+          "room_bytes": 80027576,
           "ceiling": {
-            "allocated_bytes": 194620113,
+            "allocated_bytes": 120545528,
             "worker_gc": null
           }
         },
         "small/completion_miss": {
           "allocated_bytes": {
-            "min": 64840,
-            "median": 64840,
-            "max": 64840
+            "min": 57352,
+            "median": 57352,
+            "max": 57352
           },
           "result_bytes": {
-            "min": 284,
+            "min": 285,
             "median": 285,
             "max": 286
           },
           "worker_gc_max": 0,
-          "room_bytes": 201259680,
+          "room_bytes": 201266328,
           "ceiling": {
-            "allocated_bytes": 68082,
+            "allocated_bytes": 60220,
             "worker_gc": null
           }
         },
         "small/fresh_analysis": {
           "allocated_bytes": {
-            "min": 57056,
-            "median": 57056,
-            "max": 57064
+            "min": 55520,
+            "median": 55520,
+            "max": 55528
           },
           "result_bytes": {
             "min": 654,
@@ -530,71 +538,71 @@
             "max": 657
           },
           "worker_gc_max": 0,
-          "room_bytes": 201268352,
+          "room_bytes": 201270016,
           "ceiling": {
-            "allocated_bytes": 59909,
+            "allocated_bytes": 58296,
             "worker_gc": 0
           }
         },
         "small/rename": {
           "allocated_bytes": {
-            "min": 56032,
-            "median": 56032,
-            "max": 56032
+            "min": 52320,
+            "median": 52320,
+            "max": 52320
           },
           "result_bytes": {
-            "min": 665,
+            "min": 666,
             "median": 667,
             "max": 668
           },
           "worker_gc_max": 0,
-          "room_bytes": 201268480,
+          "room_bytes": 201271368,
           "ceiling": {
-            "allocated_bytes": 58834,
+            "allocated_bytes": 54936,
             "worker_gc": null
           }
         },
         "small/reused_analysis": {
           "allocated_bytes": {
-            "min": 55976,
-            "median": 55976,
-            "max": 55976
+            "min": 51544,
+            "median": 51544,
+            "max": 51544
           },
           "result_bytes": {
-            "min": 651,
+            "min": 652,
             "median": 652,
             "max": 654
           },
           "worker_gc_max": 0,
-          "room_bytes": 201268552,
+          "room_bytes": 201272160,
           "ceiling": {
-            "allocated_bytes": 58775,
+            "allocated_bytes": 54122,
             "worker_gc": 0
           }
         },
         "small/semantic_diagnostic": {
           "allocated_bytes": {
-            "min": 59416,
-            "median": 59424,
-            "max": 59424
+            "min": 54096,
+            "median": 54096,
+            "max": 54096
           },
           "result_bytes": {
-            "min": 887,
-            "median": 889,
-            "max": 889
+            "min": 722,
+            "median": 723,
+            "max": 724
           },
           "worker_gc_max": 0,
-          "room_bytes": 201265064,
+          "room_bytes": 201269568,
           "ceiling": {
-            "allocated_bytes": 62396,
+            "allocated_bytes": 56801,
             "worker_gc": null
           }
         },
         "util/completion_miss": {
           "allocated_bytes": {
-            "min": 8088744,
-            "median": 8097944,
-            "max": 8101688
+            "min": 5173048,
+            "median": 5173240,
+            "max": 5173432
           },
           "result_bytes": {
             "min": 4449,
@@ -602,81 +610,81 @@
             "max": 4450
           },
           "worker_gc_max": 0,
-          "room_bytes": 192996248,
+          "room_bytes": 195742688,
           "ceiling": {
-            "allocated_bytes": 8502842,
+            "allocated_bytes": 5431902,
             "worker_gc": null
           }
         },
         "util/fresh_analysis": {
           "allocated_bytes": {
-            "min": 9814544,
-            "median": 9814544,
-            "max": 9814544
+            "min": 9370744,
+            "median": 9370744,
+            "max": 9370744
           },
           "result_bytes": {
-            "min": 178088,
-            "median": 178088,
-            "max": 178088
+            "min": 178251,
+            "median": 178251,
+            "max": 178251
           },
           "worker_gc_max": 0,
-          "room_bytes": 191346504,
+          "room_bytes": 191789968,
           "ceiling": {
-            "allocated_bytes": 10305272,
+            "allocated_bytes": 9839282,
             "worker_gc": 0
           }
         },
         "util/rename": {
           "allocated_bytes": {
-            "min": 9761528,
-            "median": 9762840,
-            "max": 9779752
+            "min": 8418696,
+            "median": 8420232,
+            "max": 8431744
           },
           "result_bytes": {
-            "min": 178125,
-            "median": 178127,
-            "max": 178127
+            "min": 178288,
+            "median": 178288,
+            "max": 178289
           },
           "worker_gc_max": 0,
-          "room_bytes": 191318160,
+          "room_bytes": 192484376,
           "ceiling": {
-            "allocated_bytes": 10250982,
+            "allocated_bytes": 8841244,
             "worker_gc": null
           }
         },
         "util/reused_analysis": {
           "allocated_bytes": {
-            "min": 9754752,
-            "median": 9767664,
-            "max": 9777280
+            "min": 8324824,
+            "median": 8325208,
+            "max": 8339408
           },
           "result_bytes": {
-            "min": 178085,
-            "median": 178086,
-            "max": 178087
+            "min": 178248,
+            "median": 178248,
+            "max": 178249
           },
           "worker_gc_max": 0,
-          "room_bytes": 191338888,
+          "room_bytes": 192594968,
           "ceiling": {
-            "allocated_bytes": 10256048,
+            "allocated_bytes": 8741469,
             "worker_gc": 0
           }
         },
         "util/semantic_diagnostic": {
           "allocated_bytes": {
-            "min": 9599424,
-            "median": 9614136,
-            "max": 9616568
+            "min": 6260720,
+            "median": 6262256,
+            "max": 6284304
           },
           "result_bytes": {
-            "min": 178319,
-            "median": 178321,
-            "max": 178322
+            "min": 5403,
+            "median": 5403,
+            "max": 5404
           },
           "worker_gc_max": 0,
-          "room_bytes": 191481336,
+          "room_bytes": 194631808,
           "ceiling": {
-            "allocated_bytes": 10094843,
+            "allocated_bytes": 6575369,
             "worker_gc": null
           }
         }
