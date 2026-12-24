@@ -302,8 +302,8 @@ jobs:
     # when the server hangs.
     timeout-minutes: 20
     env:
-      LSPCHECK_VERSION: 0.6.0
-      LSPCHECK_SHA256: 563a6392f48fff2ad5e6e6d05529fb1d25d128f872cb1a99ea9d2f7b5602a046
+      LSPCHECK_VERSION: 0.7.1
+      LSPCHECK_SHA256: 86f8d14711705f655822c54642aa587074c46cd700354924cc6bf7c7f450cc8e
       # The mutation plan: the same seed and case count give the same edits.
       LSPCHECK_MUTATION_SEED: 20261115
       LSPCHECK_MUTATION_CASES: 100
