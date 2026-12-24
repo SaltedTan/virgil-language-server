@@ -526,6 +526,20 @@ class AnalysisParserState extends ParserState {
 	}
 }
 
+// A parsed file that gives errors no text of their source line. Aeneas reads
+// that text only to print an error (Error.report); the adapter converts an
+// error's range, which names its own file. The verifier looks the text up in
+// the file it is checking, even when the error is at a declaration in another
+// file, as for a cycle of inferred member types across files
+// (MethodEnv.cyclicMemberTypeInference). The declaration's line can be past
+// the end of the file being checked, where ParsedFile.extractLine traps. See
+// row 26 of docs/aeneas-crash-paths.md.
+class AnalysisVstFile extends VstFile {
+	new(path: string, input: Array<byte>) super(path, input) { }
+
+	def extractLine(line: int) -> string { return null; }
+}
+
 // The per-file parser driver shared by parser diagnostics, document symbols,
 // and whole-program analysis, so all get the same recovery. {syntax} may be null.
 component AnalysisSingleFileParser {
@@ -549,7 +563,7 @@ component AnalysisSingleFileParser {
 
 	def parse(path: string, input: Array<byte>, errors: AnalysisParseErrors, syntax: SymbolSyntaxIndex,
 			typeCache: TypeCache, coordinates: AnalysisTokenCoordinates) -> VstFile {
-		var file = VstFile.new(path, input);
+		var file = AnalysisVstFile.new(path, input);
 		if (syntax != null) syntax.reserve(input.length / BYTES_PER_TOKEN);
 		errors.startFile();
 		var p = AnalysisParserState.new(file, errors, syntax, typeCache, coordinates);

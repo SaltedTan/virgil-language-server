@@ -14,6 +14,7 @@ def X = [
 	T("AnalysisSupervisor:enum_case_crash", test_enum_case_crash),
 	T("AnalysisSupervisor:hang_times_out", test_hang_times_out),
 	T("AnalysisSupervisor:inheritance_cycles", test_inheritance_cycles),
+	T("AnalysisSupervisor:cross_file_inference_cycles", test_cross_file_inference_cycles),
 	T("AnalysisSupervisor:replaces_after_max_analyses", test_replaces_after_max_analyses),
 	T("AnalysisSupervisor:replaces_at_uid_limit", test_replaces_at_uid_limit),
 	T("AnalysisSupervisor:replaces_at_live_heap_limit", test_replaces_at_live_heap_limit),
@@ -42,6 +43,8 @@ def X = [
 def SHAPES = "test/fixtures/analysis/two-file/shapes.v3";
 def MAIN = "test/fixtures/analysis/two-file/main.v3";
 def CRASH = "test/fixtures/analysis/worker-crash/main.v3";
+def CYCLE_LONG = "test/fixtures/analysis/field-inference-cycle/E.v3";
+def CYCLE_SHORT = "test/fixtures/analysis/field-inference-cycle/B.v3";
 def NATIVE = "test/fixtures/analysis/x86-64-linux/main.v3";
 def ALL = AnalysisWire.WANT_OCCURRENCES | AnalysisWire.WANT_STATS;
 
@@ -670,6 +673,48 @@ def test_inheritance_cycles(t: Tester) {
 		t.assert_string(if(i == 2, "cannot extend non-class type", "cyclic inheritance detected"), d.message);
 		assertQueries(t, snapshot);
 	}
+	t.asserti(1, s.workersStarted);
+	t.asserti(0, sl.1.warnings.length);
+	s.close();
+}
+
+// Row 26 of docs/aeneas-crash-paths.md: the verifier reports a cycle of
+// inferred member types at a declaration while it checks another file, which
+// can have fewer lines (#699). Complete and query analyses report it at the
+// declaration, in one worker, and keep the other files' bindings.
+def test_cross_file_inference_cycles(t: Tester) {
+	var good = load(t, [SHAPES, MAIN]), cycle = load(t, [CYCLE_LONG, CYCLE_SHORT]);
+	if (good == null || cycle == null) return;
+	var methods = [
+		AnalysisSource.new("long.v3", "component E {\n\n\n\n\tdef g = B.y();\n}\n"),
+		AnalysisSource.new("short.v3", "component B { def y() => E.g; }\n")
+	];
+	var text = "def main() {\n\tvar local = E.g;\n\tvar z = local;\n}\n";
+	var query = AnalysisScopeRequest.new(2, indexOf(text, "= local") + 2, AnalysisScopeKinds.VALUES, "");
+	var sl = newSupervisor(AnalysisWorkerLimits.new(), WorkerProcesses.defaultPath()), s = sl.0;
+	def check(first: AnalysisSource, second: AnalysisSource, line: int, message: string) {
+		var snapshot = completed(t, s.analyze([good[0], good[1], first, second], [], null, ALL));
+		if (snapshot == null) return;
+		t.assertz(true, snapshot.parsed);
+		t.assertz(false, snapshot.verified);
+		if (snapshot.diagnostics.length == 0) return t.fail("expected a cycle diagnostic");
+		var d = snapshot.diagnostics[0];
+		t.assert_string(first.path, d.path);
+		t.assert_string("TypeInferError", d.kind);
+		t.asserti(line, d.beginLine);
+		t.assert_string(message, d.message);
+		assertQueries(t, snapshot);
+		var only = completed(t, poll(s, s.beginTemporary([first, second, AnalysisSource.new("query.v3", text)], [], null, 0, query)));
+		if (only == null) return;
+		var found = false;
+		if (only.scope != null) {
+			for (k in only.scope.declarations) found |= Strings.equal("local", only.declarations[k].name);
+		}
+		t.assert(found, "the query analysis answers in the query file");
+	}
+	check(cycle[0], cycle[1], 8, "cannot infer type of member (cycle in g -> y -> g)");
+	check(cycle[1], cycle[0], 5, "cannot infer type of member (cycle in y -> g -> y)");
+	check(methods[0], methods[1], 5, "cannot infer type of member (cycle in g)");
 	t.asserti(1, s.workersStarted);
 	t.asserti(0, sl.1.warnings.length);
 	s.close();
