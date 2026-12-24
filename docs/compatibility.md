@@ -4,7 +4,7 @@
 
 | Server version | Pinned Virgil revision | Notes |
 | --- | --- | --- |
-| `main` (unreleased) | [`4aa91254`](https://github.com/titzer/virgil/commit/4aa91254616288250b79b5456073107848ad6f39) (2026-11-15) | Required CI |
+| `main` (unreleased) | [`270a8c0d`](https://github.com/titzer/virgil/commit/270a8c0db2865f7644809dabc1ea660097a640f5) (2026-12-21) | Required CI |
 | `1.1.0` | [`4aa91254`](https://github.com/titzer/virgil/commit/4aa91254616288250b79b5456073107848ad6f39) (2026-11-15) | Faster editing and navigation (partial snapshots, lazy merging, lean parsing, query verification) |
 | `1.0.0` | [`4aa91254`](https://github.com/titzer/virgil/commit/4aa91254616288250b79b5456073107848ad6f39) (2026-11-15) | First stable release |
 | `1.0.0-rc.1` | [`4aa91254`](https://github.com/titzer/virgil/commit/4aa91254616288250b79b5456073107848ad6f39) (2026-11-15) | First v1.0 release candidate |

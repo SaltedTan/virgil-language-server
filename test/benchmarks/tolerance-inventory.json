@@ -1860,13 +1860,13 @@
    "oracle": 111
   },
   {
-   "id": "next-line/mach/GlobalRegAlloc.v3",
+   "id": "body-end/mach/GlobalRegAlloc.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
    "oracle": 112,
    "group": "body-quarantine",
-   "heldout_kind": "next-line"
+   "heldout_kind": "body-end"
   },
   {
    "id": "body-end/exe/MachO.v3",
@@ -1878,7 +1878,7 @@
    "heldout_kind": "body-end"
   },
   {
-   "id": "two-bodies/mach/MachDataWriter.v3",
+   "id": "two-bodies/ssa/SsaCoverage.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -1887,7 +1887,7 @@
    "heldout_kind": "two-bodies"
   },
   {
-   "id": "next-line/vst/VarEnvironment.v3",
+   "id": "next-line/mach/MachDataWriter.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -1896,16 +1896,16 @@
    "heldout_kind": "next-line"
   },
   {
-   "id": "body-end/mach/Pointer.v3",
+   "id": "next-line/vst/VarEnvironment.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
    "oracle": 116,
    "group": "body-quarantine",
-   "heldout_kind": "body-end"
+   "heldout_kind": "next-line"
   },
   {
-   "id": "two-bodies/types/TypeUtil.v3",
+   "id": "two-bodies/mach/Pointer.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -1914,7 +1914,7 @@
    "heldout_kind": "two-bodies"
   },
   {
-   "id": "next-line/main/CLOptions.v3",
+   "id": "next-line/types/TypeUtil.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -1923,7 +1923,7 @@
    "heldout_kind": "next-line"
   },
   {
-   "id": "body-end/os/Kernel.v3",
+   "id": "body-end/main/CLOptions.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -1932,47 +1932,56 @@
    "heldout_kind": "body-end"
   },
   {
-   "id": "two-bodies/jvm/JvmClassfile.v3",
+   "id": "body-end/os/Kernel.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
    "oracle": 120,
    "group": "body-quarantine",
-   "heldout_kind": "two-bodies"
+   "heldout_kind": "body-end"
   },
   {
-   "id": "next-line/riscv64/RiscV64RegSet.v3",
+   "id": "body-end/jvm/JvmClassfile.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
    "oracle": 121,
    "group": "body-quarantine",
-   "heldout_kind": "next-line"
+   "heldout_kind": "body-end"
   },
   {
-   "id": "body-end/types/Byte.v3",
+   "id": "two-bodies/riscv64/RiscV64RegSet.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
    "oracle": 122,
    "group": "body-quarantine",
-   "heldout_kind": "body-end"
+   "heldout_kind": "two-bodies"
   },
   {
-   "id": "two-bodies/util/IO.v3",
+   "id": "next-line/types/Byte.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
    "oracle": 123,
    "group": "body-quarantine",
-   "heldout_kind": "two-bodies"
+   "heldout_kind": "next-line"
+  },
+  {
+   "id": "body-end/util/IO.v3",
+   "suite": "heldout",
+   "edit_kind": "body",
+   "queries": 4,
+   "oracle": 124,
+   "group": "body-quarantine",
+   "heldout_kind": "body-end"
   },
   {
    "id": "next-line/v3/Ref.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
-   "oracle": 124,
+   "oracle": 125,
    "group": "body-quarantine",
    "heldout_kind": "next-line"
   },
@@ -1981,7 +1990,7 @@
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
-   "oracle": 125,
+   "oracle": 126,
    "group": "body-quarantine",
    "heldout_kind": "body-end"
   },
@@ -1990,30 +1999,21 @@
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
-   "oracle": 126,
+   "oracle": 127,
    "group": "body-quarantine",
    "heldout_kind": "two-bodies"
   },
   {
-   "id": "next-line/ir/Ir.v3",
-   "suite": "heldout",
-   "edit_kind": "body",
-   "queries": 4,
-   "oracle": 127,
-   "group": "body-quarantine",
-   "heldout_kind": "next-line"
-  },
-  {
-   "id": "body-end/riscv64/SsaRiscV64Gen.v3",
+   "id": "two-bodies/ir/Ir.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
    "oracle": 128,
    "group": "body-quarantine",
-   "heldout_kind": "body-end"
+   "heldout_kind": "two-bodies"
   },
   {
-   "id": "two-bodies/core/Eval.v3",
+   "id": "two-bodies/riscv64/SsaRiscV64Gen.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -2022,7 +2022,7 @@
    "heldout_kind": "two-bodies"
   },
   {
-   "id": "next-line/mach/SimpleRegAlloc.v3",
+   "id": "next-line/core/Eval.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -2031,7 +2031,7 @@
    "heldout_kind": "next-line"
   },
   {
-   "id": "next-line/core/Opcode.v3",
+   "id": "next-line/mach/SimpleRegAlloc.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -2040,34 +2040,34 @@
    "heldout_kind": "next-line"
   },
   {
-   "id": "body-end/ssa/SsaGraph.v3",
+   "id": "two-bodies/core/Opcode.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
    "oracle": 132,
    "group": "body-quarantine",
-   "heldout_kind": "body-end"
+   "heldout_kind": "two-bodies"
+  },
+  {
+   "id": "next-line/ssa/SsaGraph.v3",
+   "suite": "heldout",
+   "edit_kind": "body",
+   "queries": 4,
+   "oracle": 133,
+   "group": "body-quarantine",
+   "heldout_kind": "next-line"
   },
   {
    "id": "body-end/vst/ParserState.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
-   "oracle": 133,
+   "oracle": 134,
    "group": "body-quarantine",
    "heldout_kind": "body-end"
   },
   {
    "id": "two-bodies/mach/MachRtSrcTables.v3",
-   "suite": "heldout",
-   "edit_kind": "body",
-   "queries": 4,
-   "oracle": 134,
-   "group": "body-quarantine",
-   "heldout_kind": "two-bodies"
-  },
-  {
-   "id": "two-bodies/ssa/Gvn.v3",
    "suite": "heldout",
    "edit_kind": "body",
    "queries": 4,
@@ -2096,7 +2096,7 @@
    "indentation": "tabs"
   },
   {
-   "id": "brace-tabs/method-opener/ssa/SsaContext.v3",
+   "id": "brace-tabs/method-opener/ssa/SsaBlockOrder.v3",
    "suite": "heldout",
    "edit_kind": "header",
    "queries": 4,
@@ -2206,7 +2206,7 @@
    "indentation": "mixed"
   },
   {
-   "id": "brace-mixed/loop-opener/ssa/Ssa.v3",
+   "id": "brace-mixed/loop-opener/ssa/Gvn.v3",
    "suite": "heldout",
    "edit_kind": "header",
    "queries": 4,
@@ -2216,23 +2216,23 @@
    "indentation": "mixed"
   },
   {
-   "id": "brace-mixed/method-opener/x86-64/X86_64Backend.v3",
+   "id": "brace-mixed/match-opener/x86-64/X86_64Backend.v3",
    "suite": "heldout",
    "edit_kind": "header",
    "queries": 4,
    "oracle": 150,
    "group": "brace-317",
-   "heldout_kind": "method-opener",
+   "heldout_kind": "match-opener",
    "indentation": "mixed"
   },
   {
-   "id": "brace-mixed/method-closer/wasm/WasmOp.v3",
+   "id": "brace-mixed/method-opener/wasm/WasmOp.v3",
    "suite": "heldout",
-   "edit_kind": "body",
+   "edit_kind": "header",
    "queries": 4,
    "oracle": 151,
    "group": "brace-317",
-   "heldout_kind": "method-closer",
+   "heldout_kind": "method-opener",
    "indentation": "mixed"
   },
   {
@@ -2246,13 +2246,13 @@
    "indentation": "mixed"
   },
   {
-   "id": "brace-mixed/match-opener/debug/Dwarf.v3",
+   "id": "brace-mixed/method-closer/debug/Dwarf.v3",
    "suite": "heldout",
-   "edit_kind": "header",
+   "edit_kind": "body",
    "queries": 4,
    "oracle": 153,
    "group": "brace-317",
-   "heldout_kind": "match-opener",
+   "heldout_kind": "method-closer",
    "indentation": "mixed"
   },
   {
@@ -2306,24 +2306,24 @@
    "indentation": "mixed-width"
   },
   {
-   "id": "brace-tabs/if-opener/ssa/SsaBlockOrder.v3",
+   "id": "brace-mixed-width/match-opener/ssa/Ssa.v3",
    "suite": "heldout",
    "edit_kind": "header",
    "queries": 4,
    "oracle": 159,
    "group": "brace-317",
-   "heldout_kind": "if-opener",
-   "indentation": "tabs"
+   "heldout_kind": "match-opener",
+   "indentation": "mixed-width"
   },
   {
-   "id": "brace-mixed-width/match-opener/jvm/JvmRep.v3",
+   "id": "brace-tabs/if-opener/jvm/JvmRep.v3",
    "suite": "heldout",
    "edit_kind": "header",
    "queries": 4,
    "oracle": 160,
    "group": "brace-317",
-   "heldout_kind": "match-opener",
-   "indentation": "mixed-width"
+   "heldout_kind": "if-opener",
+   "indentation": "tabs"
   },
   {
    "id": "brace-tabs/loop-opener/ssa/SsaProfiler.v3",

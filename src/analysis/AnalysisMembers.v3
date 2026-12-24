@@ -129,15 +129,17 @@ component AnalysisBuiltinMembers {
 		// CiRuntime_TypeCon.lookupMember, other than the addresses of
 		// CiRuntimeModule, which are read from it. It matches FEATURE_ names
 		// by prefix: any other FEATURE_ name is false, and a flag's name with
-		// a suffix is that flag; only the six flags' own names are offered.
+		// a suffix is that flag; only the eight flags' own names are offered.
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "AUX_TAG_MASK", AnalysisDeclKind.FIELD, "def AUX_TAG_MASK: #"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "AUX_TAG_WIDTH", AnalysisDeclKind.FIELD, "def AUX_TAG_WIDTH: int"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "FEATURE_ALIGN_EX_ENTRIES", AnalysisDeclKind.FIELD, "def FEATURE_ALIGN_EX_ENTRIES: bool"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "FEATURE_DESCRIPTORS", AnalysisDeclKind.FIELD, "def FEATURE_DESCRIPTORS: bool"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "FEATURE_FRAME_POINTER", AnalysisDeclKind.FIELD, "def FEATURE_FRAME_POINTER: bool"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "FEATURE_MIXED_ARRAYS", AnalysisDeclKind.FIELD, "def FEATURE_MIXED_ARRAYS: bool"),
+		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "FEATURE_REG_SAVE_FRAMES", AnalysisDeclKind.FIELD, "def FEATURE_REG_SAVE_FRAMES: bool"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "FEATURE_TABLE_REL_ADDR", AnalysisDeclKind.FIELD, "def FEATURE_TABLE_REL_ADDR: bool"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "FEATURE_TAGGED_REFS", AnalysisDeclKind.FIELD, "def FEATURE_TAGGED_REFS: bool"),
+		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "FEATURE_THREAD_REGISTER", AnalysisDeclKind.FIELD, "def FEATURE_THREAD_REGISTER: bool"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "STACK_SIZE", AnalysisDeclKind.FIELD, "def STACK_SIZE: int"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "callerIp", AnalysisDeclKind.METHOD, "def callerIp() -> $"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "callerSp", AnalysisDeclKind.METHOD, "def callerSp() -> $"),
@@ -146,11 +148,14 @@ component AnalysisBuiltinMembers {
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "forgeRange", AnalysisDeclKind.METHOD, "def forgeRange<T>(start: $, length: int) -> Range<T>"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "getAuxTag", AnalysisDeclKind.METHOD, "def getAuxTag(pointer: $) -> #"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "getRefTag", AnalysisDeclKind.METHOD, "def getRefTag(pointer: $) -> u1"),
+		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "getThreadPointer", AnalysisDeclKind.METHOD, "def getThreadPointer() -> $"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "isOop", AnalysisDeclKind.METHOD, "def isOop(pointer: $) -> bool"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "returnTo", AnalysisDeclKind.METHOD, "def returnTo<T>(ip: $, value: T)"),
+		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "safepoint", AnalysisDeclKind.METHOD, "def safepoint()"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "setAuxTag", AnalysisDeclKind.METHOD, "def setAuxTag<T>(pointer: $, tag: T) -> $"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "setDescriptorExtension", AnalysisDeclKind.METHOD, "def setDescriptorExtension<D>(descriptor: D, refmap: int, size: int)"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "setRefTag", AnalysisDeclKind.METHOD, "def setRefTag<T>(pointer: $, tag: T) -> $"),
+		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "setThreadPointer", AnalysisDeclKind.METHOD, "def setThreadPointer(pointer: $)"),
 		AnalysisBuiltinMember.new(AnalysisMemberReceiver.CIRUNTIME, "unpackClosure", AnalysisDeclKind.METHOD, "def unpackClosure<C, P, R>(closure: P -> R) -> ($, C)")
 	];
 }

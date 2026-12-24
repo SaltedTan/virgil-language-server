@@ -1148,11 +1148,11 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 	}
 	private def operatorDeclaration(op: Operator) -> AnalysisDeclaration {
 		match (op.opcode) {
-			VstSugar(sugar) => match (sugar) {
+			VstSugar(sugar, typeArgs, paramTypes, returnType) => match (sugar) {
 				EnumGetParam(field) => return make(AnalysisDeclKind.FIELD, field);
 				// Construction of a class with a descriptor (-lang:descriptors).
 				ClassNewDesc => {
-					var t = op.typeArgs[0];
+					var t = typeArgs[0];
 					return if(ClassType.?(t), constructorDeclaration(ClassType.!(t).classDecl.constructor));
 				}
 				_ => return null;

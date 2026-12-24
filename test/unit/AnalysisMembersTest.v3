@@ -602,8 +602,10 @@ def targetMemberUses() -> Array<(AnalysisMemberReceiver, string, string)> {
 		(C, "FEATURE_DESCRIPTORS", "var x = CiRuntime.FEATURE_DESCRIPTORS;"),
 		(C, "FEATURE_FRAME_POINTER", "var x = CiRuntime.FEATURE_FRAME_POINTER;"),
 		(C, "FEATURE_MIXED_ARRAYS", "var x = CiRuntime.FEATURE_MIXED_ARRAYS;"),
+		(C, "FEATURE_REG_SAVE_FRAMES", "var x = CiRuntime.FEATURE_REG_SAVE_FRAMES;"),
 		(C, "FEATURE_TABLE_REL_ADDR", "var x = CiRuntime.FEATURE_TABLE_REL_ADDR;"),
 		(C, "FEATURE_TAGGED_REFS", "var x = CiRuntime.FEATURE_TAGGED_REFS;"),
+		(C, "FEATURE_THREAD_REGISTER", "var x = CiRuntime.FEATURE_THREAD_REGISTER;"),
 		(C, "STACK_SIZE", "var x = CiRuntime.STACK_SIZE;"),
 		(C, "callerIp", "var x = CiRuntime.callerIp();"),
 		(C, "callerSp", "var x = CiRuntime.callerSp();"),
@@ -612,11 +614,14 @@ def targetMemberUses() -> Array<(AnalysisMemberReceiver, string, string)> {
 		(C, "forgeRange", "var x = CiRuntime.forgeRange<byte>(Pointer.NULL, 0);"),
 		(C, "getAuxTag", "var x = CiRuntime.getAuxTag(Pointer.NULL);"),
 		(C, "getRefTag", "var x = CiRuntime.getRefTag(Pointer.NULL);"),
+		(C, "getThreadPointer", "var x = CiRuntime.getThreadPointer();"),
 		(C, "isOop", "var x = CiRuntime.isOop(Pointer.NULL);"),
 		(C, "returnTo", "CiRuntime.returnTo<int>(Pointer.NULL, 0);"),
+		(C, "safepoint", "CiRuntime.safepoint();"),
 		(C, "setAuxTag", "var x = CiRuntime.setAuxTag<u1>(Pointer.NULL, 0);"),
 		(C, "setDescriptorExtension", "CiRuntime.setDescriptorExtension(DescribedDescriptor.new(), 0, 0);"),
 		(C, "setRefTag", "var x = CiRuntime.setRefTag<u1>(Pointer.NULL, 1);"),
+		(C, "setThreadPointer", "CiRuntime.setThreadPointer(Pointer.NULL);"),
 		(C, "unpackClosure", "var f: int -> int; var x = CiRuntime.unpackClosure<Box, int, int>(f);")
 	];
 }
