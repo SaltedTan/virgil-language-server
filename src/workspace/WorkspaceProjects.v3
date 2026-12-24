@@ -99,6 +99,22 @@ class ProjectOwnerMemo {
 		dirs = found.extract();
 	}
 }
+// The contexts whose sources include one path, in WorkspaceProjects.contextBefore
+// order, and whether each has it as a member rather than only a dependency.
+class ProjectPathContexts {
+	def contexts = Vector<ProjectContext>.new();
+	def members = Vector<bool>.new();
+	// Contexts come one at a time, so a path that one lists again is its last.
+	def add(ctx: ProjectContext, member: bool) {
+		var last = contexts.length - 1;
+		if (last >= 0 && contexts[last] == ctx) {
+			if (member) members[last] = true;
+			return;
+		}
+		contexts.put(ctx);
+		members.put(member);
+	}
+}
 class DocumentProjects(configPath: string, contexts: Array<ProjectContext>, active: ProjectContext) {
 	// The language options for parsing the document on its own: its active
 	// project's, or none in single-file mode.
@@ -928,12 +944,13 @@ class WorkspaceProjects(store: DocumentStore) {
 	private def invalidateOwnerState() {
 		if (seenSources == null) return;
 		seenSources = null;
+		selecting = null;
 		generation++;
 		for (i < memoContexts.length) memoContexts[i].ownerMemo = null;
 		memoContexts.clear();
 	}
-	// Moves the generation, and forgets every owner memo, unless what select()
-	// reads is still what it was when this last looked: the same
+	// Moves the generation, and forgets every owner memo and the index that
+	// select() looks paths up in, unless what they were built from is still what it was when this last looked: the same
 	// configurations, in the same order, with the same revision, diagnostics
 	// array, and number of contexts, each of which has the same sources
 	// array. Every change select() could see replaces one of these objects:
@@ -941,9 +958,9 @@ class WorkspaceProjects(store: DocumentStore) {
 	// revision, and its diagnostics only with a new array; expansion and
 	// preflight replace a context's sources with a new array; and none of
 	// these arrays, nor a ProjectSource, is ever written in place. So no
-	// change can leave a memo valid; at worst one moves the generation
+	// change can leave a memo or the index valid; at worst one moves the generation
 	// without changing an answer. sourceOwners calls this before it reuses a
-	// memo and after each load; the other entry points that change
+	// memo and after each load, and select before each lookup; the other entry points that change
 	// configurations call it only to release stale memos at once.
 	private def checkState() {
 		var same = seenSources != null && configs.length == seenRevisions.length, n = 0;
@@ -976,27 +993,39 @@ class WorkspaceProjects(store: DocumentStore) {
 	private def select(path: string, nearestPath: string, governing: WorkspaceConfig) -> (Array<ProjectContext>, ProjectContext) {
 		selections++;
 		var disabled = nearestPath != null && (governing == null || governing.diagnostics.length > 0 || governing.contexts.length == 0);
-		var contexts = Vector<ProjectContext>.new(), active: ProjectContext;
-		if (path != null && !disabled) {
-			for (i < configs.length) {
-				var c = configs[i];
-				for (ctx in c.contexts) { if (ctx.contains(path, false)) contexts.put(ctx); }
-			}
-		}
-		var result = contexts.extract();
-		result = Arrays.sort(result, 0, result.length, contextBefore);
+		if (path == null || disabled) return ([], null);
+		checkState();
+		if (selecting == null) selecting = indexPaths();
+		var found = selecting[path];
+		if (found == null) return ([], null);
 		// Prefer membership in the nearest config, then any membership, then a
 		// dependency context. Ties: canonical config URI, then declaration order.
-		var nearestUri = if(nearestPath != null && result.length > 1, ProjectFiles.uri(nearestPath));
-		for (ctx in result) {
-			if (active == null || rank(ctx, path, nearestUri) < rank(active, path, nearestUri)) active = ctx;
+		var contexts = found.contexts, best = 0;
+		var nearestUri = if(nearestPath != null && contexts.length > 1, ProjectFiles.uri(nearestPath));
+		for (i = 1; i < contexts.length; i++) {
+			if (rank(found, i, nearestUri) < rank(found, best, nearestUri)) best = i;
 		}
-		return (result, active);
+		return (contexts.copy(), contexts[best]);
 	}
 	// {nearestUri} is the nearest project file's URI, or null for none.
-	private def rank(ctx: ProjectContext, path: string, nearestUri: string) -> int {
-		if (!ctx.contains(path, true)) return 2;
-		return if(nearestUri != null && Strings.equal(ctx.config.uri, nearestUri), 0, 1);
+	private def rank(found: ProjectPathContexts, i: int, nearestUri: string) -> int {
+		if (!found.members[i]) return 2;
+		return if(nearestUri != null && Strings.equal(found.contexts[i].config.uri, nearestUri), 0, 1);
+	}
+	// The contexts that select each path. invalidateOwnerState drops it when
+	// checkState finds that a list it was built from was replaced.
+	private var selecting: OrderedStringMap<ProjectPathContexts>;
+	private def indexPaths() -> OrderedStringMap<ProjectPathContexts> {
+		var all = Vector<ProjectContext>.new(), result = OrderedStringMap<ProjectPathContexts>.new();
+		for (i < configs.length) all.puta(configs[i].contexts);
+		for (ctx in AnalysisTables.sort(all.extract(), contextBefore)) {
+			for (s in ctx.sources) {
+				var found = result[s.path];
+				if (found == null) result[s.path] = found = ProjectPathContexts.new();
+				found.add(ctx, s.member);
+			}
+		}
+		return result;
 	}
 	private def contextBefore(a: ProjectContext, b: ProjectContext) -> bool {
 		if (!Strings.equal(a.config.uri, b.config.uri)) return ProjectFiles.before(a.config.uri, b.config.uri);
