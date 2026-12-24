@@ -38,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A snapshot request about a closed file that waits for an analysis now checks the file's request-time length and hash against both the disk and the analyzed snapshot when the wait ends. Before, a change on disk without a file event before the queued complete analysis captured the file kept the same disk stamp, so a same-length edit could resolve a position against another identifier ([#687](https://github.com/SaltedTan/virgil-language-server/issues/687)).
 - For contributors, the headless Neovim smoke test (`test/e2e/nvim/check.lua`) now handles Neovim 0.13's `vim.lsp.buf.implementation()` behavior, which opens the `Implementation` quickfix list even for a single result instead of jumping directly, while keeping the direct-jump check on Neovim 0.11 and 0.12 ([#709](https://github.com/SaltedTan/virgil-language-server/issues/709)).
 - After an analysis fails, the server notices when a project file with no open editor buffer was replaced on disk without a file event, as it already did after an analysis that completes. Before, workspace symbols could keep listing a file that the new project file leaves out, and the old project's diagnostics stayed, until the next request about a document or the next event ([#682](https://github.com/SaltedTan/virgil-language-server/issues/682)).
 
