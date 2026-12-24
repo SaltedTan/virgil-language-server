@@ -4,7 +4,8 @@
 // Operations on the native runtime's stack, heap, and memory, and the default
 // analysis time limit, that code outside src/os/ needs. Each target supplies
 // this component: this is the x86-64 Linux version,
-// src/os/x86-64-darwin/HostRuntime.v3 is the same, and
+// src/os/x86-64-darwin/HostRuntime.v3 is the same but never returns heap
+// pages, and
 // src/os/jvm/HostRuntime.v3 approximates what the JVM can't do.
 component HostRuntime {
 	// The default wall-clock limit of one analysis in milliseconds
@@ -40,6 +41,82 @@ component HostRuntime {
 	def forceGC() {
 		RiGc.forceGC();
 	}
+	// Whether manageHeap and releaseHeap do anything on this target.
+	def MANAGES_HEAP = true;
+	def RELEASES_HEAP = true;
+	// The least that may be allocated between collections, or 0 for the whole
+	// semispace; see manageHeap.
+	private var minRoom: long;
+	// From here on a collection runs after HeapPolicy.FACTOR times the live
+	// bytes are allocated, or after {room} bytes if that is more; if {room} is
+	// 0, only when the semispace is full, as without this.
+	//
+	// This and the methods it uses write two of the pinned runtime's own
+	// variables, CiRuntime.heapEndLoc and Semispace.toSpace_dirty
+	// (ADR-0024). test/release/check_heap_contract.py fails when a pin changes
+	// the collector's sources, so that these rules are checked again:
+	// - a program allocates from heapCurLoc up to heapEndLoc, then collects;
+	// - every byte from heapCurLoc to the end of the current space is zero, and
+	//   so is every byte of the other space from toSpace_dirty to its end;
+	// - a collection copies the live objects to the start of the other space,
+	//   sets both limits for it, and then calls RiGc.postGC.
+	def manageHeap(room: long) {
+		minRoom = room;
+		RiGc.postGC = collected;
+		advise(CiRuntime.HEAP_START, CiRuntime.HEAP_END, MADV_HUGEPAGE);
+		limitHeap();
+	}
+	// Collects, then returns every free page of the heap to the system.
+	def releaseHeap() {
+		RiGc.forceGC();
+		trim(0);
+	}
+	// Runs at the end of each collection and must not allocate.
+	private def collected() {
+		var room = limitHeap();
+		if (minRoom > 0) trim(room);
+	}
+	// Lowers the allocation limit, so that the next collection comes after the
+	// bytes that this returns, or leaves it at the end of the space.
+	private def limitHeap() -> long {
+		var cur = CiRuntime.heapCurLoc.load<Pointer>(), left = Semispace.fromSpace_end - cur;
+		if (minRoom <= 0) return left;
+		var room = HeapPolicy.FACTOR * Semispace.fromSpaceUsed();
+		if (room < minRoom) room = minRoom;
+		if (room >= left) return left;
+		CiRuntime.heapEndLoc.store(cur + room);
+		return room;
+	}
+	// The bytes allocated since the last collection.
+	def allocatedSinceGC() -> long {
+		return Semispace.fromSpaceAllocated();
+	}
+	// Returns the free pages of both spaces to the system, except the {keep}
+	// bytes that the program allocates next, and as much of the other space as
+	// the next collection could fill. A returned page reads as zeros.
+	private def trim(keep: long) {
+		advise(CiRuntime.heapCurLoc.load<Pointer>() + keep, Semispace.fromSpace_end, MADV_DONTNEED);
+		var from = pageUp(Semispace.toSpace_start + if(keep > 0, Semispace.fromSpaceUsed() + keep));
+		// Pages past toSpace_dirty are zero, but an earlier cycle that used
+		// more may have left them resident, so return the rest of the space.
+		var end = pageDown(Semispace.toSpace_end), dirty = Semispace.toSpace_dirty;
+		if (from >= end || !advise(from, end, MADV_DONTNEED)) return;
+		// The spaces can share the page after {end}, which wasn't returned.
+		if (dirty > end) RiGc.memClear(end, dirty);
+		if (dirty > from) Semispace.toSpace_dirty = from;
+	}
+	// Advises the kernel about the whole pages from {start} to {end}. Returns
+	// false if there are none or it refuses. Must not allocate.
+	private def advise(start: Pointer, end: Pointer, advice: int) -> bool {
+		var s = pageUp(start), e = pageDown(end);
+		return s < e && Linux.syscall(SYS_madvise, (s, e - s, advice)).0 == 0;
+	}
+	private def pageDown(p: Pointer) -> Pointer { return p + (0L - ((p - Pointer.NULL) & (PAGE - 1))); }
+	private def pageUp(p: Pointer) -> Pointer { return pageDown(p + (PAGE - 1)); }
+	private def PAGE = 4096;
+	private def SYS_madvise = 28;
+	private def MADV_DONTNEED = 4;
+	private def MADV_HUGEPAGE = 14;
 	// The bytes in use in the heap, which are all live just after forceGC().
 	def heapUsed() -> long {
 		return Semispace.fromSpaceUsed();

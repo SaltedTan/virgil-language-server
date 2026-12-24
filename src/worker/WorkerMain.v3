@@ -27,10 +27,16 @@ component VirgilLspWorker {
 class AnalysisWorker(requestFd: int, resultFd: int) {
 	private def reader = WorkerFrameReader.new(WorkerFraming.MAX_PAYLOAD);
 	private var analyses: int;
+	// Whether the last analysis may have left free heap pages resident.
+	private var retained: bool;
+	private def requestPoll = Array<int>.new(2);
 
 	// Returns the process exit status.
 	def run() -> int {
 		var heapBytes = HostRuntime.heapBytes();
+		// An analysis is short and may need most of the heap, so the worker
+		// collects as the runtime does, and returns pages only when idle.
+		if (HeapPolicy.DEFAULT) HostRuntime.manageHeap(0);
 		if (!send(AnalysisWire.encodeHello(BuildInfo.VERSION, BuildInfo.REVISION, heapBytes))) return 1;
 		// The collection after the previous send, reported against the next
 		// request; negative until there is one.
@@ -74,6 +80,7 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 			var gcAfterSendStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
 			if (BenchProbe.enabled) gcCpu.start();
 			HostRuntime.forceGC();
+			retained = HeapPolicy.DEFAULT && HostRuntime.RELEASES_HEAP;
 			if (BenchProbe.enabled) {
 				gcCpu.stop();
 				gcAfterSendUs = BenchProbe.now() - gcAfterSendStart;
@@ -163,6 +170,7 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 		while (true) {
 			var space = reader.space();
 			if (space.length == 0) return null;
+			if (retained) releaseIfIdle();
 			var n = HostOs.read(requestFd, space);
 			if (n == HostOs.EINTR) continue;
 			if (n <= 0) return null;
@@ -170,6 +178,17 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 			if (payload != null || reader.error != null) return payload;
 		}
 		return null;
+	}
+	// Waits for a request, and returns the heap's free pages if none comes.
+	private def releaseIfIdle() {
+		var r = HostOs.EINTR;
+		while (r == HostOs.EINTR) {
+			requestPoll[0] = requestFd;
+			requestPoll[1] = HostOs.POLLIN;
+			r = HostOs.poll(requestPoll, 1, HeapPolicy.IDLE_MS);
+		}
+		if (r == 0) HostRuntime.releaseHeap();
+		retained = false;
 	}
 	private def send(frame: Range<byte>) -> bool {
 		while (frame.length > 0) {

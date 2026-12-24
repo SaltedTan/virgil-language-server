@@ -4,7 +4,8 @@
 // Operations on the native runtime's stack, heap, and memory, and the default
 // analysis time limit, that code outside src/os/ needs. Each target supplies
 // this component: this is the x86-64 Darwin version,
-// src/os/x86-64-linux/HostRuntime.v3 is the same, and
+// src/os/x86-64-linux/HostRuntime.v3 is the same but also returns heap
+// pages, and
 // src/os/jvm/HostRuntime.v3 approximates what the JVM can't do.
 component HostRuntime {
 	// The default wall-clock limit of one analysis in milliseconds
@@ -39,6 +40,51 @@ component HostRuntime {
 	}
 	def forceGC() {
 		RiGc.forceGC();
+	}
+	// Whether manageHeap and releaseHeap do anything on this target.
+	def MANAGES_HEAP = true;
+	def RELEASES_HEAP = false;
+	// The least that may be allocated between collections, or 0 for the whole
+	// semispace; see manageHeap.
+	private var minRoom: long;
+	// From here on a collection runs after HeapPolicy.FACTOR times the live
+	// bytes are allocated, or after {room} bytes if that is more; if {room} is
+	// 0, only when the semispace is full, as without this.
+	//
+	// This and the methods it uses write one of the pinned runtime's own
+	// variables, CiRuntime.heapEndLoc (ADR-0024). test/release/check_heap_contract.py fails when a pin changes
+	// the collector's sources, so that these rules are checked again:
+	// - a program allocates from heapCurLoc up to heapEndLoc, then collects;
+	// - every byte from heapCurLoc to the end of the current space is zero, and
+	//   so is every byte of the other space from toSpace_dirty to its end;
+	// - a collection copies the live objects to the start of the other space,
+	//   sets both limits for it, and then calls RiGc.postGC.
+	def manageHeap(room: long) {
+		minRoom = room;
+		RiGc.postGC = collected;
+		limitHeap();
+	}
+	// Runs at the end of each collection and must not allocate.
+	private def collected() {
+		limitHeap();
+	}
+	// Not on this target: Darwin's MADV_DONTNEED isn't documented to leave
+	// zeroed pages, which the collector relies on.
+	def releaseHeap() { }
+	// Lowers the allocation limit, so that the next collection comes after the
+	// bytes that this returns, or leaves it at the end of the space.
+	private def limitHeap() -> long {
+		var cur = CiRuntime.heapCurLoc.load<Pointer>(), left = Semispace.fromSpace_end - cur;
+		if (minRoom <= 0) return left;
+		var room = HeapPolicy.FACTOR * Semispace.fromSpaceUsed();
+		if (room < minRoom) room = minRoom;
+		if (room >= left) return left;
+		CiRuntime.heapEndLoc.store(cur + room);
+		return room;
+	}
+	// The bytes allocated since the last collection.
+	def allocatedSinceGC() -> long {
+		return Semispace.fromSpaceAllocated();
 	}
 	// The bytes in use in the heap, which are all live just after forceGC().
 	def heapUsed() -> long {
