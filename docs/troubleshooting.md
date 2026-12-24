@@ -55,7 +55,7 @@ See [macOS](releasing.md#macos) in the installation instructions.
 The server's executables are unsigned and not notarized. A web browser marks what it downloads as quarantined, and macOS then blocks `virgil-lsp` and `virgil-lsp-worker` from an archive that was downloaded that way. The server doesn't fail with an error: `virgil-lsp --version` in a terminal prints nothing and doesn't exit, an editor waits for the server to start, and macOS shows a dialog, "“virgil-lsp” Not Opened". Click **Done**, which changes no settings, then remove the attribute from the extracted directory, replacing the version with yours, and try again:
 
 ```sh
-xattr -dr com.apple.quarantine ~/.local/opt/virgil-lsp-1.0.0-x86-64-darwin
+xattr -dr com.apple.quarantine ~/.local/opt/virgil-lsp-1.1.0-x86-64-darwin
 ```
 
 Downloading with `curl` or `gh` instead doesn't set the attribute. Verify the download against `SHA256SUMS` first ([Verifying a download](releasing.md#verifying-a-download), [macOS](releasing.md#macos)).
