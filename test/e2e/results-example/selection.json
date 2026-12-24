@@ -4,23 +4,23 @@
   "streams": [
     {
       "path": "lazyvim-linux-0.11.6.jsonl",
-      "sha256": "d9195391c97bf257e9acd0bce15204e7af78b8ba5f20d40d8bb3bee49b8066df"
+      "sha256": "dbd1494163955b175c26f60ae015274314db28e435e17ac1e3ac6c6fe3d8a12e"
     },
     {
       "path": "lazyvim-linux-0.12.6.jsonl",
-      "sha256": "e4aea7b4f27b6b3b3a9122dfe1054ffbb889c5d7e56e292f7a9c8aa9e4bed5e7"
+      "sha256": "3dca3141967f4fd34c350ac6fbdb9f9391ecc429610faaf9a8cf03b541f834c0"
     },
     {
       "path": "manual-vscode-linux.jsonl",
-      "sha256": "19fc0d44ff3d0c18001f99bdc3887819febd6a182622e2876dad76ccce33eb8f"
+      "sha256": "b74010349c8459435ae42a5dbe115d5ab55c3fdb3cd7f23bd1f588ea88b7392d"
     },
     {
       "path": "nvim-linux.jsonl",
-      "sha256": "b391c60b7abb33f95c69a0e1cf54eccdfa7c76fc0a7dd24142b7931c8cef1d19"
+      "sha256": "b82a120ead6f50b5117187a4a756091699283964e2b35d836958cd0e86cd80a8"
     },
     {
       "path": "vscode-macos.jsonl",
-      "sha256": "fc32b34a1de74bebf1e51a6a5b2377c38126beb5abe28b73699bb7daaa690a72"
+      "sha256": "4893f85a4ddb0d48278c10723c0daad34a239c26c2aebabe88a27eeacb0744f4"
     }
   ]
 }
