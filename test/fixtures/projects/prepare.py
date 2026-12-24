@@ -20,6 +20,10 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from process_groups import Children  # noqa: E402
+
 build = Path(sys.argv[1])
 root = build / "project-fixtures"
 restricted = ["unreadable-directories/blocked", "ignored-entries/build"]
@@ -101,8 +105,9 @@ def _encode_handshake(protocol, version, revision, heap):
     return struct.pack("<I", len(payload)) + bytes(payload)
 
 
-def _capture_handshake(worker, timeout):
-    """Runs {worker} --serve, reads its HELLO frame, and kills it."""
+def _capture_handshake(worker, timeout, children=None):
+    """Runs {worker} --serve, reads its HELLO frame, and kills it. Gives up
+    once {children} has recorded a signal."""
     request_read, request_write = os.pipe()
     result_read, result_write = os.pipe()
     devnull = os.open(os.devnull, os.O_RDWR)
@@ -130,8 +135,14 @@ def _capture_handshake(worker, timeout):
         def _read_exact(n):
             data = b""
             while len(data) < n:
-                ready, _, _ = select.select([result_read], [], [], max(0.0, deadline - time.monotonic()))
+                if children is not None and children.signum:
+                    raise SystemExit(128 + children.signum)
+                remaining = max(0.0, deadline - time.monotonic())
+                # A recorded signal doesn't interrupt select, so look again soon.
+                ready, _, _ = select.select([result_read], [], [], min(0.1, remaining))
                 if not ready:
+                    if remaining > 0.1:
+                        continue
                     raise SystemExit(f"the worker sent no handshake within {timeout:.0f}s")
                 chunk = os.read(result_read, n - len(data))
                 if not chunk:
@@ -187,7 +198,7 @@ if __name__ == "__main__":
 """
 
 
-def _generate_worker_fakes(build):
+def _generate_worker_fakes(build, children=None):
     """Captures the real worker's handshake and generates the fake workers.
 
     Called from the --run and --restrict paths, which run after the worker is
@@ -211,7 +222,7 @@ def _generate_worker_fakes(build):
     # (ELF on Linux, Mach-O on macOS) without depending on file format.
     if worker.read_bytes() == b"worker":
         return
-    real = _capture_handshake(str(worker), 30.0)
+    real = _capture_handshake(str(worker), 30.0, children)
     protocol, version, revision, heap = _parse_handshake(real)
     worker_fakes = build / "worker-fakes"
     worker_fakes.mkdir(exist_ok=True)
@@ -262,34 +273,28 @@ if mode == "--run":
     if not command:
         sys.exit("usage: prepare.py BUILD --run COMMAND [ARGUMENT ...]")
 
-    def stop(signum, _frame):
-        raise SystemExit(128 + signum)
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
-    _generate_worker_fakes(build)
-    process = None
+    # A signal is recorded, not raised, so that it can't interrupt the launch or
+    # the cleanup, however many arrive.
+    children = Children()
+    children.record_signals()
+    status = 1
     try:
+        _generate_worker_fakes(build, children)
         restrict()
-        process = subprocess.Popen(command, start_new_session=True)
-        status = process.wait()
-    except KeyboardInterrupt:
-        status = 128 + signal.SIGINT
+        if not children.signum:
+            process = subprocess.Popen(command, start_new_session=True)
+            children.add(process)
+            status = children.finish(process)
+    except BaseException:
+        if not children.signum:
+            raise
     finally:
-        if process is not None and process.returncode is None:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                # macOS can report EPERM while a process group exits, before
-                # its child is waitable. Stop the child directly, then reap it.
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-            process.wait()
-        restore()
+        try:
+            children.close()
+        finally:
+            restore()
+    if children.signum:
+        sys.exit(128 + children.signum)
     sys.exit(128 - status if status < 0 else status)
 if mode is not None:
     sys.exit(f"error: unknown option {mode}")
