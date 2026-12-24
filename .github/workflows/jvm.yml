@@ -6,12 +6,14 @@ name: JVM lanes
 # translation: test-macos-jvm builds and tests the JVM target there, and
 # jvm-archive-macos tests the archive and darwin-arm64-jvm VSIX that this
 # workflow packages on Linux. Neither is a required check
-# (docs/compatibility.md#host-platforms). They run after each push to main, nightly,
-# by hand, and on a pull request only when it changes one of the paths in
-# the select job; run it by hand (gh workflow run jvm.yml --ref <branch>)
-# for any other branch. ci.yml still packages the JVM archive and VSIX on
-# Linux on every pull request. A failure on main
-# opens an issue, or comments on the open one, naming the commit.
+# (docs/compatibility.md#host-platforms). They run after each push to main,
+# nightly, by hand, and on a pull request only when it changes one of the
+# paths in the select job. A nightly run skips the lanes when both already
+# passed on the same commit in the last seven days, so an unchanged main is
+# retested weekly, which still catches runner image changes. Run it by hand
+# (gh workflow run jvm.yml --ref <branch>) for any other branch. ci.yml still
+# packages the JVM archive and VSIX on Linux on every pull request. A failure
+# on main opens an issue, or comments on the open one, naming the commit.
 #
 # This is a workflow of its own, not part of ci.yml, so that the nightly
 # run doesn't run the required checks. It has no label trigger: a label
@@ -39,15 +41,18 @@ concurrency:
 
 jobs:
   select:
-    # Every event but a pull request runs the lanes. A pull request runs them
-    # when any file it changes, under its
-    # old or new name, is under src/os/jvm/ or test/jvm/, is
+    # A push or a run by hand always runs the lanes. A nightly run skips them
+    # when one run in the last seven days passed both macOS lanes on this
+    # commit; if the lookup fails, they run. The jobs are checked, not only the
+    # run, because a nightly run that skipped them also succeeds. A pull
+    # request runs them when any file it changes, under its old or new name, is under src/os/jvm/ or test/jvm/, is
     # scripts/jvm-runtime.*, scripts/v3c.sh, or the Makefile, or is this
     # workflow or package-jvm.yml.
     name: Select the JVM lanes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -61,9 +66,29 @@ jobs:
           EVENT: ${{ github.event_name }}
           NUMBER: ${{ github.event.pull_request.number }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          SHA: ${{ github.sha }}
         run: |
+          # Prints the newest run that passed both macOS lanes on this commit.
+          passed_run() {
+            local since ids id lanes
+            since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ) || return
+            ids=$(gh api --method GET "repos/$REPO/actions/workflows/jvm.yml/runs" \
+              -f head_sha="$SHA" -f branch=main -f status=success -f created=">=$since" -f per_page=20 \
+              --jq '.workflow_runs[] | select(.event != "pull_request") | .id') || return
+            for id in $ids; do
+              lanes=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[]
+                | select(.conclusion == "success" and (.name | startswith("Build and test (pinned Virgil, JVM,")
+                  or startswith("JVM archive and VSIX (")))] | length') || return
+              if [ "$lanes" -eq 2 ]; then
+                echo "$id"
+                return
+              fi
+            done
+          }
           run=false
-          if [ "$EVENT" != pull_request ]; then
+          if [ "$EVENT" = schedule ] && passed=$(passed_run) && [ -n "$passed" ]; then
+            echo "Run $passed passed both lanes on $SHA in the last seven days; skipping them tonight."
+          elif [ "$EVENT" != pull_request ]; then
             echo "A $EVENT event runs the JVM lanes."
             run=true
           elif [ "$CHANGED_FILES" -ge 3000 ]; then
