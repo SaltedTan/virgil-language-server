@@ -1008,6 +1008,7 @@ component AeneasAdapter {
 		// The result still owns its VST; dropping that result makes it collectible.
 		AnalysisTypeCache.release();
 		var diagnostics = convertErrors(null, prog.ERROR);
+		if (parsed) diagnostics = dropUncheckedOverrides(diagnostics);
 		for (i < diagnostics.length) {
 			var d = diagnostics[i];
 			if (!parsed && i < parseErrors.offsets.length) {
@@ -1143,6 +1144,25 @@ component AeneasAdapter {
 			for (t = b; t != null; t = t.link) count++;
 		}
 		return count;
+	}
+	// Drops the override errors that compare a missing type once the error
+	// limit stops verification. Verifier.verify() still runs every deferred
+	// override check then, and a "=>" method whose body it did not reach has
+	// no type, so each one that overrides or is overridden would get a false
+	// "method signature <null> cannot override ..." error. Below the limit,
+	// every body was checked, and all errors are kept.
+	def dropUncheckedOverrides(diagnostics: Array<AnalysisDiagnostic>) -> Array<AnalysisDiagnostic> {
+		if (diagnostics.length <= PROGRAM_MAX_ERRORS) return diagnostics;
+		var kept = Vector<AnalysisDiagnostic>.new();
+		for (d in diagnostics) if (!comparesMissingType(d)) kept.put(d);
+		return if(kept.length < PROGRAM_MAX_ERRORS, diagnostics, kept.extract());
+	}
+	// Whether {d} is Verifier.checkMethodOverride's error with "<null>", which
+	// Aeneas prints for a missing type, as either whole method type.
+	private def comparesMissingType(d: AnalysisDiagnostic) -> bool {
+		if (d.message == null || !Strings.equal("InheritanceError", d.kind)) return false;
+		return Strings.startsWith(d.message, "method signature <null> cannot override ")
+			|| Strings.startsWith(d.message, "method signature ") && Strings.endsWith(d.message, " cannot override <null>");
 	}
 	// Keeps the first MAX_FILE_DIAGNOSTICS of each path's diagnostics, in
 	// order, and sets the last one kept's {omitted} to the number dropped.
