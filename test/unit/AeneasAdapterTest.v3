@@ -37,6 +37,7 @@ def X = [
 	T("AeneasAdapter:shared_nested_tuple_cleanup", test_shared_nested_tuple_cleanup),
 	T("AeneasAdapter:optional_global_stats", test_optional_global_stats),
 	T("AeneasAdapter:program_error_limit", test_program_error_limit),
+	T("AeneasAdapter:overrides_at_error_limit", test_overrides_at_error_limit),
 	T("AeneasAdapter:file_diagnostic_cap", test_file_diagnostic_cap),
 	T("AeneasAdapter:language_options_parse", test_language_options_parse),
 	T("AeneasAdapter:language_options_verify", test_language_options_verify),
@@ -728,6 +729,23 @@ def test_optional_global_stats(t: Tester) {
 	t.assert_string(renderAnalysis(measured, ["stats.v3"]), renderAnalysis(again, ["stats.v3"]));
 }
 
+// At the error limit, "=>" methods whose bodies were not reached have no type,
+// and the override checks that compare them are not reported; an override
+// error between two known types still is, and so is every error below the limit.
+def test_overrides_at_error_limit(t: Tester) {
+	var shapes = StringBuilder.new().puts("class Known { }\nclass Base {\n\tdef f() -> Known;\n\tdef g() => Known.new();\n\tdef h() -> int { return 1; }\n}\n")
+		.puts("class Sub extends Base {\n\tdef f() => Known.new();\n\tdef g() -> Known { return null; }\n\tdef h() -> bool { return true; }\n}\n").extract();
+	for (errors in [0, AeneasAdapter.PROGRAM_MAX_ERRORS - 2, AeneasAdapter.PROGRAM_MAX_ERRORS, AeneasAdapter.PROGRAM_MAX_ERRORS + 5]) {
+		var source = StringBuilder.new().puts("component Main {\n\tdef main() -> int {\n");
+		for (i < errors) source.put1("\t\tvar x%d: int = missing;\n", i);
+		source.puts("\t\treturn 0;\n\t}\n}\n");
+		var r = AeneasAdapter.analyzeProgram([AnalysisSource.new("main.v3", source.extract()), AnalysisSource.new("shapes.v3", shapes)], [], null, false);
+		t.asserti(errors + 1, r.diagnostics.length);
+		var last = r.diagnostics[r.diagnostics.length - 1];
+		t.assert_string("shapes.v3", last.path);
+		t.assert_string("method signature void -> bool cannot override void -> int", last.message);
+	}
+}
 def test_program_error_limit(t: Tester) {
 	t.asserti(Program.new().ERROR.maxErrors, AeneasAdapter.PROGRAM_MAX_ERRORS);
 	// Verification stops at the next declaration once the limit is reached.
