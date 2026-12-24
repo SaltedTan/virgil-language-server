@@ -124,9 +124,10 @@ component AnalysisPositionWork {
 // expression lambdas insert in reverse order, and shifting each one cost
 // time quadratic in their number. The index was written when HashMap stopped
 // growing its table at 1,024 buckets (before titzer/virgil#849), so its
-// lookups slowed down in proportion to the number of tokens in a file. Parsers clear and reuse one index for each file: a whole program's
-// worth of discarded arrays would trigger an extra collection of the program
-// in the worker heap.
+// lookups slowed down in proportion to the number of tokens in a file.
+// Parsers clear and reuse one index for each file: a whole program's worth of
+// discarded arrays would trigger an extra collection of the program in the
+// worker heap.
 class AnalysisPositionIndex<V> {
 	private var keys = Array<long>.new(64);
 	private var values = Array<V>.new(64);
