@@ -46,9 +46,17 @@ A worker therefore runs its first millisecond or so on the client's CPU before
 it moves, and a worker whose whole job is that short, such as a fresh analysis
 of the small project, can finish before it moves. Before a session's final
 checks, the client waits up to half a second for the helper to report each
-worker the server has. The session's `moved_at_end` counts successful moves that
-were still pending when this wait began or were first seen during it. The JSON
-records the helper next to `host.affinity` as
+worker the server has. While a worker is verified to be the same server child
+by PID and start time, the client also reads its accounted CPU time from
+`/proc/PID/schedstat` before returning. The session's `moved_at_end` counts
+successful moves that were still pending when this wait began or were first
+seen during it, and successful moves before it whose raw CPU time at the move
+(`cpu_at_move_ns`) is nonzero and equals that end-of-session CPU time: the
+worker finished all its work before it moved. A zero reading doesn't count
+this way because a worker moved before running and that never ran did no work
+before its move, and a worker that exits or can't be read before this wait
+ends isn't counted this way. The JSON records the helper next to
+`host.affinity` as
 `host.worker_affinity`: the requested CPU, the method, the helper's PID and
 affinity, and the run's totals. Each session's record has its moves under
 `worker_cpu`. Each move names its worker by PID (`worker`) and start time
@@ -62,9 +70,10 @@ unreadable, the helper keeps the earlier report. A different start time read
 after moving the threads produces a failed move for the original start time.
 Captures made before
 [#647](https://github.com/SaltedTan/virgil-language-server/issues/647) have no
-`start_ticks`. For each successful move, `cpu_before_move_ns` starts with the
-main thread's accounted CPU time from `/proc/PID/schedstat`, read just before
-the helper moves it. The sample excludes CPU time the worker can accrue on the
+`start_ticks`. For each successful move, `cpu_at_move_ns` is the main
+thread's accounted CPU time from `/proc/PID/schedstat`, read just before the
+helper moves it. `cpu_before_move_ns` starts with that raw reading. The sample
+excludes CPU time the worker can accrue on the
 destination while the helper waits for `sched_setaffinity` to return. The
 sample can omit time accrued since the last scheduler update. A normal tick
 on the reference host (`CONFIG_HZ=1000`, no `nohz_full` CPUs) is 1 ms, so this
@@ -74,9 +83,10 @@ source when checking for workers on another CPU.
 The helper samples its involuntary context-switch count before reading the
 worker's CPU time and after `sched_setaffinity` returns. If the count increases,
 the helper adds the elapsed wall time spanning both samples to cover possible
-pre-migration CPU time. A switch after the move and before the second sample
-also triggers the adjustment. The added time can include a scheduler slice
-on the destination CPU and cause a timely move to fail.
+pre-migration CPU time in `cpu_before_move_ns`; `cpu_at_move_ns` stays raw. A
+switch after the move and before the second sample also triggers the
+adjustment. The added time can include a scheduler slice on the destination
+CPU and cause a timely move to fail.
 
 The final process listing (`resources` in bench-lsp, `final_resources` in
 tolerance and memory soak) has each process's `cpus_allowed`. The run fails
