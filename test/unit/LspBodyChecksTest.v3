@@ -1,0 +1,291 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Partial analyses that check only the open files' bodies (LspBodyChecks):
+// after an edit inside a body, the closed files keep the diagnostics of the
+// last analysis that checked them; any other edit, and a closed file that
+// changed on disk, checks every body. An analysis that checked every body
+// replaces the context's record of one ({checked}), and one that skipped some
+// leaves it.
+def T = UnitShards.register;
+def X = [
+	T("LspBodyChecks:body_edit_keeps_closed_errors", test_body_edit),
+	T("LspBodyChecks:header_edit_checks_callers", test_header_edit),
+	T("LspBodyChecks:closed_file_changed", test_closed_changed),
+	T("LspBodyChecks:unchanged_inputs_merge", test_unchanged_inputs),
+	T("LspBodyChecks:body_edit_then_idle", test_idle),
+	T("LspBodyChecks:body_edit_merges", test_merges),
+	T("LspBodyChecks:error_limit", test_error_limit),
+	T("LspBodyChecks:closed_without_saving", test_closed_without_saving),
+	T("LspBodyChecks:budget", test_budget),
+	T("LspBodyChecks:budget_order", test_budget_order),
+	T("LspBodyChecks:disabled", test_disabled),
+	T("LspBodyChecks:merge", test_merge),
+	T("LspBodyChecks:flag_needs_selection", test_flag),
+	()
+];
+
+def A = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def B = "class Square extends Shape {\n\tdef area() -> int { return Make.unit(); }\n}\ncomponent Use {\n\tdef total(s: Shape) -> int { return s.area() + Make.unit(); }\n}\n";
+def C_OK = "component Extra {\n\tdef more() -> int { return Make.unit() + 2; }\n}\n";
+def C_ERROR = "component Extra {\n\tdef more() -> int { return missing; }\n}\n";
+def A_BODY = "class Shape {\n\tdef area() -> int { var zero = 0; return zero; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def A_BODY_ERROR = "class Shape {\n\tdef area() -> int { return absent; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+// Make.unit's callers in B.v3 and C.v3 no longer type-check.
+def A_HEADER = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> string { return \"\"; }\n}\n";
+def A_HEADER_BODY = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> string { return \"x\"; }\n}\n";
+
+// A scheduler with A.v3 open and C.v3 as {c}, whose first analysis, which is
+// partial, checked every body.
+def scheduler(t: Tester, c: string) -> PartialScheduler {
+	var s = PartialScheduler.new(t, c).idleCompletion(0);
+	s.open(t, "A.v3", A);
+	run(s);
+	t.assert(!s.context().snapshot.complete, "partial");
+	return s;
+}
+def run(s: PartialScheduler) -> AnalysisSnapshot {
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	return s.context().snapshot;
+}
+def edit(t: Tester, s: PartialScheduler, version: int, text: string) -> AnalysisSnapshot {
+	s.change(t, "A.v3", version, text);
+	return run(s);
+}
+// Writes C.v3 on disk, closed.
+def write(t: Tester, s: PartialScheduler, text: string) {
+	var fd = System.fileOpen(s.path("C.v3"), false);
+	t.assert(fd >= 0, "C.v3 written");
+	if (fd < 0) return;
+	System.fileWriteK(fd, text, 0, text.length);
+	System.fileClose(fd);
+}
+// How many of {snapshot}'s diagnostics are in {name}.
+def count(s: PartialScheduler, snapshot: AnalysisSnapshot, name: string) -> int {
+	var n = 0, path = s.path(name);
+	for (d in snapshot.diagnostics) if (Strings.equal(d.path, path)) n++;
+	return n;
+}
+
+def test_body_edit(t: Tester) {
+	var s = scheduler(t, C_ERROR);
+	t.assert(s.context().checked != null, "the first analysis checks every body");
+	t.assertz(false, s.context().snapshot.verified);
+	t.asserti(1, count(s, s.context().snapshot, "C.v3"));
+	var checked = s.context().checked, good = edit(t, s, 2, A_BODY);
+	t.assert(s.context().checked == checked, "C.v3's body was skipped");
+	t.assert(!good.verified, "but the program has an error, so a rename is refused");
+	t.asserti(1, count(s, good, "C.v3"));
+	t.asserti(1, good.diagnostics.length);
+	var bad = edit(t, s, 3, A_BODY_ERROR);
+	t.asserti(1, count(s, bad, "A.v3"));
+	t.asserti(1, count(s, bad, "C.v3"));
+	t.asserti(0, count(s, edit(t, s, 4, A), "A.v3"));
+	s.close();
+}
+
+def test_header_edit(t: Tester) {
+	var s = scheduler(t, C_OK);
+	t.asserti(0, s.context().snapshot.diagnostics.length);
+	var header = edit(t, s, 2, A_HEADER);
+	t.assert(count(s, header, "B.v3") > 0 && count(s, header, "C.v3") > 0, "closed callers' errors show at once");
+	var n = header.diagnostics.length;
+	// The next body edit refers to the edited header's analysis.
+	var checked = s.context().checked, after = edit(t, s, 3, A_HEADER_BODY);
+	t.assert(checked != null && s.context().checked == checked, "the closed bodies were skipped");
+	t.asserti(n, after.diagnostics.length);
+	// And back: the errors go at once too.
+	t.asserti(0, edit(t, s, 4, A).diagnostics.length);
+	s.close();
+}
+
+def test_closed_changed(t: Tester) {
+	var s = scheduler(t, C_ERROR);
+	write(t, s, C_OK);
+	t.asserti(0, edit(t, s, 2, A_BODY).diagnostics.length);
+	write(t, s, C_ERROR);
+	var checked = s.context().checked, again = edit(t, s, 3, A);
+	t.asserti(1, count(s, again, "C.v3"));
+	t.assert(s.context().checked != checked, "every body was checked");
+	s.close();
+}
+
+// The filled in diagnostics are the complete snapshot's, so that a partial
+// snapshot of its inputs still merges at idle (ADR-0022, section 1).
+def test_unchanged_inputs(t: Tester) {
+	var s = scheduler(t, C_ERROR), semantic = s.semantic;
+	semantic.idleCompletionMs = LspSemanticTiming.IDLE_COMPLETION_MS;
+	t.assert(semantic.whenAnalyzed(s.context(), s.listener(), true) != null, "a complete analysis");
+	s.settle();
+	t.assertz(true, s.context().snapshot.complete);
+	s.open(t, "B.v3", B);
+	var checked = s.context().checked, partial = run(s);
+	t.assert(!partial.complete && checked != null && s.context().checked == checked, "partial, and skipped C.v3's body");
+	var generation = s.generation();
+	idle(s);
+	t.assertz(true, s.context().snapshot.complete);
+	t.asserti(generation, s.generation());
+	t.asserti(1, count(s, s.context().snapshot, "C.v3"));
+	t.assertz(false, s.context().snapshot.verified);
+	s.close();
+}
+def idle(s: PartialScheduler) {
+	s.semantic.advance(10 * LspSemanticTiming.IDLE_COMPLETION_MS);
+	s.semantic.onPoll();
+	s.settle();
+}
+
+// A body edit in a project with an error elsewhere isn't merged (C'), since
+// its filled in diagnostics show the error, and the complete analysis agrees.
+def test_idle(t: Tester) {
+	var s = scheduler(t, C_ERROR);
+	s.semantic.idleCompletionMs = LspSemanticTiming.IDLE_COMPLETION_MS;
+	var partial = edit(t, s, 2, A_BODY_ERROR);
+	idle(s);
+	var complete = s.context().snapshot;
+	t.assertz(true, complete.complete);
+	t.asserti(partial.diagnostics.length, complete.diagnostics.length);
+	for (i < partial.diagnostics.length) {
+		t.assertz(true, Strings.equal(complete.diagnostics[i].toString(), partial.diagnostics[i].toString()));
+	}
+	s.close();
+}
+
+// A body edit's partial snapshot, which skipped the closed files' bodies,
+// merges into the complete one at idle, and equals a complete analysis.
+def test_merges(t: Tester) {
+	var s = scheduler(t, C_OK), semantic = s.semantic, logged = Vector<string>.new();
+	semantic.idleCompletionMs = LspSemanticTiming.IDLE_COMPLETION_MS;
+	semantic.info = fun (m: string) { logged.put(m); };
+	semantic.warn = fun (m: string) { logged.put(m); };
+	semantic.mergeCheck = true;
+	semantic.whenAnalyzed(s.context(), s.listener(), true);
+	s.settle();
+	var checked = s.context().checked;
+	edit(t, s, 2, A_BODY);
+	t.assert(checked != null && s.context().checked == checked, "the edit's analysis skipped the closed bodies");
+	idle(s);
+	t.assertz(true, s.context().snapshot.complete);
+	var matches = false;
+	for (i < logged.length) if (Strings.startsWith(logged[i], "merge check: ") && Strings.endsWith(logged[i], "matches a complete analysis")) matches = true;
+	t.assert(matches, "the merged snapshot matches a complete analysis");
+	s.close();
+}
+
+// With as many errors as Aeneas's limit, the filled in list isn't merged:
+// the idle completion's analysis replaces it, and the analysis after it
+// checks every body, since that one stopped at the limit.
+def test_error_limit(t: Tester) {
+	var s = scheduler(t, C_ERROR);
+	s.semantic.idleCompletionMs = LspSemanticTiming.IDLE_COMPLETION_MS;
+	s.semantic.whenAnalyzed(s.context(), s.listener(), true);
+	s.settle();
+	var buf = StringBuilder.new().puts("class Shape {\n\tdef area() -> int {");
+	for (i < 14) buf.put1(" var e%d: int = \"s\";", i);
+	buf.puts(" return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n");
+	var partial = edit(t, s, 2, buf.toString());
+	t.asserti(14, count(s, partial, "A.v3"));
+	t.asserti(1, count(s, partial, "C.v3"));
+	var generation = s.generation();
+	idle(s);
+	t.asserti(generation + 1, s.generation());
+	t.assert(s.context().snapshot.complete && s.context().checked == null, "a complete analysis, which later ones can't refer to");
+	var after = edit(t, s, 3, A_BODY);
+	t.asserti(1, after.diagnostics.length);
+	t.assert(s.context().checked != null, "every body was checked");
+	s.close();
+}
+
+// Closing an edited file without saving it leaves other bytes than the
+// reference's, so every body is checked, and the disk's text decides.
+def test_closed_without_saving(t: Tester) {
+	var s = scheduler(t, C_OK);
+	s.open(t, "C.v3", C_ERROR);
+	t.asserti(1, count(s, run(s), "C.v3"));
+	t.assert(s.store.close(s.uri("C.v3")) == null, "close");
+	t.asserti(0, run(s).diagnostics.length);
+	s.close();
+}
+
+// References have a budget of their own: a full snapshot budget doesn't free
+// them, and they drop other contexts', least recently used first, never the
+// newest that fits.
+def test_budget(t: Tester) {
+	AnalysisSnapshotMerge.enabled = false;
+	var s = scheduler(t, C_ERROR), ctx = s.context(), w = s.projects;
+	var partial = edit(t, s, 2, A_BODY), checked = ctx.checked;
+	t.assert(checked != null, "a reference");
+	t.assert(checked.retainedBytes > 4 * A.length, "charged for its text");
+	var latest = s.supervisor.snapshot;
+	w.snapshotBudget = int.view(partial.retainedBytes + if(latest != partial, latest.retainedBytes) + s.semantic.lastReservation);
+	t.asserti(1, count(s, edit(t, s, 3, A), "C.v3"));
+	t.assert(ctx.checked == checked, "a full snapshot budget keeps the reference");
+	w.checkedBudget = int.view(checked.retainedBytes) - 1;
+	w.keepChecked(ctx, checked);
+	t.assert(ctx.checked == null, "too large alone");
+	t.asserti(1, count(s, edit(t, s, 4, A_BODY), "C.v3"));
+	AnalysisSnapshotMerge.enabled = AnalysisSnapshotMerge.DEFAULT;
+	s.close();
+}
+def test_budget_order(t: Tester) {
+	var s = EvictionSession.new("two-programs", true);
+	var server = s.context("server/Program.v3"), client = s.context("client/Program.v3"), w = s.server.projects;
+	var a = server.checked, b = client.checked;
+	t.assert(a != null && b != null, "each context has a reference");
+	w.checkedBudget = int.view(a.retainedBytes + b.retainedBytes);
+	w.keepChecked(server, a);
+	t.assert(server.checked == a && client.checked == b, "both fit");
+	w.checkedBudget--;
+	w.keepChecked(server, a);
+	t.assert(server.checked == a && client.checked == null, "the newest stays");
+	t.assert(server.snapshot != null && client.snapshot != null, "no snapshot is freed");
+	s.supervisor.close();
+}
+
+def test_disabled(t: Tester) {
+	LspBodyChecks.enabled = false;
+	var s = scheduler(t, C_ERROR);
+	t.asserti(1, count(s, edit(t, s, 2, A_BODY), "C.v3"));
+	t.assert(s.context().checked == null, "keeps no reference");
+	LspBodyChecks.enabled = LspBodyChecks.DEFAULT;
+	s.close();
+}
+
+def diagnostic(path: string, at: int) -> AnalysisDiagnostic {
+	var d = AnalysisDiagnostic.new(path, 1, at, 1, at + 1, "TypeError", "m");
+	d.beginOffset = at;
+	d.endOffset = at + 1;
+	return d;
+}
+def test_merge(t: Tester) {
+	var checked = OrderedStringMap<bool>.new();
+	checked["a"] = true;
+	var last = [diagnostic("a", 1), diagnostic("b", 2), diagnostic("a", 3), diagnostic("c", 4)];
+	// The same errors keep their order, whichever closed ones it repeats.
+	expect(t, "a1 b2 a3 c4 ", LspBodyChecks.merge(last, [last[0], last[2]], checked));
+	expect(t, "a1 b2 a3 c4 ", LspBodyChecks.merge(last, [last[0], last[2], last[3]], checked));
+	expect(t, "b2 c4 ", LspBodyChecks.merge(last, [], checked));
+	expect(t, "a5 b2 a6 c4 a7 ", LspBodyChecks.merge(last, [diagnostic("a", 5), diagnostic("a", 6), diagnostic("a", 7)], checked));
+	// A closed file's new error shows too.
+	expect(t, "b2 c4 b9 ", LspBodyChecks.merge(last, [diagnostic("b", 9)], checked));
+}
+def expect(t: Tester, want: string, got: Array<AnalysisDiagnostic>) {
+	var buf = StringBuilder.new();
+	for (d in got) buf.puts(d.path).putd(d.beginOffset).putc(' ');
+	t.assert_string(want, buf.toString());
+}
+
+def test_flag(t: Tester) {
+	var sources = [AnalysisSource.new("a.v3", ""), AnalysisSource.new("b.v3", "")];
+	var want = AnalysisWire.WANT_OCCURRENCES, check = AnalysisWire.CHECK_SELECTED;
+	t.assert(decode(want | check, sources, null) == null, "the flag needs a selection");
+	var r = decode(want | check | AnalysisWire.SELECT_FILES, sources, [1]);
+	t.assert(r != null && r.checkedPaths() != null && r.checkedPaths().length == 1, "checks the selected files");
+	r = decode(want | AnalysisWire.SELECT_FILES, sources, [1]);
+	t.assert(r != null && r.checkedPaths() == null, "checks every file without it");
+}
+def decode(flags: int, sources: Array<AnalysisSource>, selection: Array<int>) -> AnalysisWorkerRequest {
+	var frame = AnalysisWire.encodeAnalyze(1, flags, 0, [], "", sources, null, selection);
+	return AnalysisWire.decodeAnalyze(Ranges.dup(frame[WorkerFraming.HEADER_BYTES ...]));
+}

@@ -100,7 +100,10 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 		// which reads only the query file's bodies (analyzeForScopeAt).
 		var query = request.scope();
 		var analysis: ProgramAnalysis;
-		if (query == null) {
+		var checked = request.checkedPaths();
+		if (checked != null) {
+			analysis = AeneasAdapter.analyzeChecking(request.sources, request.options, request.target, stats, checked);
+		} else if (query == null) {
 			analysis = AeneasAdapter.analyzeProgram(request.sources, request.options, request.target, stats);
 		} else if ((request.flags & AnalysisWire.WANT_OCCURRENCES) == 0) {
 			analysis = AeneasAdapter.analyzeForScopeAt(request.sources, request.options, request.target, stats,

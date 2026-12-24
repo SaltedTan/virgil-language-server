@@ -20,6 +20,11 @@ class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAn
 	// complete and urgent; if the merge is refused, or the analysis fails, to
 	// an urgent complete analysis without a merge.
 	var needsComplete: bool;
+	// The analysis checks only its selected files' bodies: {checkedPaths}, and
+	// the program whose diagnostics stand for the others' (LspBodyChecks), or
+	// null.
+	var reference: LspCheckedProgram;
+	var checkedPaths: OrderedStringMap<bool>;
 }
 // The complete snapshot that a partial snapshot may be merged into, and the
 // files whose bytes differ between them, with their outlines in each
@@ -583,8 +588,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			return failed(ctx, "retained analysis snapshots exceed the workspace budget", completion);
 		}
 		if (BenchProbe.enabled) BenchProbe.server(0, "prepare_us", long.view(BenchProbe.now() - prepareStart));
+		var reference = if(selection != null, bodyReference(ctx, inputs));
 		var outcome = supervisor.begin(inputs.sources, ctx.definition.compilerArgs, ctx.definition.target,
-			AnalysisWire.WANT_OCCURRENCES, selection);
+			AnalysisWire.WANT_OCCURRENCES | if(reference != null, AnalysisWire.CHECK_SELECTED), selection);
 		match (outcome) {
 			// One that runs partial so that its result can be merged stands for
 			// the complete analysis that a request asked for, and fails as it.
@@ -592,9 +598,48 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			_ => {
 				running = LspSemanticRun.new(ctx, keys, inputs, selection == null, completion);
 				running.needsComplete = merging;
+				if (reference != null) {
+					running.reference = reference;
+					running.checkedPaths = OrderedStringMap<bool>.new();
+					for (i < inputs.sources.length) if (inputs.versions[i].identity != null) running.checkedPaths[inputs.sources[i].path] = true;
+				}
 			}
 		}
 		return null;
+	}
+	// The program whose diagnostics can stand for the closed files' in a
+	// partial analysis of {inputs}, so that it checks only the open files'
+	// bodies, or null if it must check every body (LspBodyChecks).
+	private def bodyReference(ctx: ProjectContext, inputs: LspAnalysisInputs) -> LspCheckedProgram {
+		if (!LspBodyChecks.enabled) return null;
+		var start = if(BenchProbe.enabled, BenchProbe.now(), 0);
+		var why = if(ctx.checked == null, LspBodyCheckRefusal.NO_REFERENCE, ctx.checked.refusal(inputs));
+		if (BenchProbe.enabled) {
+			BenchProbe.server(0, "body_checks", why);
+			BenchProbe.server(0, "body_checks_us", long.view(BenchProbe.now() - start));
+		}
+		return if(why == 0, ctx.checked);
+	}
+	// Completes the diagnostics of {snapshot}, {run}'s result, if it checked
+	// only the open files' bodies, before anything reads them.
+	private def completeDiagnostics(run: LspSemanticRun, snapshot: AnalysisSnapshot) {
+		if (run.reference == null || !snapshot.parsed) return;
+		snapshot.replaceDiagnostics(LspBodyChecks.merge(run.reference.diagnostics, snapshot.diagnostics, run.checkedPaths));
+	}
+	// After {snapshot}, {run}'s result, is installed: if it checked every
+	// body, later analyses can refer to it, unless it stopped before the last
+	// file.
+	private def recordChecked(run: LspSemanticRun, snapshot: AnalysisSnapshot) {
+		var ctx = run.context;
+		if (run.reference != null) {
+			// Files that parse alone parse together, so this isn't expected.
+			if (!snapshot.parsed) ctx.checked = null;
+			return;
+		}
+		ctx.checked = null;
+		if (!LspBodyChecks.enabled || !snapshot.parsed || snapshot.diagnostics.length >= AeneasAdapter.PROGRAM_MAX_ERRORS) return;
+		projects.keepChecked(ctx, LspCheckedProgram.new(snapshot.paths, sentTexts(run.inputs), run.inputs.versions,
+			ctx.definition.compilerArgs, snapshot.diagnostics));
 	}
 	// The context's last complete snapshot: its snapshot, if complete, or its
 	// base.
@@ -809,6 +854,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			Completed(result) => {
 				var completeStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
 				var snapshot = result, previous = ctx.snapshot;
+				completeDiagnostics(run, snapshot);
 				snapshot.recordDocumentVersions(run.inputs.versions);
 				// Every snapshot keeps what its open sources were, to compare
 				// a later one with it for a merge (ADR-0022).
@@ -829,6 +875,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 					}
 				}
 				ctx.snapshot = snapshot;
+				recordChecked(run, snapshot);
 				// Each partial snapshot can start one idle completion.
 				if (idleCompletionMs > 0 && ctx.config.current && !snapshot.complete) {
 					pruneIdle(ctx);
@@ -857,6 +904,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				}
 			}
 			Failed(failure, reason) => {
+				// The next analysis checks every body.
+				ctx.checked = null;
 				failed(ctx, reason, run.completion && !run.rescheduled);
 				// Its waiters learn why, even when a newer event kept it from latching.
 				if (run.completion && run.listener != null) run.listener.failure = reason;

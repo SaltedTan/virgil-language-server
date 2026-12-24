@@ -16,6 +16,11 @@ class ProjectContext(config: ProjectRevision, definition: ProjectDefinition) {
 	// {baseFreed}, which the next base clears.
 	var base: AnalysisSnapshot;
 	var baseFreed: bool;
+	// The last analysis that checked every body, whose diagnostics stand for
+	// the closed files' while analyses check only the open files' bodies
+	// (LspBodyChecks), or null; the next analysis then checks every body. See
+	// WorkspaceProjects.keepChecked.
+	var checked: LspCheckedProgram;
 	// Snapshot admission evicted {snapshot} to make room, and no automatic
 	// analysis of this context has started since. A request that needs the
 	// snapshot may then analyze the context again, once (see
@@ -113,6 +118,12 @@ class WorkspaceProjects(store: DocumentStore) {
 	// The bytes that retained snapshots and an incoming analysis's reservation
 	// may take together (admitSnapshot). Tests lower it.
 	var snapshotBudget = MAX_SNAPSHOT_BYTES;
+	// What the contexts' {checked} programs may take together, apart from the
+	// snapshot budget: they are small and only save time, so they never free a
+	// snapshot, and a budget that snapshots fill doesn't free them. It has
+	// room for every open document (DocumentLimits.MAX_BYTES) in one program.
+	def MAX_CHECKED_BYTES = 5 * 1024 * 1024;
+	var checkedBudget = MAX_CHECKED_BYTES;
 	// Fixed for the session: initialize() sets it, and clients restart the
 	// server to change it. Were it to change, otherProgram() could miss a
 	// dependency that a context's list still holds from the old root.
@@ -709,6 +720,24 @@ class WorkspaceProjects(store: DocumentStore) {
 			BenchProbe.server(0, "admit_after_bytes", retained);
 		}
 		return true;
+	}
+	// Makes {program} {ctx}'s checked program, and drops other contexts', least
+	// recently used first, until all fit in {checkedBudget}; {ctx} has none if
+	// {program} alone doesn't fit.
+	def keepChecked(ctx: ProjectContext, program: LspCheckedProgram) {
+		ctx.checked = if(program.retainedBytes <= checkedBudget, program);
+		while (true) {
+			var total = 0L, holder: ProjectContext;
+			for (i < configs.length) {
+				for (c in configs[i].contexts) {
+					if (c.checked == null) continue;
+					total += c.checked.retainedBytes;
+					if (c != ctx && (holder == null || c.lastUsed < holder.lastUsed)) holder = c;
+				}
+			}
+			if (total <= checkedBudget || holder == null) return;
+			holder.checked = null;
+		}
 	}
 	// Whether {ctx}'s base counts beside the other snapshots: it has one, and
 	// it is not one of them.

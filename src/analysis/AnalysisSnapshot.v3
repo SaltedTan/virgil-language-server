@@ -28,8 +28,8 @@ class AnalysisSnapshot {
 		return projectRevision == null || projectRevision.current;
 	}
 	def parsed: bool;	// parsing reported no errors, so verification ran
-	def verified: bool;	// parsing and verification both reported no errors
-	def diagnostics: Array<AnalysisDiagnostic>;
+	def var verified: bool;	// parsing and verification both reported no errors
+	def var diagnostics: Array<AnalysisDiagnostic>;
 	def stats: AnalysisSnapshotStats;
 	// Whether the result includes an occurrence section. A query can use
 	// that section for its declarations while leaving the file list empty.
@@ -71,6 +71,15 @@ class AnalysisSnapshot {
 		for (path in paths) retainedBytes += 128L + if(path != null, path.length, 0);
 	}
 
+	// Replaces the diagnostics of an analysis that checked only some files'
+	// bodies with the program's (LspBodyChecks.merge), before the snapshot is
+	// exposed, so that {verified} covers every file, as a rename needs. It
+	// charges any it adds as the decoder charges a result's.
+	def replaceDiagnostics(list: Array<AnalysisDiagnostic>) {
+		for (i = diagnostics.length; i < list.length; i++) retainedBytes += 2056L;
+		diagnostics = list;
+		verified = parsed && list.length == 0;
+	}
 	// Called once on completion, before exposing the snapshot to handlers.
 	def recordDocumentVersions(versions: Array<AnalysisDocumentVersion>) {
 		documentVersions = versions;

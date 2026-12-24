@@ -26,5 +26,6 @@ Short records of durable technical decisions. Each one states the context, the d
 | [0020](0020-jvm-fallback-for-apple-silicon.md) | Ship a JVM fallback for Apple Silicon without Rosetta 2 | Accepted; amends [0003](0003-supported-platforms.md) |
 | [0021](0021-partial-analysis-snapshots.md) | Collect occurrences for open documents, and complete the snapshot on demand | Accepted; amends [0004](0004-analysis-worker-process.md); amended by [0022](0022-merge-partial-results.md) |
 | [0022](0022-merge-partial-results.md) | Merge a partial snapshot into the last complete one, lazily | Accepted; amends [0021](0021-partial-analysis-snapshots.md) |
+| [0023](0023-check-open-bodies-after-body-edits.md) | Check only the open files' bodies after edits inside bodies | Accepted; amends [0021](0021-partial-analysis-snapshots.md) |
 
 To add one, copy [0000-template.md](0000-template.md) to the next number and open a pull request.
