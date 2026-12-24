@@ -96,6 +96,7 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 		if (scope != null) flags |= AnalysisWire.WANT_SCOPE;
 		selection = AnalysisWire.requestSelection(sources, flags, selection);
 		flags = (flags & ~AnalysisWire.SELECT_FILES) | if(selection != null, AnalysisWire.SELECT_FILES);
+		if (selection == null) flags &= ~AnalysisWire.CHECK_SELECTED;
 		if (BenchProbe.enabled) {
 			BenchProbe.roundtripStart = BenchProbe.now();
 			BenchProbe.serverGcStart = BenchProbe.gcCount();

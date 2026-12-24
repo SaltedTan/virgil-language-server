@@ -8,7 +8,7 @@
 // here, so that the protocol changes in one place; PROTOCOL_VERSION changes
 // with it. See docs/decisions/0004-analysis-worker-process.md.
 component AnalysisWire {
-	def PROTOCOL_VERSION = 19;
+	def PROTOCOL_VERSION = 20;
 	def MAX_RESULT_ALLOCATION = 16 * 1024 * 1024;
 	// The decoding budget of a query's result without occurrences, which
 	// has no diagnostics (encodeResultWithQuery) and so only the answer: at
@@ -54,6 +54,9 @@ component AnalysisWire {
 	def WANT_STATS = 2;
 	def WANT_SCOPE = 4;
 	def SELECT_FILES = 8;
+	// With SELECT_FILES: type-check only the selected files' bodies and field
+	// initializers (AeneasAdapter.analyzeChecking).
+	def CHECK_SELECTED = 16;
 
 	// RESULT flags.
 	private def PARSED = 1;
@@ -231,6 +234,7 @@ component AnalysisWire {
 			if (kinds == AnalysisScopeKinds.CALL && prefix.length > 0) return null;
 			scope = AnalysisScopeRequest.new(file, offset, kinds, prefix);
 		}
+		if ((flags & (CHECK_SELECTED | SELECT_FILES)) == CHECK_SELECTED) return null;
 		var distinct: Array<string>, selected: Array<string>;
 		if ((flags & SELECT_FILES) != 0) {
 			if ((flags & WANT_OCCURRENCES) == 0 || (flags & WANT_SCOPE) != 0) return null;
@@ -1182,6 +1186,11 @@ class AnalysisWorkerRequest(id: int, flags: int, timeoutMs: int, options: Array<
 	def selectionPaths() -> Array<string> {
 		return null;
 	}
+	// With CHECK_SELECTED, the selected paths, whose bodies alone to check;
+	// otherwise null, for every body.
+	def checkedPaths() -> Array<string> {
+		return null;
+	}
 	// The occurrences in each distinct path of the request, in order, or,
 	// with SELECT_FILES, in each selected path; a repeated path keeps the
 	// first file's bindings, as ProgramAnalysis does. The paths key an
@@ -1212,6 +1221,9 @@ class AnalysisSelectedRequest extends AnalysisWorkerRequest {
 		super(i, f, t, o, target, s) { }
 	def selectionPaths() -> Array<string> {
 		return distinct;
+	}
+	def checkedPaths() -> Array<string> {
+		return if((flags & AnalysisWire.CHECK_SELECTED) != 0, selected);
 	}
 	def occurrences(analysis: ProgramAnalysis) -> Array<(string, Array<AnalysisOccurrence>)> {
 		var list = Array<(string, Array<AnalysisOccurrence>)>.new(selected.length);

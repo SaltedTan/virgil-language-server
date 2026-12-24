@@ -610,6 +610,13 @@ for requests that need a complete snapshot
 [Merging partial analyses](#merging-partial-analyses-2026-12-07) has its
 measurements.
 
+`BODY_CHECKS=0`, also for a separate build directory, builds a server whose
+partial analyses always type-check every body (`LspBodyChecks.DEFAULT=false`),
+where every other build checks only the open files' bodies after edits inside
+bodies ([ADR-0023](decisions/0023-check-open-bodies-after-body-edits.md)).
+[Checking only the open files' bodies](#checking-only-the-open-files-bodies-2026-12-24)
+has its measurements.
+
 Each sample retains individual `BENCH` records with process role and analysis
 number; each process also retains its whole stderr trace. Time metrics end in
 `_us`; protocol `latency_ms` uses Python's monotonic `perf_counter_ns`. Internal
@@ -629,6 +636,7 @@ phase clocks use the existing `System.ticksUs` wall clock. Interpret phases as:
 | server `merge_us`, `merged`, `merged_bytes` | A merge of a context's partial snapshot into its base: its time, with the criterion's checks; what asked for it: 1 idle completion, 2 a request that found the partial snapshot current, 3 the arrival of the analysis that such a request waited for; and the merged snapshot's charge. Only in a build that merges. A merge isn't an analysis, so it emits no `snapshot_bytes` or `snapshot_complete`, and `complete_analyses` doesn't count it. |
 | server `merge_skipped` | A merge that didn't happen: 100 times what asked for it, as for `merged`, plus why (`LspMergeRefusal`): 1 no base, 2 a base that admission freed, 3 no partial parsed snapshot, 4 a base that isn't a parsed complete snapshot, 5 no sent texts, 6 another revision or other paths, 7 a changed file closed in either, 8 a changed file that doesn't parse alone, 9 different bytes or names outside the bodies, 10 or 12 the base's or the partial snapshot's error limit, 11 or 13 a diagnostic of either outside the changed bodies, 14 the same inputs with other diagnostics, 15 no room in the budget, 16 the merge's own refusal. |
 | server `admit_base_freed_bytes` | A base that admission freed, before any context's snapshot. |
+| server `body_checks`, `body_checks_us` | Which bodies a partial analysis checks, and the time of deciding it: 0 only the open files', and otherwise every body, because (`LspBodyCheckRefusal`): 1 no earlier analysis that checked every body is recorded, 2 other paths, 3 a closed file changed, 4 a changed file doesn't parse alone, 5 different bytes or names outside the bodies, 6 the recorded analysis has an error outside the bodies, 7 an analysis that skipped bodies reported one, and no edit outside the bodies followed. |
 | server `worker_start_us`, `roundtrip_us` | Process start to HELLO, and supervisor admission through result decoding. Startup overlaps request encoding, and roundtrip excludes source capture. |
 | worker `gc_count`, `allocated_bytes` | Collections and allocation from request decoding through result encoding; exclude the explicit collections before and after sending. Allocation is the pinned runtime's cumulative allocated bytes plus current-cycle allocation delta. |
 | server `gc_count`, `allocated_bytes` | Corresponding deltas from supervisor admission through result decoding; exclude capture and later LSP response rendering. |
@@ -1211,6 +1219,50 @@ complete. But the merge, about 4 ms on the Aeneas sources, and its plan at
 capture fell on the typing path, and LazyVim recordings on a workspace of
 several projects showed typing replies 5 to 25 ms slower than with
 `MERGE=0`, which the alternatives of ADR-0022 record.
+
+### Checking only the open files' bodies (2026-12-24)
+
+Measured on 2026-12-24 on the i7-14700KF host of the [reference baseline](#reference-baseline)
+for [ADR-0023](decisions/0023-check-open-bodies-after-body-edits.md), after
+which a partial analysis type-checks only the open files' bodies when every edit
+since the last analysis that checked every body stayed inside bodies. Both
+builds were made in one scratch clone from this change's revision `f65d1e3b`,
+in equal-length `build/bc0` and `build/bc1` directories with
+`BENCH=1 all bench-metadata`, the first with `BODY_CHECKS=0`. The workers are
+identical (`cecc4f443ad3b585957e43b04a0465f7a112c976c0bfd6be823700991588070f`);
+server SHA-256 hashes: off
+`c553eac268df228d92d257ea62e32afb4bd66ceb2b684a518982fd31aa030ed2`, on
+`79b78fcc19be4b64b4a86fcf92d63ad6920c55115dabf1d0ade4ba7e82221657`.
+
+A scratch LazyVim session recorder, running the shipped LazyVim configuration
+on the 225-file x86-64 unit-test project of a Wizard engine checkout, in a
+workspace of 12 projects, compared them in two sessions each, off then on and
+on then off, pinned to CPUs 8 to 15 under the benchmark lock. In milliseconds
+unless noted, off / on:
+
+| Session | Round 1 | Round 2 |
+| --- | ---: | ---: |
+| Partial analysis round trip, mean | 53.9 / 37.7 | 54.0 / 37.6 |
+| Partial analysis verification, mean | 22.7 / 7.4 | 22.6 / 7.5 |
+| Worker allocation for a partial analysis, mean, MB | 79.1 / 64.3 | 79.1 / 64.3 |
+| `textDocument/inlayHint`, median | 50 / 38 | 49 / 39 |
+| `textDocument/inlayHint`, 90th percentile | 119 / 90 | 117 / 90 |
+| `textDocument/semanticTokens/full`, median | 70 / 61 | 69 / 48 |
+| `textDocument/semanticTokens/full`, 90th percentile | 128 / 95 | 120 / 89 |
+| `textDocument/documentHighlight`, 90th percentile | 106 / 85 | 101 / 79 |
+| Inlay hints back after a typing burst, median | 239 / 199 | 232 / 185 |
+| Completion reply with names, median | 57 / 58 | 54 / 46 |
+| All worker round trips, seconds | 30.9 / 26.7 | 31.0 / 27.0 |
+
+Each session made 711 to 713 edits. With the change on, 268 of each session's
+280 partial analyses checked only the open files' bodies, and the other 12 had
+no reference yet. Deciding took 0.5 ms at the median, 1.4 to 1.7 ms at the 90th
+percentile, and 18 ms at most. Every session evicted 147 snapshots. A
+completion's analysis already checks only one file's bodies, so its replies
+aren't expected to change.
+
+`scripts/bench-lsp.py`'s `semantic_diagnostic` scenario adds its error outside
+every body, so it checks every body and doesn't change.
 
 ### Source capture's read and hash (2026-11-01)
 

@@ -546,7 +546,8 @@ component AeneasAdapter {
 	// (LspParserDiagnostics). A text without a carriage return, of at most
 	// AnalysisSharedParse.MAX_TEXT_BYTES, is parsed with a syntax index.
 	// AnalysisSharedParse can keep it for folding ranges, document symbols,
-	// and selection ranges of the same text array with the same options.
+	// selection ranges, and body outlines of the same text array with the same
+	// options.
 	def parseDocument(path: string, input: Array<byte>, options: Array<string>) -> FileParseResult {
 		AnalysisSharedParse.clear();
 		AnalysisSharedParse.parses++;
@@ -636,9 +637,22 @@ component AeneasAdapter {
 	// not parse, or has too many tokens to parse (AnalysisParseBudget).
 	def bodyOutline(path: string, input: Array<byte>, options: Array<string>) -> AnalysisBodyOutline {
 		if (input == null || !AnalysisParseBudget.admits(input)) return null;
+		// An open document's text as sent is usually the array whose parse for
+		// its syntax diagnostics is kept, and that parse is of the raw bytes.
+		var shared = AnalysisSharedParse.find(input, options);
+		if (shared == null) return separateOutline(path, input, options);
+		var outline = if(shared.errorCount == 0, outlineFrom(input, shared.file, shared.syntax));
+		if (AnalysisSharedParse.verify) {
+			AnalysisSharedParse.check(AnalysisSharedParse.sameOutline(outline, separateOutline(path, input, options)), "body outline");
+		}
+		return outline;
+	}
+	private def separateOutline(path: string, input: Array<byte>, options: Array<string>) -> AnalysisBodyOutline {
 		var errors = AnalysisParseErrors.new(MAX_ERRORS), syntax = SymbolSyntaxIndex.new();
 		var file = parseSingleFile(path, input, options, syntax, errors);
-		if (errors.numErrors > 0) return null;
+		return if(errors.numErrors == 0, outlineFrom(input, file, syntax));
+	}
+	private def outlineFrom(input: Array<byte>, file: VstFile, syntax: SymbolSyntaxIndex) -> AnalysisBodyOutline {
 		var names = AnalysisDeclaredNames.new([file]);
 		var flags = if(names.declaresVoid(), AnalysisDeclaredNameFlags.VOID) | if(names.declaresPointer(), AnalysisDeclaredNameFlags.POINTER);
 		return AnalysisBodyOutlines.of(input, AnalysisMethodBodies.new(file, syntax).collect(), flags);
@@ -877,12 +891,20 @@ component AeneasAdapter {
 	// Never initializes, runs reachability, or generates code.
 	// {collectStats} enables the expensive process-wide type-cache counts.
 	def analyzeProgram(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool) -> ProgramAnalysis {
-		return analyze(sources, options, target, collectStats, false, null);
+		return analyze(sources, options, target, collectStats, false, null, null);
+	}
+	// Analyzes a program as {analyzeProgram} does, but type-checks only the
+	// method bodies and field initializers of the files at {paths}
+	// (AnalysisVerification), so that its diagnostics lack the other files'
+	// body errors, except those that inferring their untyped members meets.
+	def analyzeChecking(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool,
+			paths: Array<string>) -> ProgramAnalysis {
+		return analyze(sources, options, target, collectStats, false, null, paths);
 	}
 	// Analyzes a program as {analyzeProgram} does, keeping it for scope
 	// queries (AnalysisScopedProgram).
 	def analyzeForScope(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool) -> ProgramAnalysis {
-		return analyze(sources, options, target, collectStats, true, null);
+		return analyze(sources, options, target, collectStats, true, null, null);
 	}
 	// {analyzeForScope}, for a query in the file at {queryPath} only, whose
 	// syntax index is the only one kept, so that other files can parse lean
@@ -894,7 +916,7 @@ component AeneasAdapter {
 	// every body.
 	def analyzeForScopeAt(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget, collectStats: bool,
 			queryPath: string) -> ProgramAnalysis {
-		return analyze(sources, options, target, collectStats, true, queryPath);
+		return analyze(sources, options, target, collectStats, true, queryPath, [queryPath]);
 	}
 	// Whether Aeneas registers the target that configures {target}'s
 	// programs. AnalysisTargets:registered checks every supported target.
@@ -939,7 +961,7 @@ component AeneasAdapter {
 		return null;
 	}
 	private def analyze(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget,
-			collectStats: bool, scoped: bool, queryPath: string) -> ProgramAnalysis {
+			collectStats: bool, scoped: bool, queryPath: string, checked: Array<string>) -> ProgramAnalysis {
 		var configured = compilerFor(target);
 		var activeTarget = if(configured.target != null, target);
 		AnalysisTypeCache.prepare();
@@ -974,11 +996,11 @@ component AeneasAdapter {
 		// Compilation.compile() skips verification after a parse error, and so
 		// does the adapter: the parser stops at the first error in a file, and
 		// verifying the truncated tree would report spurious errors.
-		// A query analysis checks only its own file's bodies, except that a
+		// An analysis can check only the bodies of {checked}, except that a
 		// field redefinition (-redef-field) checks a field's type, which a
 		// skipped initializer would have inferred.
-		var verified = parsed && if(queryPath == null || prog.vst.fieldRedefs != null, compilation.verify(),
-			AnalysisVerification.verify(configured, prog, queryPath));
+		var verified = parsed && if(checked == null || prog.vst.fieldRedefs != null, compilation.verify(),
+			AnalysisVerification.verify(configured, prog, checked));
 		var t2 = System.ticksUs();
 		resetLanguageOptions();
 		resetTargetOptions();

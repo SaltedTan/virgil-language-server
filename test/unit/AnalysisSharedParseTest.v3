@@ -347,8 +347,9 @@ def verify(t: Tester) {
 		AeneasAdapter.parseDocument(PATH, doc, []);
 		answers(doc, []);
 		answers(doc, ["-lang:fun-exprs"]);
+		t.assertz(text != BROKEN, AeneasAdapter.bodyOutline(PATH, doc, []) != null);
 	}
-	t.asserti(12, AnalysisSharedParse.reuses);
+	t.asserti(16, AnalysisSharedParse.reuses);
 
 	var doc = Arrays.dup("component C { def f() => 0; }\n");
 	for (enabled in [false, true]) {
@@ -364,6 +365,9 @@ def verify(t: Tester) {
 		records += extra;
 		t.asserti(records, AnalysisRetrospectiveWork.records);
 		AeneasAdapter.selectionRanges(PATH, doc, [], [0]);
+		records += extra;
+		t.asserti(records, AnalysisRetrospectiveWork.records);
+		AeneasAdapter.bodyOutline(PATH, doc, []);
 		records += extra;
 		t.asserti(records, AnalysisRetrospectiveWork.records);
 	}

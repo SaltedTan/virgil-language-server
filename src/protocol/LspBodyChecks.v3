@@ -1,0 +1,161 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// When a partial analysis checks only the open files' bodies, and the closed
+// files' diagnostics it then takes from the last analysis that checked every
+// body (docs/decisions/0023-check-open-bodies-after-body-edits.md). It does so
+// when every edit since that analysis stayed inside block bodies, by ADR-0022's
+// comparison (AnalysisBodyOutline.sameOutside): the closed files' bodies then
+// see the same declarations, so their diagnostics still hold. Inference that
+// depends on which bodies are checked reports its errors outside block bodies,
+// so an error there, in either analysis, makes the next ones check every body.
+component LspBodyChecks {
+	// Whether partial analyses may skip bodies. A build can turn it off
+	// (Makefile, BODY_CHECKS), and a test.
+	def DEFAULT = true;
+	var enabled = DEFAULT;
+
+	// {partial}, the diagnostics of an analysis that checked only the bodies of
+	// the files {checked}, completed with {last}'s, those of the last analysis
+	// that checked every body: the checked files' from {partial}, in {last}'s
+	// places as far as they go, and the others' from {last}, followed by any
+	// others that {partial} reports, which a declaration, or inferring a
+	// member that an edited body names, can add.
+	def merge(last: Array<AnalysisDiagnostic>, partial: Array<AnalysisDiagnostic>, checked: OrderedStringMap<bool>) -> Array<AnalysisDiagnostic> {
+		var out = Vector<AnalysisDiagnostic>.new(), own = Vector<AnalysisDiagnostic>.new(), k = 0;
+		for (d in partial) if (holds(checked, d)) own.put(d);
+		for (d in last) {
+			if (!holds(checked, d)) out.put(d);
+			else if (k < own.length) out.put(own[k++]);
+		}
+		while (k < own.length) out.put(own[k++]);
+		for (d in partial) if (!holds(checked, d) && !contains(last, d)) out.put(d);
+		return out.extract();
+	}
+	// Whether every diagnostic of {diagnostics} lies within a block body of its
+	// file, one of {paths}, by {outline} of its index, called only for the
+	// files that have diagnostics.
+	def withinBodies(diagnostics: Array<AnalysisDiagnostic>, paths: Array<string>, outline: int -> AnalysisBodyOutline) -> bool {
+		var outlines = Array<AnalysisBodyOutline>.new(paths.length);
+		for (i < paths.length) {
+			for (d in diagnostics) {
+				if (!equal(paths[i], d.path)) continue;
+				outlines[i] = outline(i);
+				break;
+			}
+		}
+		return AnalysisMergeDiagnostics.withinBodies(diagnostics, paths, outlines);
+	}
+	private def holds(checked: OrderedStringMap<bool>, d: AnalysisDiagnostic) -> bool {
+		return d.path != null && checked.has(d.path);
+	}
+	private def contains(list: Array<AnalysisDiagnostic>, d: AnalysisDiagnostic) -> bool {
+		for (e in list) {
+			if (e.beginOffset == d.beginOffset && e.endOffset == d.endOffset && equal(e.path, d.path)
+				&& equal(e.kind, d.kind) && equal(e.message, d.message)) return true;
+		}
+		return false;
+	}
+	private def equal(a: string, b: string) -> bool {
+		if (a == null || b == null) return a == b;
+		return Strings.equal(a, b);
+	}
+}
+
+// Why a partial analysis checks every body, for the "body_checks" probe,
+// where 0 means that it checks only the open files'.
+component LspBodyCheckRefusal {
+	def NO_REFERENCE = 1;	// no usable analysis checked every body yet
+	def MEMBERSHIP = 2;	// other paths
+	def CLOSED = 3;		// a file closed in either changed
+	def UNPARSEABLE = 4;	// a changed file doesn't parse alone
+	def OUTSIDE = 5;	// a changed file's bytes outside its bodies, or names, differ
+	def DECLARATION_ERROR = 6;	// the reference has a diagnostic outside block bodies
+	def ORDER = 7;		// inference depends on the skipped bodies (ProjectContext.orderDependent)
+}
+
+component LspCheckedPrograms {
+	def FIXED_BYTES = 1024L;
+	// The charge for one source: its strings and records, and, for an open
+	// document, its text, sent as {text}, with its outline, whose bytes outside
+	// the bodies are no longer than the text and whose three ints for each body
+	// are fewer than twice its bytes, since a method takes at least nine bytes.
+	private def sourceBytes(path: string, uri: string, text: Array<byte>) -> long {
+		return 272L + path.length + uri.length + if(text != null, 256L + 4L * text.length);
+	}
+	// The charge of an LspCheckedProgram, with each diagnostic charged as a
+	// snapshot's is.
+	def charge(paths: Array<string>, texts: Array<Array<byte>>, versions: Array<AnalysisDocumentVersion>,
+			diagnostics: Array<AnalysisDiagnostic>) -> long {
+		var bytes = FIXED_BYTES;
+		for (i < paths.length) bytes += sourceBytes(paths[i], versions[i].uri, texts[i]);
+		for (d in diagnostics) bytes += 2056L + length(d.path) + length(d.kind) + length(d.message);
+		return bytes;
+	}
+	private def length(s: string) -> int {
+		return if(s != null, s.length);
+	}
+}
+
+// What the last analysis of a context that checked every body analyzed, and
+// its diagnostics: the {paths}, the {texts} sent for the open documents, the
+// {versions}, whose length and hash stamp the others, and the language
+// options. It parsed, and stayed below the error limit, so that it checked
+// every file.
+class LspCheckedProgram(paths: Array<string>, texts: Array<Array<byte>>, versions: Array<AnalysisDocumentVersion>,
+		options: Array<string>, diagnostics: Array<AnalysisDiagnostic>) {
+	// The outlines of {texts}, each made when first compared.
+	private def outlines = Array<AnalysisBodyOutline>.new(texts.length);
+	// Whether a diagnostic lies outside every block body, once {examined}.
+	private var declarationError: bool;
+	private var examined: bool;
+	// What this is charged against WorkspaceProjects.checkedBudget.
+	def retainedBytes = LspCheckedPrograms.charge(paths, texts, versions, diagnostics);
+
+	// Why an analysis of {inputs}, as sent, must check every body, as an
+	// LspBodyCheckRefusal, or 0 if it can check only the open files'.
+	def refusal(inputs: LspAnalysisInputs) -> int {
+		var sources = inputs.sources, now = inputs.versions;
+		if (sources.length != paths.length) return LspBodyCheckRefusal.MEMBERSHIP;
+		// The cheap comparisons first: an outline parses its file.
+		var changed = Vector<int>.new();
+		for (i < sources.length) {
+			if (!Strings.equal(paths[i], sources[i].path)) return LspBodyCheckRefusal.MEMBERSHIP;
+			var open = now[i].identity != null, input = sources[i].input, old = texts[i];
+			if (old != null && open) {
+				if (!same(old, input)) changed.put(i);
+				continue;
+			}
+			var length = if(old != null, old.length, versions[i].length);
+			if (length != input.length) return LspBodyCheckRefusal.CLOSED;
+			var a = if(old != null, LspAnalysisCapture.hash(old), versions[i].hash);
+			var b = if(open, LspAnalysisCapture.hash(input), now[i].hash);
+			if (a != b) return LspBodyCheckRefusal.CLOSED;
+		}
+		for (k < changed.length) {
+			var i = changed[k];
+			var after = AeneasAdapter.bodyOutline(paths[i], sources[i].input, options);
+			if (after == null) return LspBodyCheckRefusal.UNPARSEABLE;
+			var before = outline(i);
+			if (before == null) return LspBodyCheckRefusal.UNPARSEABLE;
+			if (!before.sameOutside(after)) return LspBodyCheckRefusal.OUTSIDE;
+		}
+		if (!examined) {
+			// The closed files' bytes are those of {inputs}, as compared above.
+			declarationError = !LspBodyChecks.withinBodies(diagnostics, paths, fun (i: int) =>
+				if(texts[i] != null, outline(i), AeneasAdapter.bodyOutline(paths[i], sources[i].input, options)));
+			examined = true;
+		}
+		return if(declarationError, LspBodyCheckRefusal.DECLARATION_ERROR);
+	}
+	private def outline(i: int) -> AnalysisBodyOutline {
+		if (outlines[i] == null) outlines[i] = AeneasAdapter.bodyOutline(paths[i], texts[i], options);
+		return outlines[i];
+	}
+	private def same(a: Array<byte>, b: Array<byte>) -> bool {
+		if (a == b) return true;
+		if (a.length != b.length) return false;
+		for (i < a.length) if (a[i] != b[i]) return false;
+		return true;
+	}
+}

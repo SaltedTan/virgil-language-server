@@ -96,6 +96,10 @@ PARSE_REUSE ?= 1
 # snapshot (AnalysisSnapshotMerge, ADR-0022), for A/B benchmarks, also for a
 # separate build directory only.
 MERGE ?= 1
+# BODY_CHECKS=0 builds a server whose partial analyses always check every body
+# (LspBodyChecks, ADR-0023), for A/B benchmarks, also for a separate build
+# directory only.
+BODY_CHECKS ?= 1
 comma := ,
 ifeq ($(BENCH),1)
 BENCH_FIELDS = BenchProbe.enabled=true,GcStats.enabled=true
@@ -109,6 +113,9 @@ MERGE_FIELDS :=
 ifeq ($(MERGE),0)
 MERGE_FIELDS := AnalysisSnapshotMerge.DEFAULT=false
 BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))$(MERGE_FIELDS)
+endif
+ifeq ($(BODY_CHECKS),0)
+BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))LspBodyChecks.DEFAULT=false
 endif
 ifneq ($(BENCH_FIELDS),)
 BENCH_FLAGS = -redef-field=$(BENCH_FIELDS)

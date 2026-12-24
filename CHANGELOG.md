@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Diagnostics, inlay hints, semantic tokens, and document highlights arrive sooner while typing inside method bodies in projects with files that aren't open. After such an edit the server checks only the open files' bodies, and keeps the other files' diagnostics, which the edit can't change. Every other edit still checks the whole project, and no diagnostic is delayed ([ADR-0023](docs/decisions/0023-check-open-bodies-after-body-edits.md), [#708](https://github.com/SaltedTan/virgil-language-server/issues/708)).
+
 ### Fixed
 
 - A cycle of fields whose types are inferred from each other across files, such as `def g = B.y;` in one file and `def y = (E.g, 1);` in another, no longer crashes the analysis worker when the field that the error names is on a line past the end of the other file. The project now gets the compiler's `cannot infer type of member` error at that field, and keeps its other diagnostics and semantic answers. The pinned compiler itself still crashes on such a program ([#699](https://github.com/SaltedTan/virgil-language-server/issues/699), [crash paths, row 26](docs/aeneas-crash-paths.md)).

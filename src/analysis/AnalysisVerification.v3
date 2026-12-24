@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Verification of a query analysis (AeneasAdapter.analyzeForScopeAt), which
-// type-checks method bodies and field initializers only in the query's file.
+// type-checks method bodies and field initializers only in the query's file,
+// and of a partial analysis that checks only its selected files' bodies
+// (AeneasAdapter.analyzeChecking, LspBodyChecks).
 // A completion's or a signature help's answer reads only that file's bodies
 // and the declarations of the others, and its result carries no diagnostics,
 // so the other files' bodies are skipped. See
@@ -34,10 +36,10 @@
 component AnalysisVerification {
 	// Verifies {prog} as Compilation.verify() does for a program without field
 	// redefinitions, type-checking the bodies and field initializers of
-	// components and classes declared in the file at {queryPath} only, and
+	// components and classes declared in the files at {paths} only, and
 	// inferring the types of the others' untyped fields and "=>" methods.
 	// Returns whether there were no errors.
-	def verify(compiler: Compiler, prog: Program, queryPath: string) -> bool {
+	def verify(compiler: Compiler, prog: Program, paths: Array<string>) -> bool {
 		var ERROR = prog.ERROR;
 		if (!ERROR.notTooMany) return ERROR.noErrors;
 		var v = Verifier.new(compiler, prog), vst = prog.vst;
@@ -50,7 +52,7 @@ component AnalysisVerification {
 		v.forAll(vst.layouts, v.verifyLayout);
 		v.forAll(vst.exports, v.verifyExport);
 		v.forAll(vst.packings, v.verifyPacking);
-		var scope = AnalysisVerifyScope.new(v, queryPath);
+		var scope = AnalysisVerifyScope.new(v, paths);
 		scope.bodies(vst.components);
 		scope.bodies(vst.classes);
 		v.forAll<VstEnum>(vst.enums, v.typeCheckVstCompound);
@@ -74,9 +76,9 @@ component AnalysisVerification {
 }
 
 // The components and classes whose bodies a query analysis checks, those
-// declared in the file at {queryPath}, and what it supplies for the others;
+// declared in the files at {paths}, and what it supplies for the others;
 // see AnalysisVerification.
-class AnalysisVerifyScope(v: Verifier, queryPath: string) {
+class AnalysisVerifyScope(v: Verifier, paths: Array<string>) {
 	// Type-checks the bodies of the compounds in {vec} declared in the query's
 	// file, as Verifier.forAll(vec, typeCheckVstCompound) does, and supplies
 	// what the others' bodies would have.
@@ -94,7 +96,10 @@ class AnalysisVerifyScope(v: Verifier, queryPath: string) {
 	// Whether {d}'s bodies are skipped. typeCheckVstCompound reads the
 	// verifier that every compound has until addInitFor clears it.
 	private def skips(d: VstCompound) -> bool {
-		return d.verifier != null && !Strings.equal(d.verifier.file.fileName, queryPath);
+		if (d.verifier == null) return false;
+		var name = d.verifier.file.fileName;
+		for (p in paths) if (Strings.equal(name, p)) return false;
+		return true;
 	}
 	// Gives "=>" method {m} of a skipped compound its return type, unless it
 	// has one, by checking its body as typeCheckVstCompound would.
