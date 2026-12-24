@@ -5,6 +5,7 @@ def T = UnitShards.register;
 def X = [T("LspBodySnapshot:provenance_and_eviction", test_provenance),
 	T("LspBodySnapshot:excluded_type_target", test_excluded_type_target),
 	T("LspBodySnapshot:capture_bounds_and_closed_files", test_capture),
+	T("LspBodySnapshot:decision_reuse", test_decision_reuse),
 	T("LspBodySnapshot:cache_parse_progress", test_cache_parse_progress),
 	T("LspBodySnapshot:predecessor_size_limit", test_predecessor_size_limit),
 	T("LspBodySnapshot:project_cache_lifetime", test_project_lifetime), ()];
@@ -82,6 +83,43 @@ def test_capture(t: Tester) {
 	t.assert_eq(null, inputs.versions[i].substitution);
 	t.assertb(CURRENT, inputs.sources[i].input);
 	s.server.close();
+}
+// A capture reuses what an earlier one decided for a broken document while
+// its text and its last parseable text are the same. A repair makes a new
+// array, so the same array shows the reuse.
+def test_decision_reuse(t: Tester) {
+	var s = AnalyzedTextSession.new(t);
+	s.open("A.v3", 1, CURRENT);
+	s.settle();
+	var ctx = s.context(), cache = s.server.projects.parseableText, uri = s.uri("A.v3");
+	var parser = LspParserDiagnostics.new(LspDiagnosticLists.new(s.store, ignorePublication));
+	parser.update(s.store.overlay(uri), ctx.definition.compilerArgs);
+	var first = substituted(t, s, ctx, parser);
+	t.assert(first != null && !Strings.equal(CURRENT, first), "repaired");
+	t.assert(substituted(t, s, ctx, parser) == first, "the repair is reused");
+	// A last parseable text decides again, and so does its eviction.
+	cache.put(ctx, uri, OLD);
+	t.assertb(OLD, substituted(t, s, ctx, parser));
+	t.assertb(OLD, substituted(t, s, ctx, parser));
+	cache.removeContext(ctx);
+	var again = substituted(t, s, ctx, parser);
+	t.assert(again != first, "decided again");
+	t.assertb(first, again);
+	// An edit does too.
+	t.assert(s.store.change(uri, 2, Arrays.concat(CURRENT, "// end\n")) == null, "edited");
+	parser.update(s.store.overlay(uri), ctx.definition.compilerArgs);
+	t.assertb(Arrays.concat(first, "// end\n"), substituted(t, s, ctx, parser));
+	s.server.close();
+}
+def ignorePublication(bytes: Array<byte>) { }
+// The text that a new capture sends for A.v3.
+def substituted(t: Tester, s: AnalyzedTextSession, ctx: ProjectContext, parser: LspParserDiagnostics) -> Array<byte> {
+	var keys = Array<string>.new(ctx.sources.length);
+	for (i < keys.length) keys[i] = ctx.sources[i].uri;
+	var inputs = LspAnalysisCapture.capture(s.store, keys, true).0;
+	t.assert_eq(null, inputs.substitute(s.store, ctx, s.server.projects.parseableText, parser));
+	for (i < keys.length) if (Strings.equal(keys[i], s.uri("A.v3"))) return inputs.sources[i].input;
+	return null;
 }
 def test_project_lifetime(t: Tester) {
 	var s = AnalyzedTextSession.new(t);

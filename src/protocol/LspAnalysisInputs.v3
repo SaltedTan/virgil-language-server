@@ -27,7 +27,9 @@ class LspAnalysisInputs(versions: Array<AnalysisDocumentVersion>, var snapshotBy
 	// outcome to decide fallback before submitting any worker request. A
 	// broken file that fallback cannot substitute gets current-text repair
 	// instead (LspCurrentRepair). Either way the capture parses each broken
-	// file at most PARSES_PER_FILE times, besides brace rule 3's places.
+	// file at most PARSES_PER_FILE times, besides brace rule 3's places, and
+	// not at all if neither its text, its options, nor its last parseable text
+	// changed since the last capture (LspParsedDocument.decided).
 	// Returns null, or why the sources exceed the size budget, after which the
 	// caller discards these inputs: some sources may already be substituted.
 	def substitute(store: DocumentStore, context: ProjectContext, cache: ParseableTextCache,
@@ -50,23 +52,18 @@ class LspAnalysisInputs(versions: Array<AnalysisDocumentVersion>, var snapshotBy
 			if (doc == null) continue;
 			var outcome = parser.outcome(doc, options);
 			if (outcome.0.clean) continue;
-			var parses = PARSES_PER_FILE - if(outcome.1, 1, 0);
-			var effective = cache.get(context, doc.uri), result: LspBodyFallback;
-			// Closed disk files can seed larger texts. Reparse a predecessor only
-			// within the same byte limit as an open document's parser diagnostics,
-			// and, since that parse keeps a syntax index as an outline's does,
-			// within the outline's token budget (AnalysisParseBudget).
-			if (effective != null && effective.length <= DocumentLimits.MAX_BYTES && AnalysisParseBudget.admits(effective)) {
-				parses--;
-				var bodies = AeneasAdapter.methodBodies(sources[i].path, effective, options);
-				if (bodies != null) result = LspBodyEligibility.compare(effective, doc.text, bodies).0;
+			// Closed disk files can seed larger texts, which can't be used.
+			var cached = cache.get(context, doc.uri);
+			if (cached != null && cached.length > DocumentLimits.MAX_BYTES) cached = null;
+			// A capture reuses the last one's decision. An outcome that needed
+			// a parse isn't kept, so it has no decision, and one that is kept
+			// always leaves the same number of parses.
+			var decided = outcome.0.decided;
+			if (decided == null || decided.cached != cached) {
+				decided = decide(sources[i].path, doc.text, options, outcome.0, cached, PARSES_PER_FILE - if(outcome.1, 1, 0));
+				outcome.0.decided = decided;
 			}
-			if (result == null) {
-				var repaired = LspCurrentRepair.repair(sources[i].path, doc.text, outcome.0.repairAt, outcome.0.errorAt,
-					options, parses);
-				effective = repaired.0;
-				result = repaired.1;
-			}
+			var effective = decided.effective, result = decided.mapping;
 			if (result == null) continue;
 			bytes += effective.length - sources[i].input.length;
 			if (bytes > LspAnalysisCapture.MAX_SOURCE_BYTES) return "analysis sources exceed the analysis size budget";
@@ -81,6 +78,24 @@ class LspAnalysisInputs(versions: Array<AnalysisDocumentVersion>, var snapshotBy
 			BenchProbe.server(0, "substituted_files", substituted);
 		}
 		return null;
+	}
+	// Decides the text to analyze in place of {text}, which doesn't parse
+	// ({outcome}), within {parses} parses: {cached}, its last parseable text
+	// or null, if fallback can substitute it, or else a repair.
+	private def decide(path: string, text: Array<byte>, options: Array<string>, outcome: LspParsedDocument,
+			cached: Array<byte>, parses: int) -> LspDecidedSubstitution {
+		// Reparse a predecessor only within the same byte limit as an open
+		// document's parser diagnostics, which the caller checked, and, since
+		// that parse keeps a syntax index as an outline's does, within the
+		// outline's token budget (AnalysisParseBudget).
+		if (cached != null && AnalysisParseBudget.admits(cached)) {
+			parses--;
+			var bodies = AeneasAdapter.methodBodies(path, cached, options);
+			var mapping = if(bodies != null, LspBodyEligibility.compare(cached, text, bodies).0);
+			if (mapping != null) return LspDecidedSubstitution.new(cached, cached, mapping);
+		}
+		var repaired = LspCurrentRepair.repair(path, text, outcome.repairAt, outcome.errorAt, options, parses);
+		return LspDecidedSubstitution.new(cached, if(repaired.1 != null, repaired.0), repaired.1);
 	}
 	// Cache only a completed analysis's own parseable inputs, without parsing
 	// in the server. AeneasAdapter.parseProgram visits sources in order until
