@@ -1133,6 +1133,14 @@ readings are a stated extension of this budget: a file one `}` short also costs
 up to 16 parses of texts with a `}` inserted, whether it is repaired or
 refused, and its blanked text still counts.
 
+The capture keeps what it decided for a broken file, a substitution or none,
+with the document's parse outcome (`LspParsedDocument.decided`). Later captures
+of the same text and options reuse it without parsing the file while the
+project's last parseable text for it is the same array, so work in one file
+doesn't repair another open file again. Each open broken document keeps at most
+two texts this way, the parseable text (at most 1 MiB) and the repaired one,
+until its next edit or its close.
+
 A repaired file is substituted exactly as fallback substitutes cached text. Its
 `AnalysisDocumentVersion.substitution` holds the blanked bytes as the effective
 text, and the `LspBodyFallback` map, whose list of excluded bodies holds each

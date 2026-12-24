@@ -98,7 +98,19 @@ class LspParserDiagnostics(lists: LspDiagnosticLists) {
 // current-text repair starts (FileParseResult.repairAt) and
 // where its first error begins (FileParseResult.errorAt).
 class LspParsedDocument(identity: DocumentVersionIdentity, options: Array<string>, clean: bool, repairAt: int,
-		errorAt: int) { }
+		errorAt: int) {
+	// What LspAnalysisInputs last decided to analyze instead of this text, or
+	// null. An edit or a close drops it with this outcome.
+	var decided: LspDecidedSubstitution;
+}
+
+// The text to analyze instead of a broken document's, {effective}, and its map
+// to the document's, {mapping}, or null for both if there is none. It depends
+// only on the document's text and options and its last parseable text,
+// {cached}: the same array, or null for none that can be used. It keeps
+// {cached} from being freed after eviction, so that must stay within the open
+// document's own size limit.
+class LspDecidedSubstitution(cached: Array<byte>, effective: Array<byte>, mapping: LspBodyFallback) { }
 
 // One LSP diagnostic and the identity used to merge sources: its byte range,
 // code, and message. A whole-program parse error that repeats a single-file
