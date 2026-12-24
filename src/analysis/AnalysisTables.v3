@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Maps each distinct key to a dense index, in insertion order. It uses open
-// addressing and grows without limit, because Virgil's HashMap stops growing
-// at 1,024 buckets, and the display data of a large program interns tens of
-// thousands of strings, types, and declarations.
+// addressing and grows without limit. It was written when Virgil's HashMap
+// stopped growing at 1,024 buckets (before titzer/virgil#849), and the display
+// data of a large program interns tens of thousands of strings, types, and
+// declarations.
 class AnalysisIndexMap<K>(hash: K -> int, equal: (K, K) -> bool) {
 	private def keys = Vector<K>.new();
 	// Each slot holds a key's index plus one, or zero if it is empty. The
