@@ -52,11 +52,10 @@ by PID and start time, the client also reads its accounted CPU time from
 successful moves that were still pending when this wait began or were first
 seen during it, and successful moves before it whose raw CPU time at the move
 (`cpu_at_move_ns`) is nonzero and equals that end-of-session CPU time: the
-worker finished all its work before it moved. A zero reading doesn't count
-this way because a worker moved before running and that never ran did no work
-before its move, and a worker that exits or can't be read before this wait
-ends isn't counted this way. The JSON records the helper next to
-`host.affinity` as
+worker finished all its work before it moved. Zero readings don't count this
+way, because a worker that never ran did no work before its move. Nor does a
+worker that exits or can't be read before this wait ends. The JSON records the
+helper next to `host.affinity` as
 `host.worker_affinity`: the requested CPU, the method, the helper's PID and
 affinity, and the run's totals. Each session's record has its moves under
 `worker_cpu`. Each move names its worker by PID (`worker`) and start time
