@@ -104,13 +104,8 @@ class ProjectOwnerMemo {
 class ProjectPathContexts {
 	def contexts = Vector<ProjectContext>.new();
 	def members = Vector<bool>.new();
-	// Contexts come one at a time, so a path that one lists again is its last.
+	// Expansion lists each path at most once per context, as a member if it is both.
 	def add(ctx: ProjectContext, member: bool) {
-		var last = contexts.length - 1;
-		if (last >= 0 && contexts[last] == ctx) {
-			if (member) members[last] = true;
-			return;
-		}
 		contexts.put(ctx);
 		members.put(member);
 	}
