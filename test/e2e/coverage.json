@@ -1902,7 +1902,7 @@
       "when": null,
       "required": true,
       "source": "test/e2e/nvim/check.lua",
-      "description": "vim.lsp.buf.implementation() jumps from Polygon to the exact line and column of its one subclass, Square, in words/Shapes.v3, then returns to Words.v3."
+      "description": "vim.lsp.buf.implementation() navigates from Polygon to the exact line and column of its one subclass, Square, in words/Shapes.v3 (jumping directly before Neovim 0.13, or through the Implementation quickfix list from Neovim 0.13), then returns to Words.v3."
     },
     {
       "id": "lazyvim.implementation.response",

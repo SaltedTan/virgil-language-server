@@ -198,8 +198,9 @@ document highlight, only that use's exact range in the current buffer with the
 Read kind, type definition on a call result into the library and no location for a built-in value, the jump through `vim.lsp.buf.type_definition()`, the exact ranges and kinds of a local's highlights in another
 fixture file (its declaration Text, its assignment and increment Write, and
 its other uses Read), the exact subclasses and overriding methods that
-implementation returns in a class hierarchy, and the jump through
-`vim.lsp.buf.implementation()` to a class's one subclass, the exact type
+implementation returns in a class hierarchy, and navigation through
+`vim.lsp.buf.implementation()` to a class's one subclass (a direct jump before
+Neovim 0.13, or via the `Implementation` quickfix list from Neovim 0.13), the exact type
 hierarchy items of a class, its supertype, and its subtypes, with their data,
 and the quickfix list that `vim.lsp.buf.typehierarchy("subtypes")` fills, the
 exact call hierarchy items and calls of a function, its two callers and the
