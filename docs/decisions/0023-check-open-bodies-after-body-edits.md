@@ -24,7 +24,7 @@ A partial analysis skips the closed files' bodies when all of these hold for its
 
 - the same paths, in the same order;
 - every file closed in either has the same length and XXH64 hash;
-- every changed file was open in both, parses alone in both versions, and has the same bytes outside its block bodies and the same names `void` and `Pointer` in them. This is [ADR-0022](0022-merge-partial-results.md#1-when-a-merge-is-allowed)'s comparison (`AnalysisBodyOutline.sameOutside`);
+- every changed file was open in both, parses alone in both versions, and has the same bytes outside its block bodies and the same names `void` and `Pointer` in them. This is [ADR-0022](0022-merge-partial-results.md#1-when-a-partial-snapshot-may-be-merged)'s comparison (`AnalysisBodyOutline.sameOutside`);
 - the reference has no error outside block bodies, in any file.
 
 So a changed signature, field, or `=>` body, a file that doesn't parse, a file changed on disk, and a file opened or closed with different text each make the analysis check every body, and its result becomes the new reference. The reference and the latest inputs are compared directly, so any number of edits can lie between them. A project revision with other options or files makes a new context, which has no reference.
