@@ -830,26 +830,87 @@ class Deadlines:
         return CaseFailure("deadline", "no reply within the request deadline of %ss %s" % (self.limits["request_timeout"], what))
 
 
-@contextlib.contextmanager
-def cancellation():
-    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
-    first = None
+class cancellation:
+    """Unwind the block on the first SIGTERM, SIGHUP, or SIGINT, end the
+    sessions it left, and exit with 128 plus the number of a SIGTERM or SIGHUP,
+    or raise KeyboardInterrupt for a SIGINT.
 
-    def cancel(signum, _frame):
-        nonlocal first
-        if first is None:
-            first = signum
+    A signal's handler can run between any two bytecodes, so code that starts
+    a cleanup, even by blocking signals, can be interrupted before it takes
+    effect. The handler therefore decides: it records the first signal, raises
+    KeyboardInterrupt at most once, and never while a deferred() section or
+    __exit__ runs. If that one raise skips a session's cleanup, __exit__ does
+    it, and nothing can interrupt it there.
+    """
+
+    def __init__(self):
+        self.first = None
+        self.raised = False
+        self.deferrals = 0
+        self.sessions = []
+        self.previous = {}
+
+    def cancel(self, signum, frame):
+        if self.first is None:
+            self.first = signum
+        # This block's __exit__ can be interrupted before its first statement.
+        while frame is not None:
+            if frame.f_code is cancellation.__exit__.__code__ and frame.f_locals["self"] is self:
+                return
+            frame = frame.f_back
+        self.check()
+
+    def check(self):
+        if self.first is not None and not self.raised and not self.deferrals:
+            self.raised = True
             raise KeyboardInterrupt
 
-    try:
-        for sig in previous:
-            signal.signal(sig, cancel)
-        yield
-    finally:
-        for sig, handler in previous.items():
+    @contextlib.contextmanager
+    def deferred(self):
+        """Run the block to its end, then raise for a signal that came in it."""
+        self.deferrals += 1
+        try:
+            yield
+        finally:
+            self.deferrals -= 1
+            self.check()
+
+    def __enter__(self):
+        global active
+        signals = [signal.SIGTERM, signal.SIGHUP]
+        # An ignored SIGINT, as in a shell's background job, stays ignored.
+        if callable(signal.getsignal(signal.SIGINT)):
+            signals.append(signal.SIGINT)
+        self.previous = {sig: signal.getsignal(sig) for sig in signals}
+        self.outer = active
+        try:
+            active = self
+            for sig in signals:
+                signal.signal(sig, self.cancel)
+            return self
+        except KeyboardInterrupt as interrupt:
+            # Python calls __exit__ only once __enter__ has returned.
+            self.__exit__(type(interrupt), interrupt, None)
+            raise
+
+    def __exit__(self, kind, _value, _traceback):
+        global active
+        self.deferrals += 1
+        for session in list(self.sessions):
+            session.tear_down()
+        active = self.outer
+        for sig, handler in self.previous.items():
             signal.signal(sig, handler)
-        if first is not None:
-            raise SystemExit(128 + first)
+        if self.first == signal.SIGINT:
+            if kind is None or not issubclass(kind, KeyboardInterrupt):
+                raise KeyboardInterrupt
+        elif self.first is not None:
+            raise SystemExit(128 + self.first)
+
+
+# The innermost cancellation block. Outside of any, no handler uses this one,
+# so nothing is deferred.
+active = cancellation()
 
 
 class MutationSession(Session):
@@ -871,57 +932,42 @@ class MutationSession(Session):
         # process. The sentinel reads a pipe from this harness, so it exits if
         # the harness does. No waitid: macOS has it only from Python 3.13.
         signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
-        previous = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
-        self.proc = self.sentinel = None
-        try:
+        self.cancellation = active
+        self.proc = self.sentinel = self.err = None
+        # The mask keeps the harness's handlers from running in a child before
+        # it executes its program. The deferral covers the cleanup of a failed
+        # start too, and ends once the session is where cancellation finds it.
+        with self.cancellation.deferred():
+            previous = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
             try:
-                super().__init__(exe, *options, preexec_fn=lambda: (
-                    os.setpgrp(), signal.pthread_sigmask(signal.SIG_SETMASK, previous)))
-                group = self.proc.pid
-                self.sentinel = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                                 stderr=subprocess.DEVNULL, preexec_fn=lambda: (
-                                                     os.setpgid(0, group),
-                                                     signal.pthread_sigmask(signal.SIG_SETMASK, previous)))
-                self.deadlines = deadlines
-                self.validator = validator
-                self.expected = {}
-                self.requests = Counter()
-                self.sent_at = {}
-                self.replies = {}
-                self.boundaries = []
-                self.diagnostics = {}
-                self.messages = []
-                self.unchecked = []
-                self.stamps = []
-                self.started = time.monotonic()
-                self.eof = False
-                self.final_log = b""
-            finally:
-                signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-        except BaseException:
-            cleanup_mask = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
-            try:
-                if self.proc is not None:
-                    try:
-                        os.killpg(self.proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                processes = [p for p in (self.proc, self.sentinel) if p is not None]
-                for process in processes:
-                    try:
-                        process.kill()
-                    except ProcessLookupError:
-                        pass
-                for process in processes:
-                    process.wait()
-                    for stream in (process.stdin, process.stdout, process.stderr):
-                        if stream is not None:
-                            stream.close()
-                if hasattr(self, "err"):
-                    self.err.close()
-            finally:
-                signal.pthread_sigmask(signal.SIG_SETMASK, cleanup_mask)
-            raise
+                try:
+                    super().__init__(exe, *options, preexec_fn=lambda: (
+                        os.setpgrp(), signal.pthread_sigmask(signal.SIG_SETMASK, previous)))
+                    group = self.proc.pid
+                    self.sentinel = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                                     stderr=subprocess.DEVNULL, preexec_fn=lambda: (
+                                                         os.setpgid(0, group),
+                                                         signal.pthread_sigmask(signal.SIG_SETMASK, previous)))
+                    self.deadlines = deadlines
+                    self.validator = validator
+                    self.expected = {}
+                    self.requests = Counter()
+                    self.sent_at = {}
+                    self.replies = {}
+                    self.boundaries = []
+                    self.diagnostics = {}
+                    self.messages = []
+                    self.unchecked = []
+                    self.stamps = []
+                    self.started = time.monotonic()
+                    self.eof = False
+                    self.final_log = b""
+                    self.cancellation.sessions.append(self)
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+            except BaseException:
+                self.tear_down()
+                raise
 
     def stamp(self):
         self.stamps.extend([round(time.monotonic() - self.started, 4)] * (len(self.transcript) - len(self.stamps)))
@@ -1090,23 +1136,47 @@ class MutationSession(Session):
     def end_group(self):
         """Kill what is left of the server's process group by its ID, always,
         whether or not the server has been reaped: the unreaped sentinel keeps
-        the ID from being reused. Then reap the server and the sentinel."""
-        try:
-            os.killpg(self.proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        for process in (self.proc, self.sentinel):
+        the ID from being reused. Then reap the server and the sentinel, which
+        a failed start may not have."""
+        processes = [p for p in (self.proc, self.sentinel) if p is not None]
+        for process in processes:
             # A cancellation raised in Popen.poll() after it takes its waitpid
             # lock, and before its try, leaves the lock held, and wait() would
             # block on it forever (#659). The harness has one thread, so a
             # held lock is such a leak.
             if process._waitpid_lock.locked():
                 process._waitpid_lock.release()
-            process.wait()
         try:
-            self.sentinel.stdin.close()
-        except OSError:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
             pass
+        except PermissionError:
+            # macOS can report EPERM while a process group exits.
+            for process in processes:
+                process.kill()
+        for process in processes:
+            process.wait()
+        if self.sentinel is not None:
+            try:
+                self.sentinel.stdin.close()
+            except OSError:
+                pass
+
+    def tear_down(self):
+        """End the server's group, keep its log, and close the streams. No
+        signal interrupts this once it has started; cancellation.__exit__ calls
+        it for a session whose own call was interrupted before that."""
+        with self.cancellation.deferred():
+            if self.proc is not None:
+                self.end_group()
+                # The server and any worker it started have written their last words.
+                self.err.seek(0)
+                self.final_log = self.err.read()
+                super().close()
+            elif self.err is not None:
+                self.err.close()
+            if self in self.cancellation.sessions:
+                self.cancellation.sessions.remove(self)
 
     def close(self):
         # A server exits at the end of its input. Never wait past the run
@@ -1118,11 +1188,7 @@ class MutationSession(Session):
             while self.proc.poll() is None and time.monotonic() < stop:
                 time.sleep(0.01)
         finally:
-            self.end_group()
-        # The server and any worker it started have written their last words.
-        self.err.seek(0)
-        self.final_log = self.err.read()
-        super().close()
+            self.tear_down()
 
 
 def error_problem(error):

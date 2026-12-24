@@ -163,6 +163,76 @@ FAKE = textwrap.dedent("""\
 """)
 
 
+# A server that starts a child, as it would a worker, and stops itself.
+STOPPED = """#!/bin/sh
+sleep 60 </dev/null >/dev/null 2>&1 &
+echo $$ $! > "$0.group"
+kill -STOP $$
+"""
+
+# Runs one session on STOPPED under cancellation(), sends itself the signals of
+# its arguments around the session's teardown, and reports what is left.
+TEARDOWN_PROBE = """
+import json, os, signal, subprocess, sys, time
+directory, exe, window, *signums = sys.argv[1:]
+sys.path.insert(0, directory)
+import source_mutations as sm
+
+signums = [int(signum) for signum in signums]
+processes, files = [], []
+popen, killpg, end_group = subprocess.Popen, os.killpg, sm.MutationSession.end_group
+close_input = sm.MutationSession.close_input
+def fire(count):
+    for _ in range(min(count, len(signums))):
+        os.kill(os.getpid(), signums.pop(0))
+def start(*args, **kwargs):
+    if processes and window == "start":
+        os.waitpid(processes[0].pid, os.WUNTRACED)
+        raise RuntimeError("no sentinel")
+    process = popen(*args, **kwargs)
+    processes.append(process)
+    files.extend(f for f in (process.stdin, process.stdout, kwargs["stderr"]) if hasattr(f, "closed"))
+    return process
+def kill(group, signum):
+    if window == "start":
+        fire(1)
+    killpg(group, signum)
+    fire(len(signums))
+def enter(session):
+    if window == "entry":
+        fire(1)
+    end_group(session)
+def closing(session):
+    close_input(session)
+    if window == "closing":
+        fire(1)
+def unreaped(process):
+    try:
+        os.waitpid(process.pid, os.WNOHANG)
+        return True
+    except ChildProcessError:
+        return False
+def state():
+    return ([signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)],
+            signal.pthread_sigmask(signal.SIG_BLOCK, []))
+before = state()
+subprocess.Popen, os.killpg = start, kill
+sm.MutationSession.end_group, sm.MutationSession.close_input = enter, closing
+try:
+    with sm.cancellation():
+        now = time.monotonic()
+        session = sm.MutationSession(exe, sm.Deadlines(now, now, {}), None)
+        try:
+            os.waitpid(session.proc.pid, os.WUNTRACED)
+        finally:
+            session.close()
+finally:
+    print(json.dumps({"unsent": len(signums), "started": len(processes),
+                      "unreaped": [p.pid for p in processes if unreaped(p)],
+                      "open": sum(not f.closed for f in files), "restored": state() == before}))
+"""
+
+
 def fake_server(directory, mode):
     path = Path(directory) / ("fake-" + mode)
     path.write_text("#!%s\n%s" % (sys.executable, FAKE % (mode, CAPABILITIES, sm.OBSERVER_DECLARATION)))
@@ -634,6 +704,12 @@ class StandIn(unittest.TestCase):
     SHORT = {"request_timeout": 0.2, "case_timeout": 0.4, "run_timeout": 0.6}
     GENEROUS = {"request_timeout": 5, "case_timeout": 10, "run_timeout": 15}
 
+    def setUp(self):
+        # A shell's background job starts with SIGINT ignored, and so would the probes.
+        if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+            self.addCleanup(signal.signal, signal.SIGINT, signal.SIG_IGN)
+
     def run_fake(self, mode, limits=None, record=None):
         limits = limits or sm.resolve_limits(self.GENEROUS)
         record = record or single_case("component Mutant { def f() {} }\n", limits=limits)
@@ -867,9 +943,148 @@ class StandIn(unittest.TestCase):
         before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
         with self.assertRaisesRegex(RuntimeError, "probe"):
             with sm.cancellation():
-                self.assertEqual(signal.getsignal(signal.SIGINT), before[signal.SIGINT])
                 raise RuntimeError("probe")
         self.assertEqual({sig: signal.getsignal(sig) for sig in before}, before)
+        with self.assertRaises(KeyboardInterrupt):
+            with sm.cancellation():
+                with self.assertRaises(KeyboardInterrupt):
+                    os.kill(os.getpid(), signal.SIGINT)
+        self.assertEqual({sig: signal.getsignal(sig) for sig in before}, before)
+        saved = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            with sm.cancellation():
+                self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+        finally:
+            signal.signal(signal.SIGINT, saved)
+
+    def test_signals_during_teardown_wait_for_it(self):
+        # Each probe sends itself the first signal in one window of a stopped
+        # server's teardown, and the rest once the group is killed (#663).
+        term, hup, interrupt = signal.SIGTERM, signal.SIGHUP, signal.SIGINT
+        for window, signums in (("entry", (term,)), ("entry", (hup,)), ("entry", (interrupt,)),
+                                ("entry", (term, interrupt)), ("entry", (interrupt, term)), ("entry", (term, term)),
+                                ("killed", (term,)), ("killed", (interrupt, term)),
+                                ("killed", (term, hup, interrupt)),
+                                ("start", (term,)), ("start", (interrupt, term)),
+                                ("closing", (term, interrupt)), ("closing", (interrupt, term))):
+            with self.subTest(window=window, signums=signums), tempfile.TemporaryDirectory() as directory:
+                exe = Path(directory) / "stopped"
+                exe.write_text(STOPPED)
+                exe.chmod(0o755)
+                probe = subprocess.run(
+                    [sys.executable, "-c", TEARDOWN_PROBE, str(Path(sm.__file__).parent), str(exe), window,
+                     *(str(int(signum)) for signum in signums)], capture_output=True, text=True, timeout=30)
+                group = [int(pid) for pid in Path(str(exe) + ".group").read_text().split()]
+                try:
+                    self.assertEqual(gone(group), [], probe.stderr)
+                finally:
+                    for pid in filter(alive, group):
+                        os.kill(pid, signal.SIGKILL)
+                report = json.loads(probe.stdout)
+                self.assertEqual(report, {"unsent": 0, "started": 1 if window == "start" else 2, "unreaped": [],
+                                          "open": 0, "restored": True}, probe.stderr)
+                # Python ends itself with SIGINT for a KeyboardInterrupt.
+                self.assertEqual(probe.returncode, -interrupt if signums[0] == interrupt else 128 + signums[0],
+                                 probe.stderr)
+
+    def test_a_signal_at_any_harness_line_leaves_no_child(self):
+        # Send the signal at the first harness line that a session's life runs,
+        # then at the second, and so on until one life has no such line. Stop at
+        # the first failure, which can leave handlers that would fail the rest.
+        late = []
+        watched = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+        saved = {sig: signal.getsignal(sig) for sig in watched}
+        signal.signal(signal.SIGTERM, lambda signum, _frame: late.append(signum))
+        before = {sig: signal.getsignal(sig) for sig in watched}
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        popen, tracer = subprocess.Popen, sys.gettrace()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                exe = Path(directory) / "reader"
+                exe.write_text("#!/bin/sh\nread line\n")
+                exe.chmod(0o755)
+                for failing in (False, True):
+                    line, sent = 0, True
+                    while sent:
+                        line += 1
+                        sent = self.signal_at(line, failing, exe, popen, late, before, mask)
+                    self.assertGreater(line, 30)
+        finally:
+            sys.settrace(tracer)
+            for sig, handler in saved.items():
+                signal.signal(sig, handler)
+
+    def signal_at(self, line, failing, exe, popen, late, before, mask):
+        """Whether a session's life ran {line} harness lines; if so, SIGTERM came
+        at the last one. A {failing} life can't start its sentinel."""
+        processes, lines, where = [], 0, None
+        late.clear()
+
+        def start(*args, **kwargs):
+            if failing and processes:
+                raise RuntimeError("no sentinel")
+            processes.append(popen(*args, **kwargs))
+            return processes[-1]
+
+        def trace(frame, event, _arg):
+            nonlocal lines, where
+            if frame.f_code.co_filename != sm.__file__:
+                return None
+            if event == "line":
+                lines += 1
+                if lines == line:
+                    where = "%s:%d" % (frame.f_code.co_name, frame.f_lineno)
+                    os.kill(os.getpid(), signal.SIGTERM)
+            return trace
+
+        status = None
+        try:
+            with mock.patch.object(sm.subprocess, "Popen", start):
+                try:
+                    with sm.cancellation():
+                        sys.settrace(trace)
+                        now = time.monotonic()
+                        session = sm.MutationSession(exe, sm.Deadlines(now + 5, now + 5, LIMITS), VALIDATOR)
+                        try:
+                            session.state()
+                        finally:
+                            session.close()
+                except SystemExit as stop:
+                    status = stop.code
+                except KeyboardInterrupt:
+                    status = "KeyboardInterrupt"
+                except RuntimeError:
+                    self.assertTrue(failing)
+                finally:
+                    sys.settrace(None)
+            for process in processes:
+                self.assertIsNotNone(process.returncode, where)
+                for stream in (process.stdin, process.stdout):
+                    self.assertTrue(stream is None or stream.closed, where)
+            # Once the handlers are restored, the signal is the caller's.
+            self.assertEqual((status, late), (None, [signal.SIGTERM] if where else []) if late or not where
+                             else (128 + signal.SIGTERM, []), where)
+            self.assertEqual({sig: signal.getsignal(sig) for sig in before}, before, where)
+            self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, []), mask, where)
+        finally:
+            for process in processes:
+                process.kill()
+                process.wait()
+        return where is not None
+
+    def test_a_refused_group_kill_still_ends_both(self):
+        # macOS can refuse a group's signal with EPERM while the group exits.
+        with tempfile.TemporaryDirectory() as directory:
+            exe = Path(directory) / "stopped"
+            exe.write_text("#!/bin/sh\nkill -STOP $$\n")
+            exe.chmod(0o755)
+            now = time.monotonic()
+            session = sm.MutationSession(exe, sm.Deadlines(now, now, LIMITS), VALIDATOR)
+            os.waitpid(session.proc.pid, os.WUNTRACED)
+            with mock.patch.object(sm.os, "killpg", side_effect=PermissionError):
+                session.close()
+            self.assertEqual((session.proc.returncode, session.sentinel.returncode),
+                             (-signal.SIGKILL, -signal.SIGKILL))
 
     def test_request_deadline(self):
         result, transcript, elapsed = self.run_fake("hang", sm.resolve_limits(self.SHORT))

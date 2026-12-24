@@ -378,12 +378,18 @@ its workers share, and a sentinel `cat` that the harness starts joins it; as
 long as the sentinel is unreaped, the group's ID can't be reused, even after
 the server is reaped. Cleanup always kills that group by its ID and then reaps
 the server and the sentinel, so a stopped or hung server, or one whose output
-ended, leaves no worker or child behind. This needs no `os.waitid`, which
-macOS Python lacks before 3.13. Nothing is killed by name.
+ended, leaves no worker or child behind. If macOS refuses the group kill with
+`EPERM`, which it can while a group exits, cleanup kills the server and the
+sentinel individually. This needs no `os.waitid`, which macOS Python lacks
+before 3.13. Nothing is killed by name.
 
-Both the runner and helper-test entrypoints run cleanup on SIGTERM or SIGHUP
-and exit with 128 plus the first signal's number; repeated SIGTERM or SIGHUP
-cannot interrupt cleanup. SIGINT keeps Python's `KeyboardInterrupt` behavior.
+Both the runner and helper-test entrypoints run cleanup on SIGTERM, SIGHUP, or
+SIGINT. They exit with 128 plus the first signal's number, or for SIGINT with
+Python's `KeyboardInterrupt`; a SIGINT that was ignored at the start, as in a
+shell's background job, stays ignored. Only the first signal interrupts a case,
+and none interrupts the end of a server's group: one that arrives then takes
+effect once the server and the sentinel are reaped. If the first signal arrives
+just before that cleanup and skips it, `cancellation` runs it before the exit.
 
 ### Oracles
 
