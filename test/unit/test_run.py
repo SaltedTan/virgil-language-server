@@ -56,7 +56,6 @@ esac
 """
 ALPHA_PASSES = "printf '##>2 unit tests\\n##+Alpha:one\\n##-ok\\n##+Alpha:two\\n##-ok\\n'"
 BETA_PASSES = "printf '##>1 unit tests\\n##+Beta:one\\n##-ok\\n'"
-SLEEPS = "printf '##>1 unit tests\\n##+{group}:one\\n'; exec sleep 60"
 
 # Runs a script, sending it signals at exact points around the first group it
 # launches, once that group's grandchild has started. MOMENT is "launch", as
@@ -546,30 +545,6 @@ class RunTest(_Fixture):
                     self.assertEqual([], self.logged())
         finally:
             worker.unlink()
-        self.assert_restored()
-
-    def check_termination(self, signum):
-        self.stand_in(beta="printf '##>1 unit tests\\n##+Beta:one\\n'; exec sleep 60")
-        process = subprocess.Popen(self.command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        try:
-            for line in process.stdout:
-                if line.startswith("##+Beta:one"):
-                    break
-            process.send_signal(signum)
-            self.assertEqual(128 + signum, process.wait(timeout=10))
-            # The runner has reaped the group's process, not left it running.
-            sleeper = int(self.logged()[-1][3])
-            try:
-                os.kill(sleeper, 0)
-            except ProcessLookupError:
-                pass
-            else:
-                os.kill(sleeper, signal.SIGKILL)
-                self.fail("the group's process outlived the runner")
-        finally:
-            process.kill()
-            process.stdout.close()
-            process.wait()
         self.assert_restored()
 
     def test_signals_during_cleanup_wait_for_restoration(self):
