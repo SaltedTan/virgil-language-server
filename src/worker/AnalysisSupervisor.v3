@@ -54,6 +54,9 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	private var generation: int;
 	private var starting: bool;
 	private var deadline: int;
+	// Whether the pending analysis's deadline was already restarted because
+	// this process, not the worker, was late.
+	private var extended: bool;
 	private var request: Range<byte>;
 	private var paths: Array<string>;
 	// The byte length of each of the request's sources, which bounds its
@@ -73,6 +76,9 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	// of the files of {selection}, or of every file if it is null.
 	private var occurrences: bool;
 	private var selection: Array<int>;
+
+	// How late a poll must be for its deadline to be restarted (once).
+	private def LATE_MS = 500;
 
 	def busy() -> bool { return pending; }
 
@@ -175,7 +181,16 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	// Called after poll (including a timeout). Returns Pending until completed.
 	def onPoll() -> AnalysisOutcome {
 		if (!pending) return AnalysisOutcome.Pending;
-		if (deadline - System.ticksMs() <= 0) {
+		var now = System.ticksMs();
+		// The caller polls until the deadline, so arriving well after it means
+		// that this process was stopped, suspended, or blocked writing to a
+		// client that didn't read. The worker may have answered long ago, so it
+		// gets its time again, once.
+		if (now - deadline > LATE_MS && !extended) {
+			extended = true;
+			deadline = now + if(starting, limits.startTimeoutMs, limits.timeoutMs);
+		}
+		if (deadline - now <= 0) {
 			if (starting) return discard(AnalysisFailure.UNAVAILABLE, "sent no handshake before the startup deadline");
 			return discard(AnalysisFailure.TIMED_OUT,
 				Strings.format1("exceeded the analysis time limit of %d ms and was killed", limits.timeoutMs));
@@ -264,6 +279,7 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	}
 	private def clearPending() {
 		pending = false;
+		extended = false;
 		temporary = false;
 		queryKinds = 0;
 		queryOnly = false;

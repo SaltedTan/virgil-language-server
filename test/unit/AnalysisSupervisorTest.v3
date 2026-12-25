@@ -13,6 +13,8 @@ def X = [
 	T("AnalysisSupervisor:crash_keeps_snapshot", test_crash_keeps_snapshot),
 	T("AnalysisSupervisor:enum_case_crash", test_enum_case_crash),
 	T("AnalysisSupervisor:hang_times_out", test_hang_times_out),
+	T("AnalysisSupervisor:late_poll", test_late_poll),
+	T("AnalysisSupervisor:late_poll_hang", test_late_poll_hang),
 	T("AnalysisSupervisor:inheritance_cycles", test_inheritance_cycles),
 	T("AnalysisSupervisor:cross_file_inference_cycles", test_cross_file_inference_cycles),
 	T("AnalysisSupervisor:replaces_after_max_analyses", test_replaces_after_max_analyses),
@@ -269,6 +271,47 @@ def test_hang_times_out(t: Tester) {
 	t.assert(completed(t, s.analyze(good, [], null, ALL)) != null, "recovered");
 	t.asserti(2, s.workersStarted);
 	s.close();
+}
+
+// A server that polls long after the deadline, as one that was stopped or
+// blocked does, takes the result that the worker had ready.
+def test_late_poll(t: Tester) {
+	var good = load(t, [SHAPES, MAIN]);
+	if (good == null) return;
+	var limits = AnalysisWorkerLimits.new();
+	limits.timeoutMs = 300;
+	var sl = newSupervisor(limits, WorkerProcesses.defaultPath()), s = sl.0;
+	if (completed(t, s.analyze(good, [], null, ALL)) == null) return s.close();
+	t.assert(AnalysisOutcome.Pending.?(s.begin(good, [], null, ALL, null)), "accepted");
+	HostOs.poll([], 0, 1000);
+	t.assert(completed(t, finish(s)) != null, "the late result is used");
+	t.asserti(1, s.workersStarted);
+	s.close();
+}
+// A worker that hangs gets its time again once, not at every late poll.
+def test_late_poll_hang(t: Tester) {
+	var limits = AnalysisWorkerLimits.new();
+	limits.timeoutMs = 300;
+	var sl = newSupervisor(limits, ExecutableFiles.adjacent("stall/virgil-lsp-worker")), s = sl.0;
+	var good = load(t, [SHAPES, MAIN]);
+	if (good == null || completed(t, s.analyze(good, [], null, ALL)) == null) return s.close();
+	t.assert(AnalysisOutcome.Pending.?(s.begin([AnalysisSource.new("hang.v3", "// workerStallsHere\n")], [], null, ALL, null)), "accepted");
+	HostOs.poll([], 0, 1000);
+	t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "its time starts again");
+	t.assert(s.pollTimeout() > 0 && s.pollTimeout() <= 300, "for the same limit");
+	HostOs.poll([], 0, 1000);
+	assertFailed(t, AnalysisFailure.TIMED_OUT, s.onPoll());
+	t.assertz(false, s.busy());
+	s.close();
+}
+// Polls until the pending analysis completes.
+def finish(s: AnalysisSupervisor) -> AnalysisOutcome {
+	var fds = Array<int>.new(4), outcome = s.onPoll();
+	while (AnalysisOutcome.Pending.?(outcome)) {
+		HostOs.poll(fds, s.pollFds(fds, 0), s.pollTimeout());
+		outcome = s.onPoll();
+	}
+	return outcome;
 }
 
 def test_replaces_after_max_analyses(t: Tester) {
