@@ -24,8 +24,9 @@ with two Aeneas-sized analysis snapshots retained; now the document gets one
 Information note saying it was not checked for syntax errors (#449).
 Each case is followed by a small document's outline, a ping, shutdown, and
 exit with status 0. The pressure case copies the pinned Aeneas sources, as
-evicted_snapshot.py does, checks that both projects' analyses completed and
-are retained before it opens the dense text, and takes about 15 seconds.
+evicted_snapshot.py does, and checks that both projects' analyses completed
+and are retained before it opens the dense text. It waits for answers that need
+those analyses, not for a quiet period, which a slow analysis can outlast.
 """
 import json
 import shutil
@@ -211,18 +212,25 @@ def run_pressure(exe):
         for path, _ in opened:
             s.send('textDocument/didOpen', {'textDocument': {
                 'uri': path.as_uri(), 'languageId': 'virgil', 'version': 1, 'text': path.read_text()}}, request=False)
-        ev.settle(s)
-        # Hover answers from the project's retained snapshot, and at once with
-        # null after a failed analysis. Nothing is analyzed once the analyses
-        # have settled, so neither snapshot is evicted before the dense text.
-        for path, needle in opened:
+        def ask(method, path, needle, **context):
             text = path.read_text()
             at = text.index(needle) + len(needle) - 2
-            line = text.count('\n', 0, at)
-            hover = s.result(s.send('textDocument/hover', {'textDocument': {'uri': path.as_uri()}, 'position': {
-                'line': line, 'character': at - text.rfind('\n', 0, at) - 1}}), 60)
-            assert hover is not None, 'no retained analysis of %s: the pressure is missing' % path.name
-        assert ev.generation(s) == ev.settle(s), 'an analysis ran after the hovers'
+            return s.result(s.send(method, {'textDocument': {'uri': path.as_uri()}, 'position': {
+                'line': text.count('\n', 0, at), 'character': at - text.rfind('\n', 0, at) - 1}, **context}), 180)
+
+        # References need a complete analysis of the newest documents and wait
+        # for it. Once both projects have answered, no analysis waits or runs,
+        # and none is due, since only a partial snapshot gets an idle one.
+        for path, needle in opened:
+            assert ask('textDocument/references', path, needle, context={'includeDeclaration': True}), \
+                'no references in %s' % path.name
+        # Hover answers from the project's retained snapshot. If that was
+        # evicted, it waits for a new analysis, which moves the generation.
+        analyzed = ev.generation(s)
+        for path, needle in opened:
+            assert ask('textDocument/hover', path, needle) is not None, \
+                'no retained analysis of %s: the pressure is missing' % path.name
+        assert ev.generation(s) == analyzed, 'a hover needed an analysis: the pressure is missing'
         uris = [p.as_uri() for p, _ in opened] + [DENSE_URI, SMALL_URI]
         size = 1024 * 1024 - 4 * 256 - sum(len(p.read_text()) for p, _ in opened) - len(SMALL) \
             - sum(len(u) for u in uris) - 4 * len('virgil')
