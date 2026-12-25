@@ -47,11 +47,16 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	def replaceLatest(old: AnalysisSnapshot, merged: AnalysisSnapshot) {
 		if (snapshot == old) snapshot = merged;
 	}
+	// {s}, a completed analysis's result, stands for another analysis of the
+	// same sources, so it is the latest, as that one's would be.
+	def reused(s: AnalysisSnapshot) {
+		snapshot = s;
+	}
 	def var workersStarted: int;
 	private var worker: WorkerProcess;
 	private var heapBytes: long;
 	private var nextId = 1;
-	private var generation: int;
+	def var generation: int;	// completed analyses, temporary ones too
 	private var starting: bool;
 	private var deadline: int;
 	private var request: Range<byte>;

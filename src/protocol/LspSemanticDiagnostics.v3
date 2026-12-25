@@ -26,6 +26,21 @@ class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAn
 	var reference: LspCheckedProgram;
 	var checkedPaths: OrderedStringMap<bool>;
 }
+// What an automatic analysis was given, each source's version, and its length
+// and hash, and the diagnostics it gave, whose count and size are bounded, so
+// admission doesn't count them.
+class LspAnalyzedSources(versions: Array<AnalysisDocumentVersion>, stamps: Array<(int, u64)>, result: AnalysisSnapshot) {
+	// Whether the context owned each source when the result was last
+	// published, or null if it wasn't.
+	var owned: Array<bool>;
+}
+// Whether a scheduled analysis whose sources are the bytes of the context's
+// last one uses that result (LspSemanticDiagnostics.reuse). A build can turn
+// it off (Makefile, REUSE), and a test.
+component LspResultReuse {
+	def DEFAULT = true;
+	var enabled = DEFAULT;
+}
 // The complete snapshot that a partial snapshot may be merged into, and the
 // files whose bytes differ between them, with their outlines in each
 // (docs/decisions/0022-merge-partial-results.md).
@@ -490,13 +505,21 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				next.unmerged = true;
 			}
 			// This analysis recovers from any eviction, or fails to.
+			var evicted = ctx.evicted && next.listener == null;
 			ctx.evicted = false;
+			wasEvicted = evicted;
+			reused = false;
 			var failure = start(ctx, next.complete, next.unmerged);
+			wasEvicted = false;
 			if (running != null) {
 				running.listener = next.listener;
 			} else {
 				if (next.listener != null) next.listener.failure = failure;
 				finished(next.listener);
+				// A request that arrived meanwhile can make its context's
+				// check the next, before those of the other due contexts,
+				// which the next poll goes on with (pollTimeout).
+				if (reused && jobs.length == 0) return;
 			}
 		}
 	}
@@ -575,6 +598,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			var reason = inputs.substitute(store, ctx, projects.parseableText, parser);
 			if (reason != null) return failed(ctx, reason, completion);
 		}
+		reused = reuse(ctx, keys, inputs, complete);
+		if (reused) return null;
 		// Its snapshot keeps the bytes sent for its open documents.
 		if (AnalysisSnapshotMerge.enabled) inputs.reserveSentTexts();
 		var reservation = long.view(AnalysisWire.MAX_RESULT_ALLOCATION) + inputs.snapshotBytes;
@@ -606,6 +631,77 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			}
 		}
 		return null;
+	}
+	// Whether the result of an analysis of {inputs} is already known, because
+	// the context's last completed one was given the same bytes: a save, or
+	// the open or close of a file whose text is the disk's, changes none. Then
+	// the snapshot describes {inputs} too: it is stamped with them and
+	// published again. It must have the occurrences that the analysis would
+	// collect. If admission freed the snapshot, its diagnostics are published
+	// again without it, unless this context owns an open document that it
+	// didn't, or that wasn't open, when they last were, and a request that needs
+	// the snapshot demands it as before.
+	private def reuse(ctx: ProjectContext, keys: Array<string>, inputs: LspAnalysisInputs, complete: bool) -> bool {
+		var last = ctx.analyzed, now = inputs.versions, s = ctx.snapshot;
+		if (!LspResultReuse.enabled || last == null || last.versions.length != now.length) return false;
+		if (complete && (s == null || !s.complete)) return false;
+		if (if(s == null, !wasEvicted, s.documentVersions != last.versions)) return false;
+		var opened = false;
+		for (i < now.length) {
+			var old = last.versions[i], v = now[i];
+			// A substituted text isn't its document's.
+			if (!Strings.equal(old.uri, v.uri) || old.substitution != null || v.substitution != null) return false;
+			if (v.identity != null && v.identity == old.identity) continue;
+			if (v.identity != null && old.identity == null) opened = true;
+			var p = sourceStamp(inputs, i);
+			if (p.0 != last.stamps[i].0 || p.1 != last.stamps[i].1) return false;
+		}
+		if (opened && s != null && !s.complete) return false;
+		if (s == null) {
+			// Without a snapshot, nothing asks the client to refresh a
+			// document that it now takes from this context.
+			var owners = projects.sourceOwners(ctx, ProjectLookupInstant.new());
+			for (i < now.length) {
+				if (now[i].identity == null || owners[i] != ctx) continue;
+				if (last.versions[i].identity == null || last.owned == null || !last.owned[i]) return false;
+			}
+		}
+		projects.used(ctx);
+		if (BenchProbe.enabled) BenchProbe.server(0, "reused_result", if(s != null, 1, 2));
+		// What a completed analysis leaves, except what the bytes decide.
+		if (s != null) {
+			s.restamp(now, sentTexts(inputs));
+			supervisor.reused(s);
+			inputs.cacheCompleted(ctx, projects.parseableText, s);
+			if (!s.complete) awaitIdle(ctx);
+		} else {
+			ctx.evicted = true;
+			last.result.restamp(now, null);
+		}
+		ctx.analyzed = LspAnalyzedSources.new(now, last.stamps, last.result);
+		failureReported = false;
+		publish(LspSemanticRun.new(ctx, keys, inputs, complete, false), if(s != null, s, last.result));
+		return true;
+	}
+	// The partial snapshot of {ctx} can start one idle completion.
+	private def awaitIdle(ctx: ProjectContext) {
+		if (idleCompletionMs <= 0 || !ctx.config.current) return;
+		pruneIdle(ctx);
+		idle.put(ctx);
+	}
+	// Whether the context being started had its snapshot freed by admission,
+	// and no request waits for the analysis.
+	private var wasEvicted: bool;
+	// Whether the last call of start used the context's last result.
+	private var reused: bool;
+	private def analyzedSources(inputs: LspAnalysisInputs, result: AnalysisSnapshot) -> LspAnalyzedSources {
+		var stamps = Array<(int, u64)>.new(inputs.versions.length);
+		for (i < stamps.length) stamps[i] = sourceStamp(inputs, i);
+		return LspAnalyzedSources.new(inputs.versions, stamps, result.diagnosticsOnly());
+	}
+	private def sourceStamp(inputs: LspAnalysisInputs, i: int) -> (int, u64) {
+		var v = inputs.versions[i];
+		return stamp(if(v.identity != null, inputs.sources[i].input), v);
 	}
 	// The program whose diagnostics can stand for the closed files' in a
 	// partial analysis of {inputs}, so that it checks only the open files'
@@ -885,12 +981,16 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 					}
 				}
 				ctx.snapshot = snapshot;
+				if (LspResultReuse.enabled) {
+					// A result that may depend on the bodies it skipped is
+					// checked again (ProjectContext.orderDependent), and one with
+					// a substituted text can't be used and would retain it.
+					var reusable = !snapshot.degraded() && (run.reference == null || !ctx.orderDependent);
+					ctx.analyzed = if(reusable, analyzedSources(run.inputs, snapshot));
+				}
 				recordChecked(run, snapshot);
 				// Each partial snapshot can start one idle completion.
-				if (idleCompletionMs > 0 && ctx.config.current && !snapshot.complete) {
-					pruneIdle(ctx);
-					idle.put(ctx);
-				}
+				if (!snapshot.complete) awaitIdle(ctx);
 				if (BenchProbe.enabled) {
 					BenchProbe.server(snapshot.generation, "snapshot_bytes", snapshot.retainedBytes);
 					BenchProbe.server(snapshot.generation, "snapshot_complete", if(snapshot.complete, 1, 0));
@@ -1044,7 +1144,13 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			lists.semantic(run.keys[i], ctx, inputs.versions, if(found[i] != null, found[i].extract(), []));
 		}
 		lists.clearOwned(ctx, keep);
-		if (compareOpen != null) compareOpen(ctx, snapshot, owners);
+		if (ctx.analyzed != null && ctx.analyzed.versions == inputs.versions) {
+			var owned = Array<bool>.new(owners.length);
+			for (i < owned.length) owned[i] = owners[i] == ctx;
+			ctx.analyzed.owned = owned;
+		}
+		// The diagnostics of a freed snapshot (reuse) have nothing to compare.
+		if (compareOpen != null && ctx.snapshot == snapshot) compareOpen(ctx, snapshot, owners);
 	}
 	private def discard(ctx: ProjectContext, snapshot: AnalysisSnapshot, why: string) {
 		log(info, Strings.format3("discarded analysis %d of project %s: %s", snapshot.generation, ctx.definition.name, why));

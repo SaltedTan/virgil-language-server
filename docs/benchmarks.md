@@ -622,6 +622,11 @@ worker that fill their heaps before they collect and never return free pages
 ([ADR-0024](decisions/0024-heap-policy.md)), as every measurement here before
 2026-12-25 did.
 
+`REUSE=0`, also for a separate build directory, builds a server that runs every
+scheduled analysis (`LspResultReuse.DEFAULT=false`), where every other build
+uses the last result if no source changed
+([reusing a result](architecture.md#semantic-diagnostics)).
+
 Each sample retains individual `BENCH` records with process role and analysis
 number; each process also retains its whole stderr trace. Time metrics end in
 `_us`; protocol `latency_ms` uses Python's monotonic `perf_counter_ns`. Internal
@@ -642,6 +647,7 @@ phase clocks use the existing `System.ticksUs` wall clock. Interpret phases as:
 | server `merge_skipped` | A merge that didn't happen: 100 times what asked for it, as for `merged`, plus why (`LspMergeRefusal`): 1 no base, 2 a base that admission freed, 3 no partial parsed snapshot, 4 a base that isn't a parsed complete snapshot, 5 no sent texts, 6 another revision or other paths, 7 a changed file closed in either, 8 a changed file that doesn't parse alone, 9 different bytes or names outside the bodies, 10 or 12 the base's or the partial snapshot's error limit, 11 or 13 a diagnostic of either outside the changed bodies, 14 the same inputs with other diagnostics, 15 no room in the budget, 16 the merge's own refusal. |
 | server `admit_base_freed_bytes` | A base that admission freed, before any context's snapshot. |
 | server `body_checks`, `body_checks_us` | Which bodies a partial analysis checks, and the time of deciding it: 0 only the open files', and otherwise every body, because (`LspBodyCheckRefusal`): 1 no earlier analysis that checked every body is recorded, 2 other paths, 3 a closed file changed, 4 a changed file doesn't parse alone, 5 different bytes or names outside the bodies, 6 the recorded analysis has an error outside the bodies, 7 an analysis that skipped bodies reported one, and no edit outside the bodies followed. |
+| server `reused_result` | A scheduled analysis that wasn't run, because its sources were those of the context's last one: 1 with the retained snapshot, 2 with only its diagnostics, after admission freed it. |
 | server `worker_start_us`, `roundtrip_us` | Process start to HELLO, and supervisor admission through result decoding. Startup overlaps request encoding, and roundtrip excludes source capture. |
 | worker `gc_count`, `allocated_bytes` | Collections and allocation from request decoding through result encoding; exclude the explicit collections before and after sending. Allocation is the pinned runtime's cumulative allocated bytes plus current-cycle allocation delta. |
 | server `gc_count`, `allocated_bytes` | Corresponding deltas from supervisor admission through result decoding; exclude capture and later LSP response rendering. |

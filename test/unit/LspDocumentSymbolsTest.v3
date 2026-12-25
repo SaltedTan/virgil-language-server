@@ -21,7 +21,7 @@ def X = [
 	T("LspDocumentSymbols:client_kinds", test_client_kinds),
 	T("LspDocumentSymbols:client_kind_capability", test_symbol_client_kinds),
 	T("LspDocumentSymbols:details_current_snapshot", test_symbol_details),
-	T("LspDocumentSymbols:details_stale_snapshot", test_symbol_details_stale),
+	T("LspDocumentSymbols:details_stale_snapshot", ResultReuse.off(_, test_symbol_details_stale)),
 	T("LspDocumentSymbols:details_substituted_snapshot", test_symbol_details_substituted),
 	T("LspDocumentSymbols:details_outside_project", test_symbol_details_outside_project),
 	T("LspDocumentSymbols:details_byte_bound", test_symbol_details_byte_bound),
