@@ -983,8 +983,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				ctx.snapshot = snapshot;
 				if (LspResultReuse.enabled) {
 					// A result that may depend on the bodies it skipped is
-					// checked again (ProjectContext.orderDependent).
-					ctx.analyzed = if(run.reference == null || !ctx.orderDependent, analyzedSources(run.inputs, snapshot));
+					// checked again (ProjectContext.orderDependent), and one with
+					// a substituted text can't be used and would retain it.
+					var reusable = !snapshot.degraded() && (run.reference == null || !ctx.orderDependent);
+					ctx.analyzed = if(reusable, analyzedSources(run.inputs, snapshot));
 				}
 				recordChecked(run, snapshot);
 				// Each partial snapshot can start one idle completion.

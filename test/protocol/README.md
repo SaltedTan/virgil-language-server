@@ -9,6 +9,9 @@ and the server's stderr on failure.
 - `worker.py`, `coordinates.py`, and `fingerprints.py` hold interactive
   sessions that a byte comparison cannot express, such as replies while the
   analysis worker is busy or paused.
+- `idle_memory.py` checks that a small project's server stays far below its
+  heap's size while typing, that the idle server and worker return their free
+  pages, and that answers are the same afterwards. It runs on Linux only.
 - `client_initialization.py` replays the initialization exchange that real
   editors captured, from `clients/<name>/messages.json`, answers the
   formatting registration that each capture's client gets for declaring

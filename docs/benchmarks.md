@@ -617,6 +617,11 @@ bodies ([ADR-0023](decisions/0023-check-open-bodies-after-body-edits.md)).
 [Checking only the open files' bodies](#checking-only-the-open-files-bodies-2026-12-24)
 has its measurements.
 
+`HEAP_POLICY=0`, also for a separate build directory, builds a server and a
+worker that fill their heaps before they collect and never return free pages
+([ADR-0024](decisions/0024-heap-policy.md)), as every measurement here before
+2026-12-25 did.
+
 `REUSE=0`, also for a separate build directory, builds a server that runs every
 scheduled analysis (`LspResultReuse.DEFAULT=false`), where every other build
 uses the last result if no source changed

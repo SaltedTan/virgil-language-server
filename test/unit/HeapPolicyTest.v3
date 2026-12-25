@@ -1,0 +1,118 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// The heap policy (HeapPolicy, ADR-0024) writes the pinned collector's limits
+// and returns its free pages. A mistake there hands the program memory that
+// isn't zero, or loses live objects, so this checks the program's own data
+// while collections and releases happen at every size of live data.
+def T = UnitShards.register;
+def X = [
+	T("HeapPolicy:keeps_data_and_zeroes", test_keeps_data),
+	T("HeapPolicy:collects_early", test_collects_early),
+	T("HeapPolicy:releasable_after_collection", test_releasable_after_collection),
+	()
+];
+def ROOM = 256L * 1024;
+
+class HeapNode(id: int, left: HeapNode, right: HeapNode, data: Array<int>) { }
+def DEPTH = 5;
+class HeapStress(t: Tester) {
+	var seed = 12345;
+	def live = Array<HeapNode>.new(512);
+	def next(n: int) -> int {
+		seed = seed * 1103515245 + 12345;
+		return ((seed >> 8) & 0x7FFFFF) % n;
+	}
+	// A new array must read as zeros wherever the collector put it.
+	def fresh(length: int) -> Array<int> {
+		var a = Array<int>.new(length);
+		for (i < length) {
+			if (a[i] != 0) {
+				t.fail2("a new array of %d has a nonzero element at %d", length, i);
+				return a;
+			}
+		}
+		return a;
+	}
+	def node(id: int, depth: int) -> HeapNode {
+		var data = fresh(1 + next(400));
+		for (i < data.length) data[i] = id * 31 + i;
+		if (depth == 0) return HeapNode.new(id, null, null, data);
+		return HeapNode.new(id, node(id * 2, depth - 1), node(id * 2 + 1, depth - 1), data);
+	}
+	def check(n: HeapNode, id: int, depth: int) -> bool {
+		if (n == null || n.id != id) return false;
+		for (i < n.data.length) if (n.data[i] != id * 31 + i) return false;
+		if (depth == 0) return n.left == null && n.right == null;
+		return check(n.left, id * 2, depth - 1) && check(n.right, id * 2 + 1, depth - 1);
+	}
+	// Replaces some trees, drops others, and checks all that remain.
+	def round(k: int, slots: int) -> bool {
+		for (i < slots) if (live[i] == null || next(8) == 0) live[i] = node(i + 1, DEPTH);
+		for (i = slots; i < live.length; i++) live[i] = null;
+		// Larger than the room between collections.
+		if (k % 4 == 0) fresh(int.view(ROOM));
+		for (i < live.length) {
+			if (live[i] == null || check(live[i], i + 1, DEPTH)) continue;
+			t.fail2("round %d: tree %d changed", k, i);
+			return false;
+		}
+		return true;
+	}
+}
+def test_keeps_data(t: Tester) {
+	var s = HeapStress.new(t), most = 0L;
+	HostRuntime.manageHeap(ROOM);
+	// Live data grows until the policy leaves the rest of the space to it, and
+	// shrinks to one tree, which leaves garbage past what the next collection
+	// copies. The first cycle never releases, since that would return it.
+	for (k < 60) {
+		var phase = k % 20, slots = if(phase < 10, 1 + phase * 56, 1 + (19 - phase) / 4 * 28);
+		if (!s.round(k, slots)) return;
+		if (k >= 20 && k % 3 == 0) HostRuntime.releaseHeap();
+		if (k % 7 == 0) HostRuntime.forceGC();
+		if (phase == 9) {
+			// At the most live data, fill the space to its end, keeping
+			// some of what lands there.
+			HostRuntime.forceGC();
+			most = HostRuntime.heapUsed();
+			for (i < int.view(HostRuntime.heapBytes() >> 20)) {
+				s.fresh(1 << 18);
+				s.live[i % slots] = s.node(i % slots + 1, DEPTH);
+			}
+			if (!s.round(k, slots)) return;
+		}
+		// Off for the last cycle's growth, and on again.
+		if (k == 39) HostRuntime.manageHeap(0);
+		if (k == 49) HostRuntime.manageHeap(ROOM);
+	}
+	// With less live data, a collection would come before the space's end.
+	var least = HostRuntime.heapBytes() / 2 / (HeapPolicy.FACTOR + 1);
+	if (most < least) t.fail2("%d KB were live, fewer than %d", int.view(most >> 10), int.view(least >> 10));
+}
+// Garbage much smaller than the heap is collected.
+def test_collects_early(t: Tester) {
+	HostRuntime.manageHeap(ROOM);
+	HostRuntime.forceGC();
+	var most = 0L, bound = HeapPolicy.FACTOR * HostRuntime.heapUsed() + ROOM + HostRuntime.heapUsed();
+	for (i < 4000) {
+		Array<byte>.new(4096);
+		var used = HostRuntime.heapUsed();
+		if (used > most) most = used;
+	}
+	if (most > bound) t.fail2("%d KB in use, over the bound of %d KB", int.view(most >> 10), int.view(bound >> 10));
+	HostRuntime.releaseHeap();
+	t.assert(!HostRuntime.allocatedSinceRelease(4096) || !HostRuntime.RELEASES_HEAP, "a release collects first");
+}
+// A collection resets the bytes allocated, but an idle process still has pages
+// to return after one.
+def test_releasable_after_collection(t: Tester) {
+	if (!HeapPolicy.DEFAULT || !HostRuntime.RELEASES_HEAP) return;
+	HostRuntime.manageHeap(ROOM);
+	HostRuntime.releaseHeap();
+	t.assert(!HeapPolicy.releasable(), "nothing to return just after a release");
+	HostRuntime.forceGC();
+	t.assert(HeapPolicy.releasable(), "a collection leaves pages to return");
+	HostRuntime.releaseHeap();
+	t.assert(!HeapPolicy.releasable(), "nothing to return after another release");
+}

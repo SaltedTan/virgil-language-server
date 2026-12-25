@@ -128,14 +128,18 @@ component VirgilLsp {
 		var transport = LspTransport.new(server.handle, server.exited, maxPayload, System.write(STDOUT, _), Log.warn);
 		transport.skipped = server.messageSkipped;
 		server.sendNotification = transport.send;
+		if (HeapPolicy.DEFAULT) HostRuntime.manageHeap(HeapPolicy.MIN_ROOM);
 		var buf = Array<byte>.new(64 * 1024);
 		var fds = Array<int>.new(6);
 		while (transport.failure == null && !server.exited()) {
 			fds[0] = STDIN;
 			fds[1] = HostOs.POLLIN;
 			var count = 1 + supervisor.pollFds(fds, 2);
-			var r = HostOs.poll(fds, count, server.pollTimeout());
+			// With no timer pending, wait a little before returning free pages.
+			var timeout = server.pollTimeout(), idle = timeout < 0 && HeapPolicy.releasable();
+			var r = HostOs.poll(fds, count, if(idle, HeapPolicy.IDLE_MS, timeout));
 			if (r == HostOs.EINTR) continue;
+			if (r == 0 && idle) HostRuntime.releaseHeap();
 			if (r < 0) {
 				Log.error1("poll failed (errno %d)", -r);
 				server.close();
