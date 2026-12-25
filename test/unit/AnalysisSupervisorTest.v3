@@ -13,6 +13,10 @@ def X = [
 	T("AnalysisSupervisor:crash_keeps_snapshot", test_crash_keeps_snapshot),
 	T("AnalysisSupervisor:enum_case_crash", test_enum_case_crash),
 	T("AnalysisSupervisor:hang_times_out", test_hang_times_out),
+	T("AnalysisSupervisor:late_poll", test_late_poll),
+	T("AnalysisSupervisor:late_poll_large", test_late_poll_large),
+	T("AnalysisSupervisor:late_poll_hang", test_late_poll_hang),
+	T("AnalysisSupervisor:late_poll_alarm", test_late_poll_alarm),
 	T("AnalysisSupervisor:inheritance_cycles", test_inheritance_cycles),
 	T("AnalysisSupervisor:cross_file_inference_cycles", test_cross_file_inference_cycles),
 	T("AnalysisSupervisor:replaces_after_max_analyses", test_replaces_after_max_analyses),
@@ -269,6 +273,98 @@ def test_hang_times_out(t: Tester) {
 	t.assert(completed(t, s.analyze(good, [], null, ALL)) != null, "recovered");
 	t.asserti(2, s.workersStarted);
 	s.close();
+}
+
+// A server that polls long after the deadline, as one that was stopped or
+// blocked does, takes the result that the worker had ready.
+def test_late_poll(t: Tester) {
+	var good = load(t, [SHAPES, MAIN]);
+	if (good == null) return;
+	var limits = AnalysisWorkerLimits.new();
+	limits.timeoutMs = 300;
+	var sl = newSupervisor(limits, WorkerProcesses.defaultPath()), s = sl.0;
+	if (completed(t, s.analyze(good, [], null, ALL)) == null) return s.close();
+	for (late in [400, 1000]) {
+		t.assert(AnalysisOutcome.Pending.?(s.begin(good, [], null, ALL, null)), "accepted");
+		var outcome = s.onPoll();
+		if (AnalysisOutcome.Pending.?(outcome)) {
+			HostOs.poll([], 0, late);
+			outcome = finish(s);
+		}
+		t.assert(completed(t, outcome) != null, "the late result is used");
+	}
+	t.asserti(1, s.workersStarted);
+	s.close();
+}
+// A result larger than a pipe holds is only partly ready at a poll that is
+// just late, since the worker waits to write the rest. It is used too. The
+// names alone take more than 128 KB, twice what a pipe holds.
+def test_late_poll_large(t: Tester) {
+	var text = StringBuilder.new();
+	for (i < 4000) text.put1("def aFunctionWhoseNameFillsTheResult%d() { }\n", i);
+	var large = [AnalysisSource.new("large.v3", text.toString())];
+	var limits = AnalysisWorkerLimits.new();
+	var sl = newSupervisor(limits, WorkerProcesses.defaultPath()), s = sl.0;
+	if (completed(t, s.analyze(large, [], null, ALL)) == null) return s.close();
+	limits.timeoutMs = 2000;
+	t.assert(AnalysisOutcome.Pending.?(s.begin(large, [], null, ALL, null)), "accepted");
+	// The request is larger than a pipe holds too.
+	var fds = Array<int>.new(4);
+	var outcome: AnalysisOutcome = AnalysisOutcome.Pending;
+	while (s.pollFds(fds, 0) == 2) {
+		HostOs.poll(fds, 2, s.pollTimeout());
+		outcome = s.onPoll();
+	}
+	if (AnalysisOutcome.Pending.?(outcome)) {
+		HostOs.poll([], 0, 2100);
+		outcome = finish(s);
+	}
+	t.assert(completed(t, outcome) != null, "the late result is used");
+	t.asserti(1, s.workersStarted);
+	s.close();
+}
+// A worker that hangs gets its time again once, not at every late poll.
+def test_late_poll_hang(t: Tester) {
+	var limits = AnalysisWorkerLimits.new();
+	var sl = newSupervisor(limits, ExecutableFiles.adjacent("stall/virgil-lsp-worker")), s = sl.0;
+	var good = load(t, [SHAPES, MAIN]);
+	if (good == null || completed(t, s.analyze(good, [], null, ALL)) == null) return s.close();
+	limits.timeoutMs = 1500;
+	t.assert(AnalysisOutcome.Pending.?(s.begin([AnalysisSource.new("hang.v3", "// workerStallsHere\n")], [], null, ALL, null)), "accepted");
+	t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "sent");
+	limits.timeoutMs = 100;
+	HostOs.poll([], 0, 2200);
+	t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "its time starts again");
+	t.assert(s.pollTimeout() > 0 && s.pollTimeout() <= 100, "for the current limit");
+	HostOs.poll([], 0, 800);
+	assertFailed(t, AnalysisFailure.TIMED_OUT, s.onPoll());
+	t.assert(contains(sl.1.warnings, "and was killed; it ended with signal 9"), "killed, not ended by its alarm");
+	t.assertz(false, s.busy());
+	s.close();
+}
+// A server so late that the hung worker's own alarm ended it, at twice the
+// limit plus a second, reports a timeout, not a crash.
+def test_late_poll_alarm(t: Tester) {
+	var limits = AnalysisWorkerLimits.new();
+	limits.timeoutMs = 300;
+	var sl = newSupervisor(limits, ExecutableFiles.adjacent("stall/virgil-lsp-worker")), s = sl.0;
+	var good = load(t, [SHAPES, MAIN]);
+	if (good == null || completed(t, s.analyze(good, [], null, ALL)) == null) return s.close();
+	t.assert(AnalysisOutcome.Pending.?(s.begin([AnalysisSource.new("hang.v3", "// workerStallsHere\n")], [], null, ALL, null)), "accepted");
+	t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "sent");
+	HostOs.poll([], 0, 2500);
+	assertFailed(t, AnalysisFailure.TIMED_OUT, finish(s));
+	t.assert(contains(sl.1.warnings, "exceeded the analysis time limit of 300 ms; it ended with signal 14"), "timeout logged");
+	s.close();
+}
+// Polls until the pending analysis completes.
+def finish(s: AnalysisSupervisor) -> AnalysisOutcome {
+	var fds = Array<int>.new(4), outcome = s.onPoll();
+	while (s.busy()) {
+		HostOs.poll(fds, s.pollFds(fds, 0), s.pollTimeout());
+		outcome = s.onPoll();
+	}
+	return outcome;
 }
 
 def test_replaces_after_max_analyses(t: Tester) {

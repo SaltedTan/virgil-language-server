@@ -590,9 +590,9 @@ def test_cancel(t: Tester) {
 // An analysis past the time limit leaves the keywords alone, marked
 // incomplete: a later request may get an answer.
 def test_time_limit(t: Tester) {
-	var s = session(t);
+	var s = sessionOn(ExecutableFiles.adjacent("stall/virgil-lsp-worker"), t);
 	s.limits.timeoutMs = 0;
-	var id = request(t, s, inScale("\t\tfa$"));
+	var id = request(t, s, inScale("\t\t// workerStallsHere\n\t\tfa$"));
 	s.settle();
 	t.assert(keywordsOnly(t, s, id, true), "an incomplete reply after a timeout");
 	t.asserti(1, s.count(id));

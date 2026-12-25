@@ -1264,19 +1264,20 @@ def test_closed_file_changed_while_checked(t: Tester) {
 // A snapshot that is stale with no analysis pending, after a failed
 // analysis, is refused at once, as prepareRename refuses it.
 def test_stale_snapshot(t: Tester) {
-	var s = kindsSession(t);
+	var s = kindsSessionOn(ExecutableFiles.adjacent("stall/virgil-lsp-worker"), t);
 	s.limits.timeoutMs = 0;
-	s.change("Open.v3", 2, Arrays.concat(OPEN, "\n"));
+	s.change("Open.v3", 2, Arrays.concat(OPEN, "// workerStallsHere\n"));
 	s.settle();
 	s.limits.timeoutMs = AnalysisWorkerLimits.new().timeoutMs;
 	s.refused(t, "Kinds.v3", "var area", 4, "surface", "the project's analysis is stale; it does not describe the current sources");
 	s.server.close();
 }
-// A preflight that the worker does not finish in time refuses the rename.
+// A preflight that the worker does not finish in time refuses the rename. The
+// new name makes the worker stall.
 def test_preflight_time_limit(t: Tester) {
-	var s = kindsSession(t);
+	var s = kindsSessionOn(ExecutableFiles.adjacent("stall/virgil-lsp-worker"), t);
 	s.limits.timeoutMs = 0;
-	var p = at(KINDS, "var area", 4), id = s.rename(t, "Kinds.v3", p.line, p.character, "surface");
+	var p = at(KINDS, "var area", 4), id = s.rename(t, "Kinds.v3", p.line, p.character, "workerStallsHere");
 	s.settle();
 	var r = s.reply(id);
 	t.assert(r != null && r.has("error"), "the rename was refused");
