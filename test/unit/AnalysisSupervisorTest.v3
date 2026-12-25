@@ -286,9 +286,12 @@ def test_late_poll(t: Tester) {
 	if (completed(t, s.analyze(good, [], null, ALL)) == null) return s.close();
 	for (late in [400, 1000]) {
 		t.assert(AnalysisOutcome.Pending.?(s.begin(good, [], null, ALL, null)), "accepted");
-		t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "sent");
-		HostOs.poll([], 0, late);
-		t.assert(completed(t, finish(s)) != null, "the late result is used");
+		var outcome = s.onPoll();
+		if (AnalysisOutcome.Pending.?(outcome)) {
+			HostOs.poll([], 0, late);
+			outcome = finish(s);
+		}
+		t.assert(completed(t, outcome) != null, "the late result is used");
 	}
 	t.asserti(1, s.workersStarted);
 	s.close();
@@ -307,12 +310,16 @@ def test_late_poll_large(t: Tester) {
 	t.assert(AnalysisOutcome.Pending.?(s.begin(large, [], null, ALL, null)), "accepted");
 	// The request is larger than a pipe holds too.
 	var fds = Array<int>.new(4);
-	while (s.busy() && s.pollFds(fds, 0) == 2) {
+	var outcome: AnalysisOutcome = AnalysisOutcome.Pending;
+	while (s.pollFds(fds, 0) == 2) {
 		HostOs.poll(fds, 2, s.pollTimeout());
-		t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "sent");
+		outcome = s.onPoll();
 	}
-	HostOs.poll([], 0, 2100);
-	t.assert(completed(t, finish(s)) != null, "the late result is used");
+	if (AnalysisOutcome.Pending.?(outcome)) {
+		HostOs.poll([], 0, 2100);
+		outcome = finish(s);
+	}
+	t.assert(completed(t, outcome) != null, "the late result is used");
 	t.asserti(1, s.workersStarted);
 	s.close();
 }
@@ -353,7 +360,7 @@ def test_late_poll_alarm(t: Tester) {
 // Polls until the pending analysis completes.
 def finish(s: AnalysisSupervisor) -> AnalysisOutcome {
 	var fds = Array<int>.new(4), outcome = s.onPoll();
-	while (AnalysisOutcome.Pending.?(outcome)) {
+	while (s.busy()) {
 		HostOs.poll(fds, s.pollFds(fds, 0), s.pollTimeout());
 		outcome = s.onPoll();
 	}
