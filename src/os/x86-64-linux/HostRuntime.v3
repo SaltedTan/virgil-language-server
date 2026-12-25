@@ -41,12 +41,13 @@ component HostRuntime {
 	def forceGC() {
 		RiGc.forceGC();
 	}
-	// Whether manageHeap and releaseHeap do anything on this target.
-	def MANAGES_HEAP = true;
+	// Whether releaseHeap does anything on this target.
 	def RELEASES_HEAP = true;
 	// The least that may be allocated between collections, or 0 for the whole
 	// semispace; see manageHeap.
 	private var minRoom: long;
+	// Whether a collection ran since the last releaseHeap.
+	private var collectedSinceRelease: bool;
 	// From here on a collection runs after HeapPolicy.FACTOR times the live
 	// bytes are allocated, or after {room} bytes if that is more; if {room} is
 	// 0, only when the semispace is full, as without this.
@@ -70,9 +71,11 @@ component HostRuntime {
 	def releaseHeap() {
 		RiGc.forceGC();
 		trim(0);
+		collectedSinceRelease = false;
 	}
 	// Runs at the end of each collection and must not allocate.
 	private def collected() {
+		collectedSinceRelease = true;
 		var room = limitHeap();
 		if (minRoom > 0) trim(room);
 	}
@@ -87,9 +90,10 @@ component HostRuntime {
 		CiRuntime.heapEndLoc.store(cur + room);
 		return room;
 	}
-	// The bytes allocated since the last collection.
-	def allocatedSinceGC() -> long {
-		return Semispace.fromSpaceAllocated();
+	// Whether at least {bytes} bytes were allocated, or a collection ran, since
+	// the last releaseHeap.
+	def allocatedSinceRelease(bytes: long) -> bool {
+		return collectedSinceRelease || Semispace.fromSpaceAllocated() >= bytes;
 	}
 	// Returns the free pages of both spaces to the system, except the {keep}
 	// bytes that the program allocates next, and as much of the other space as

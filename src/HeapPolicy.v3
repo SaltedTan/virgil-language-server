@@ -13,12 +13,13 @@ component HeapPolicy {
 	def MIN_ROOM = 4L * 1024 * 1024;
 	def FACTOR = 4;
 	// A process with nothing to do for IDLE_MS returns its free pages, if it
-	// allocated at least IDLE_BYTES since it last did.
+	// allocated at least IDLE_BYTES since it last did. A collection since then
+	// counts too, whatever was allocated after it.
 	def IDLE_MS = 2000;
 	def IDLE_BYTES = 1024L * 1024;
 
 	// Whether an idle process has pages worth returning.
 	def releasable() -> bool {
-		return DEFAULT && HostRuntime.RELEASES_HEAP && HostRuntime.allocatedSinceGC() >= IDLE_BYTES;
+		return DEFAULT && HostRuntime.RELEASES_HEAP && HostRuntime.allocatedSinceRelease(IDLE_BYTES);
 	}
 }

@@ -9,6 +9,7 @@ def T = UnitShards.register;
 def X = [
 	T("HeapPolicy:keeps_data_and_zeroes", test_keeps_data),
 	T("HeapPolicy:collects_early", test_collects_early),
+	T("HeapPolicy:releasable_after_collection", test_releasable_after_collection),
 	()
 ];
 def ROOM = 256L * 1024;
@@ -87,11 +88,10 @@ def test_keeps_data(t: Tester) {
 	}
 	// With less live data, a collection would come before the space's end.
 	var least = HostRuntime.heapBytes() / 2 / (HeapPolicy.FACTOR + 1);
-	if (HostRuntime.MANAGES_HEAP && most < least) t.fail2("%d KB were live, fewer than %d", int.view(most >> 10), int.view(least >> 10));
+	if (most < least) t.fail2("%d KB were live, fewer than %d", int.view(most >> 10), int.view(least >> 10));
 }
-// Garbage much smaller than the heap is collected, where the target can.
+// Garbage much smaller than the heap is collected.
 def test_collects_early(t: Tester) {
-	if (!HostRuntime.MANAGES_HEAP) return;
 	HostRuntime.manageHeap(ROOM);
 	HostRuntime.forceGC();
 	var most = 0L, bound = HeapPolicy.FACTOR * HostRuntime.heapUsed() + ROOM + HostRuntime.heapUsed();
@@ -102,5 +102,17 @@ def test_collects_early(t: Tester) {
 	}
 	if (most > bound) t.fail2("%d KB in use, over the bound of %d KB", int.view(most >> 10), int.view(bound >> 10));
 	HostRuntime.releaseHeap();
-	t.assert(HostRuntime.allocatedSinceGC() < 4096 || !HostRuntime.RELEASES_HEAP, "a release collects first");
+	t.assert(!HostRuntime.allocatedSinceRelease(4096) || !HostRuntime.RELEASES_HEAP, "a release collects first");
+}
+// A collection resets the bytes allocated, but an idle process still has pages
+// to return after one.
+def test_releasable_after_collection(t: Tester) {
+	if (!HeapPolicy.DEFAULT || !HostRuntime.RELEASES_HEAP) return;
+	HostRuntime.manageHeap(ROOM);
+	HostRuntime.releaseHeap();
+	t.assert(!HeapPolicy.releasable(), "nothing to return just after a release");
+	HostRuntime.forceGC();
+	t.assert(HeapPolicy.releasable(), "a collection leaves pages to return");
+	HostRuntime.releaseHeap();
+	t.assert(!HeapPolicy.releasable(), "nothing to return after another release");
 }

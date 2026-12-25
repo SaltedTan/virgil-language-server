@@ -15,7 +15,7 @@ The runtime has no setting for either behaviour, and `vendor/virgil` is the unmo
 `HeapPolicy` and each target's `HostRuntime` apply this policy:
 
 - The server collects after it has allocated four times its live bytes, but at least 4 MiB. After each collection on Linux, it returns the pages past what the next cycle can use.
-- A server or worker that has had nothing to do for 2 seconds collects and returns all its free pages, on Linux. The server does so only if it allocated at least 1 MiB since the last time, so an idle server then sleeps without a timer.
+- A server or worker that has had nothing to do for 2 seconds collects and returns all its free pages, on Linux. The server does so only if it allocated at least 1 MiB, or collected, since the last time, so an idle server then sleeps without a timer.
 - The worker otherwise collects as before. An analysis of a large project needs most of its heap, and the next one follows soon.
 - On Linux both ask for huge pages for their heaps, which makes the first use of the pages, and their reuse after a release, cheaper.
 
