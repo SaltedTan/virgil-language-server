@@ -12,7 +12,8 @@ def X = [
 	T("LspResultReuse:undo_after_failure", test_undo_after_failure),
 	T("LspResultReuse:evicted", test_evicted),
 	T("LspResultReuse:evicted_stale_stamp", test_evicted_stale_stamp),
-	T("LspResultReuse:evicted_gains_file", test_evicted_gains_file),
+	T("LspResultReuse:evicted_gains_file", test_evicted_gains_file(_, false)),
+	T("LspResultReuse:evicted_gains_open_file", test_evicted_gains_file(_, true)),
 	T("LspResultReuse:idle_after_failure", test_idle_after_failure),
 	T("LspResultReuse:off", ResultReuse.off(_, test_off)),
 	()
@@ -234,15 +235,18 @@ def test_evicted_stale_stamp(t: Tester) {
 
 // A project whose snapshot was freed comes to own a file when a nested
 // project drops it, and publishes that file's errors, which its own sources
-// always had.
-def test_evicted_gains_file(t: Tester) {
+// always had. If the file is open, the project is analyzed, so that the client
+// is asked to refresh what it shows of it.
+def test_evicted_gains_file(t: Tester, open: bool) {
+	var use = "component G { def value() -> int { return missing; } }\n";
 	var source = "component A { }\n", nested = "{\"version\":1,\"projects\":[{\"name\":\"n\",\"sources\":[\"%s\"]}]}";
 	var s = RenameTestSession.new("rename-budget", [
 		(".virgil-lsp.json", "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"Kinds.v3\",\"a/G.v3\"]}]}"),
 		("a/.virgil-lsp.json", Strings.format1(nested, "G.v3")),
 		("b/.virgil-lsp.json", EMPTY), ("c/.virgil-lsp.json", EMPTY),
-		("Kinds.v3", source), ("a/G.v3", "component G { def value() -> int { return missing; } }\n")], true, null, t);
+		("Kinds.v3", source), ("a/G.v3", use)], true, null, t);
 	s.open("Kinds.v3", 1, source);
+	if (open) s.open("a/G.v3", 1, use);
 	s.settle();
 	var ctx = s.server.projects.forDocument(s.uri("Kinds.v3")).active, uri = s.uri("a/G.v3");
 	t.assert(s.server.projects.forDocument(uri).active != ctx, "the nested project owns it");
@@ -253,7 +257,8 @@ def test_evicted_gains_file(t: Tester) {
 	s.reportChanged("a/.virgil-lsp.json");
 	s.settle();
 	t.assert(s.server.projects.forDocument(s.uri("Kinds.v3")).active == ctx, "the outer project is the same");
-	t.assert(ctx.snapshot == null && ctx.evicted, "its result was reused");
+	t.assertz(open, ctx.snapshot != null);
+	t.assertz(!open, ctx.evicted);
 	t.assert(s.server.projects.forDocument(uri).active == ctx, "the outer project owns the file");
 	t.asserti(1, errors(s.notifications, uri));
 	s.server.close();

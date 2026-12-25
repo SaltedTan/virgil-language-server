@@ -29,7 +29,11 @@ class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAn
 // What an automatic analysis was given, each source's version, and its length
 // and hash, and the diagnostics it gave, whose count and size are bounded, so
 // admission doesn't count them.
-class LspAnalyzedSources(versions: Array<AnalysisDocumentVersion>, stamps: Array<(int, u64)>, result: AnalysisSnapshot) { }
+class LspAnalyzedSources(versions: Array<AnalysisDocumentVersion>, stamps: Array<(int, u64)>, result: AnalysisSnapshot) {
+	// Whether the context owned each source when the result was last
+	// published, or null if it wasn't.
+	var owned: Array<bool>;
+}
 // Whether a scheduled analysis whose sources are the bytes of the context's
 // last one uses that result (LspSemanticDiagnostics.reuse). A build can turn
 // it off (Makefile, REUSE), and a test.
@@ -634,8 +638,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// the snapshot describes {inputs} too: it is stamped with them and
 	// published again. It must have the occurrences that the analysis would
 	// collect. If admission freed the snapshot, its diagnostics are published
-	// again without it, unless a document that this context owns opened, and a
-	// request that needs the snapshot demands it as before.
+	// again without it, unless this context owns an open document that it
+	// didn't, or that wasn't open, when they last were, and a request that needs
+	// the snapshot demands it as before.
 	private def reuse(ctx: ProjectContext, keys: Array<string>, inputs: LspAnalysisInputs, complete: bool) -> bool {
 		var last = ctx.analyzed, now = inputs.versions, s = ctx.snapshot;
 		if (!LspResultReuse.enabled || last == null || last.versions.length != now.length) return false;
@@ -652,9 +657,14 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			if (p.0 != last.stamps[i].0 || p.1 != last.stamps[i].1) return false;
 		}
 		if (opened && s != null && !s.complete) return false;
-		if (opened && s == null) {
+		if (s == null) {
+			// Without a snapshot, nothing asks the client to refresh a
+			// document that it now takes from this context.
 			var owners = projects.sourceOwners(ctx, ProjectLookupInstant.new());
-			for (i < now.length) if (owners[i] == ctx && now[i].identity != null && last.versions[i].identity == null) return false;
+			for (i < now.length) {
+				if (now[i].identity == null || owners[i] != ctx) continue;
+				if (last.versions[i].identity == null || last.owned == null || !last.owned[i]) return false;
+			}
 		}
 		projects.used(ctx);
 		if (BenchProbe.enabled) BenchProbe.server(0, "reused_result", if(s != null, 1, 2));
@@ -971,7 +981,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 					}
 				}
 				ctx.snapshot = snapshot;
-				if (LspResultReuse.enabled) ctx.analyzed = analyzedSources(run.inputs, snapshot);
+				if (LspResultReuse.enabled) {
+					// A result that may depend on the bodies it skipped is
+					// checked again (ProjectContext.orderDependent).
+					ctx.analyzed = if(run.reference == null || !ctx.orderDependent, analyzedSources(run.inputs, snapshot));
+				}
 				recordChecked(run, snapshot);
 				// Each partial snapshot can start one idle completion.
 				if (!snapshot.complete) awaitIdle(ctx);
@@ -1128,6 +1142,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			lists.semantic(run.keys[i], ctx, inputs.versions, if(found[i] != null, found[i].extract(), []));
 		}
 		lists.clearOwned(ctx, keep);
+		if (ctx.analyzed != null && ctx.analyzed.versions == inputs.versions) {
+			var owned = Array<bool>.new(owners.length);
+			for (i < owned.length) owned[i] = owners[i] == ctx;
+			ctx.analyzed.owned = owned;
+		}
 		// The diagnostics of a freed snapshot (reuse) have nothing to compare.
 		if (compareOpen != null && ctx.snapshot == snapshot) compareOpen(ctx, snapshot, owners);
 	}
