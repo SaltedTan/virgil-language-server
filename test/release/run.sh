@@ -786,6 +786,9 @@ notes "a build manifest without virgilRevision" 1 - \
     "manifest\.json: lacks required fields: virgilRevision$" \
     write_fixture "$manifest" '{"version": "1.2.3-alpha.4", "tag": null, "target": "x86-64-linux",
     "sourceRevision": "x", "dirty": false}'
+notes "a build manifest with several missing fields" 1 - \
+    "manifest\.json: lacks required fields: target, sourceRevision, dirty, virgilRevision$" \
+    write_fixture "$manifest" '{"version": "1.2.3-alpha.4", "tag": null}'
 notes "a build manifest with dirty as a string" 1 - \
     "manifest\.json: dirty is a string, not a boolean$" \
     write_fixture "$manifest" '{"version": "1.2.3-alpha.4", "tag": null, "target": "x86-64-linux",
@@ -840,6 +843,8 @@ notes "a build manifest with a missing and a wrongly typed field" 1 - \
 notes "a build manifest that isn't UTF-8" 1 - \
     "cannot read .*manifest\.json: 'utf-8' codec can't decode byte 0xff" \
     write_fixture "$manifest" $'\377'
+notes "a build manifest with truncated JSON" 1 - "manifest\.json is not valid JSON: " \
+    write_fixture "$manifest" '{"version": "1.2.3-alpha.4",'
 unreadable_manifest() {
     rm "$manifest" && mkdir "$manifest"
 }

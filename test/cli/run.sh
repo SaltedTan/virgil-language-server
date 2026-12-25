@@ -454,6 +454,9 @@ printf 'class A describes B{ }\nclass B descriptor A{ }\n' > "$F/descriptors-a.o
 printf 'class C describes D { }\nclass D descriptor C{ }\n' > "$F/descriptors-b.orig"
 cp "$F/descriptors-a.orig" "$F/descriptors-a.v3"
 cp "$F/descriptors-b.orig" "$F/descriptors-b.v3"
+for p in descriptors-a.v3 descriptors-b.v3; do
+    expect "format needs a language option to parse $p" 1 "" "ParseError" -- format --check "$F/$p"
+done
 want "$F/descriptors-batch.check" \
     "$F/descriptors-a.v3:1: not formatted" "$F/descriptors-b.v3:2: not formatted"
 expect_bytes "format --check accepts a language option after the files" 1 "$F/descriptors-batch.check" "" -- \

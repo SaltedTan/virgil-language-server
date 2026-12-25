@@ -53,6 +53,7 @@ def repeated(values):
 def unavailable_paths(document):
     consumer = RESULTS.Schema(document)
     accepted = set()
+    unavailable = {}
 
     def walk(node, path, field=False, base=None):
         """base is the schema that node refines in an if, then, or else branch,
@@ -60,13 +61,17 @@ def unavailable_paths(document):
         if base is False:
             return
         if field:
-            refined = node if base is None else {"allOf": [base, node]}
-            probe = RESULTS.Schema({
-                "$schema": document["$schema"],
-                "$defs": document["$defs"],
-                "allOf": [refined],
-            })
-            if not probe.errors({"value": None, "unavailable": "prerequisite failed"}):
+            # References reach the same field by several paths. Test it once.
+            key = id(node), id(base)
+            if key not in unavailable:
+                refined = node if base is None else {"allOf": [base, node]}
+                probe = RESULTS.Schema({
+                    "$schema": document["$schema"],
+                    "$defs": document["$defs"],
+                    "allOf": [refined],
+                })
+                unavailable[key] = not probe.errors({"value": None, "unavailable": "prerequisite failed"})
+            if unavailable[key]:
                 accepted.add(path)
         if not isinstance(node, dict):
             return
@@ -527,6 +532,71 @@ class CoverageTest(unittest.TestCase):
             "facts.didChangeWatchedFilesDynamicRegistration",
         }, unavailable_paths(self.schema),
             "unavailable fields differ from RESULTS.md's list")
+
+    def test_unavailable_provenance_paths_detect_widened_fields(self):
+        expected = unavailable_paths(self.schema)
+        for path, location in (
+                ("provenance.server.version", ("provenance", "properties", "server", "properties", "version")),
+                ("provenance.client.release", ("machine", "properties", "release")),
+                ("provenance.pins[].version", ("provenance", "properties", "pins", "items", "properties", "version")),
+                ("provenance.runtimes.*", ("provenance", "properties", "runtimes", "additionalProperties")),
+                ("observation", ("check", "properties", "observation")),
+                ("issues[]", ("runEnd", "properties", "issues", "items"))):
+            for inline in (False, True):
+                with self.subTest(path=path, inline=inline):
+                    mutant = copy.deepcopy(self.schema)
+                    node = mutant["$defs"]
+                    for part in location[:-1]:
+                        node = node[part]
+                    unavailable = mutant["$defs"]["unavailableProvenance"] if inline else \
+                        {"$ref": "#/$defs/unavailableProvenance"}
+                    node[location[-1]] = {"oneOf": [node[location[-1]], unavailable]}
+                    added = {path}
+                    if location[0] == "machine":
+                        added = {"provenance.client.release", "provenance.host.release"}
+                    self.assertEqual(expected | added, unavailable_paths(mutant))
+
+    def test_unavailable_provenance_paths_descend_into_conditions(self):
+        unavailable = {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/unavailableProvenance"}]}
+        for additional, allowed in ((False, False), (True, True), (None, True),
+                                    ({"type": "integer"}, False), (unavailable, True)):
+            base = copy.deepcopy(self.schema)
+            counts = base["$defs"]["runEnd"]["properties"]["counts"]
+            if additional is None:
+                del counts["additionalProperties"]
+            else:
+                counts["additionalProperties"] = additional
+            expected = unavailable_paths(base)
+            branch = {"properties": {"note": unavailable}}
+            probe = RESULTS.Schema({
+                "$schema": base["$schema"], "$defs": base["$defs"],
+                "allOf": [counts, branch],
+            })
+            value = dict.fromkeys(counts["required"], 0)
+            value["note"] = {"value": None, "unavailable": "prerequisite failed"}
+            self.assertEqual(allowed, not probe.errors(value), additional)
+            for keyword in ("if", "then", "else"):
+                with self.subTest(keyword=keyword, additional=additional):
+                    mutant = copy.deepcopy(base)
+                    end = mutant["$defs"]["runEnd"]
+                    end.setdefault(keyword, {}).setdefault("properties", {})["counts"] = branch
+                    self.assertEqual(expected | ({"counts.note"} if allowed else set()),
+                                     unavailable_paths(mutant))
+
+    def test_unavailable_provenance_paths_preserve_forbidden_children(self):
+        expected = unavailable_paths(self.schema)
+        for keyword in ("if", "then", "else"):
+            for child in ("properties", "additionalProperties", "items"):
+                with self.subTest(keyword=keyword, child=child):
+                    mutant = copy.deepcopy(self.schema)
+                    end = mutant["$defs"]["runEnd"]
+                    nested = {"properties": {"detail": {"$ref": "#/$defs/unavailableProvenance"}}}
+                    field = "issues" if child == "items" else "counts"
+                    if child == "items":
+                        end["properties"][field]["items"] = False
+                    branch = {child: {"note": nested} if child == "properties" else nested}
+                    end.setdefault(keyword, {}).setdefault("properties", {})[field] = branch
+                    self.assertEqual(expected, unavailable_paths(mutant))
 
     def test_suite_provenance_covers_every_suite(self):
         self.assertEqual(sorted(suite["id"] for suite in self.manifest["suites"]),

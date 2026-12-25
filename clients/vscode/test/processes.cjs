@@ -641,7 +641,7 @@ ctypes.CDLL = lambda *args, **kwargs: types.SimpleNamespace(proc_pidinfo=info)
 });
 
 test('the macOS group helper counts PIDs, retries a full buffer, and reports failure', { skip: pythonSkip }, () => {
-  for (const mode of ['grow', 'empty', 'EPERM', 'negative', 'grow-empty', 'grow-EPERM', 'grow-negative']) {
+  for (const mode of ['grow', 'empty', 'EPERM', 'ENOMEM', 'negative', 'grow-empty', 'grow-EPERM', 'grow-ENOMEM', 'grow-negative']) {
     const setup = `
 import ctypes, errno, types
 ctypes.set_errno(errno.EPERM)
