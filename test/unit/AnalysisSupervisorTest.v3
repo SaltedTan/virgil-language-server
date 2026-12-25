@@ -319,17 +319,19 @@ def test_late_poll_large(t: Tester) {
 // A worker that hangs gets its time again once, not at every late poll.
 def test_late_poll_hang(t: Tester) {
 	var limits = AnalysisWorkerLimits.new();
-	limits.timeoutMs = 300;
 	var sl = newSupervisor(limits, ExecutableFiles.adjacent("stall/virgil-lsp-worker")), s = sl.0;
 	var good = load(t, [SHAPES, MAIN]);
 	if (good == null || completed(t, s.analyze(good, [], null, ALL)) == null) return s.close();
+	limits.timeoutMs = 1500;
 	t.assert(AnalysisOutcome.Pending.?(s.begin([AnalysisSource.new("hang.v3", "// workerStallsHere\n")], [], null, ALL, null)), "accepted");
 	t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "sent");
-	HostOs.poll([], 0, 1000);
+	limits.timeoutMs = 100;
+	HostOs.poll([], 0, 2200);
 	t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "its time starts again");
-	t.assert(s.pollTimeout() > 0 && s.pollTimeout() <= 300, "for the same limit");
-	HostOs.poll([], 0, 1000);
+	t.assert(s.pollTimeout() > 0 && s.pollTimeout() <= 100, "for the current limit");
+	HostOs.poll([], 0, 800);
 	assertFailed(t, AnalysisFailure.TIMED_OUT, s.onPoll());
+	t.assert(contains(sl.1.warnings, "and was killed; it ended with signal 9"), "killed, not ended by its alarm");
 	t.assertz(false, s.busy());
 	s.close();
 }
