@@ -27,7 +27,7 @@ To do this, `HostRuntime` writes two variables of the pinned runtime: `CiRuntime
 
 Memory follows the project. In the same three-file session the server holds 9.8 MB while typing and 1.4 MB when idle. With the 208-file Aeneas project, the idle server and worker together went from 371 to 23 MB. While typing in Aeneas, the server still uses 186 to 200 MB, because four times its live 19 to 22 MB is nearly a half.
 
-There are more collections, but shorter ones. Medians of the benchmark's requests stayed within 0.2 ms or improved, and first diagnostics on Aeneas came 15 to 22% sooner thanks to huge pages. A collection can land in a request that had none before. In one run, the cached completion on the 33-file `util` project had a median of 1.25 instead of 0.75 ms, and in another 0.62 instead of 0.80 ms.
+There are more collections, but shorter ones, and one can land in a request that had none before. Most of the benchmark's medians stayed within 0.2 ms or improved, and first diagnostics on Aeneas came 15 to 22% sooner thanks to huge pages. The medians that moved most were completions in the 33-file `util` project, and they moved both ways between runs: uncached ones by 0.3 ms less to 0.5 ms more, of about 4 ms, and cached ones from 0.75 to 1.25 ms in one run and from 0.80 to 0.62 ms in another.
 
 A pin that changes the collector could break the rules without failing to compile, and memory that isn't zero or a lost object would then corrupt the server. So:
 
