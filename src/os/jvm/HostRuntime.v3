@@ -102,6 +102,11 @@ component HostRuntime {
 	def heapBytes() -> long {
 		return memory().0;
 	}
+	// Whether releaseHeap does anything on this target.
+	def RELEASES_HEAP = false;
+	def manageHeap(room: long) { }
+	def releaseHeap() { }
+	def allocatedSinceRelease(bytes: long) -> bool { return false; }
 	// System.gc(), which the JVM may treat as a hint.
 	def forceGC() {
 		System.fileOpen("\x01gc", false);

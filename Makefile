@@ -100,6 +100,10 @@ MERGE ?= 1
 # (LspBodyChecks, ADR-0023), for A/B benchmarks, also for a separate build
 # directory only.
 BODY_CHECKS ?= 1
+# HEAP_POLICY=0 builds a server and worker that fill their heaps before they
+# collect and never return free pages (HeapPolicy, ADR-0024), also for a
+# separate build directory only.
+HEAP_POLICY ?= 1
 comma := ,
 ifeq ($(BENCH),1)
 BENCH_FIELDS = BenchProbe.enabled=true,GcStats.enabled=true
@@ -116,6 +120,9 @@ BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))$(MERGE_FIELDS)
 endif
 ifeq ($(BODY_CHECKS),0)
 BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))LspBodyChecks.DEFAULT=false
+endif
+ifeq ($(HEAP_POLICY),0)
+BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))HeapPolicy.DEFAULT=false
 endif
 ifneq ($(BENCH_FIELDS),)
 BENCH_FLAGS = -redef-field=$(BENCH_FIELDS)
@@ -222,6 +229,7 @@ SUITES = \
 	'python3 test/protocol/test_reply_shapes.py' \
 	'env VIRGIL_LSP_EXE=$(BUILD)/virgil-lsp python3 test/protocol/test_source_mutations.py' \
 	'python3 test/protocol/client_initialization.py $(BUILD)/virgil-lsp' \
+	$(call native_only,'python3 test/protocol/idle_memory.py $(BUILD)/virgil-lsp') \
 	'python3 test/protocol/first_project.py $(BUILD)/virgil-lsp' \
 	'python3 test/protocol/target_analysis.py $(BUILD)/virgil-lsp' \
 	$(call native_only,'python3 test/format/corpus.py $(BUILD)/virgil-lsp') \

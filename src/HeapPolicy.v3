@@ -1,0 +1,25 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// How much of their fixed heaps the server and the worker use (ADR-0024). The
+// runtime's collector fills a whole semispace before it collects and keeps
+// every page it touched, so without this each process grows to its heap's size
+// whatever it holds. HostRuntime applies the policy on each target.
+component HeapPolicy {
+	// HEAP_POLICY=0 builds without it, for A/B benchmarks and to rule it out.
+	def DEFAULT = true;
+	// The server collects after allocating FACTOR times its live bytes, but at
+	// least MIN_ROOM.
+	def MIN_ROOM = 4L * 1024 * 1024;
+	def FACTOR = 4;
+	// A process with nothing to do for IDLE_MS returns its free pages, if it
+	// allocated at least IDLE_BYTES since it last did. A collection since then
+	// counts too, whatever was allocated after it.
+	def IDLE_MS = 2000;
+	def IDLE_BYTES = 1024L * 1024;
+
+	// Whether an idle process has pages worth returning.
+	def releasable() -> bool {
+		return DEFAULT && HostRuntime.RELEASES_HEAP && HostRuntime.allocatedSinceRelease(IDLE_BYTES);
+	}
+}
