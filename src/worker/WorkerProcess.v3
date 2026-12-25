@@ -124,9 +124,9 @@ component WorkerProcesses {
 		return Strings.format1("signal %d", signal);
 	}
 	// Whether {status}, from describeStatus, is that of a worker which its own
-	// alarm ended (HostOs.setAlarm): SIGALRM, or 128 more as an exit status.
+	// alarm ended (HostOs.setAlarm): SIGALRM.
 	def endedByAlarm(status: string) -> bool {
-		return Strings.equal(status, "signal 14") || Strings.equal(status, "exit status 142");
+		return Strings.equal(status, "signal 14");
 	}
 	private def closeAll(fds: Array<int>) {
 		for (fd in fds) {

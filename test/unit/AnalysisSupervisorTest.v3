@@ -14,6 +14,7 @@ def X = [
 	T("AnalysisSupervisor:enum_case_crash", test_enum_case_crash),
 	T("AnalysisSupervisor:hang_times_out", test_hang_times_out),
 	T("AnalysisSupervisor:late_poll", test_late_poll),
+	T("AnalysisSupervisor:late_poll_large", test_late_poll_large),
 	T("AnalysisSupervisor:late_poll_hang", test_late_poll_hang),
 	T("AnalysisSupervisor:late_poll_alarm", test_late_poll_alarm),
 	T("AnalysisSupervisor:inheritance_cycles", test_inheritance_cycles),
@@ -289,6 +290,29 @@ def test_late_poll(t: Tester) {
 		HostOs.poll([], 0, late);
 		t.assert(completed(t, finish(s)) != null, "the late result is used");
 	}
+	t.asserti(1, s.workersStarted);
+	s.close();
+}
+// A result larger than a pipe holds is only partly ready at a poll that is
+// just late, since the worker waits to write the rest. It is used too. The
+// names alone take more than 128 KB, twice what a pipe holds.
+def test_late_poll_large(t: Tester) {
+	var text = StringBuilder.new();
+	for (i < 4000) text.put1("def aFunctionWhoseNameFillsTheResult%d() { }\n", i);
+	var large = [AnalysisSource.new("large.v3", text.toString())];
+	var limits = AnalysisWorkerLimits.new();
+	var sl = newSupervisor(limits, WorkerProcesses.defaultPath()), s = sl.0;
+	if (completed(t, s.analyze(large, [], null, ALL)) == null) return s.close();
+	limits.timeoutMs = 2000;
+	t.assert(AnalysisOutcome.Pending.?(s.begin(large, [], null, ALL, null)), "accepted");
+	// The request is larger than a pipe holds too.
+	var fds = Array<int>.new(4);
+	while (s.busy() && s.pollFds(fds, 0) == 2) {
+		HostOs.poll(fds, 2, s.pollTimeout());
+		t.assert(AnalysisOutcome.Pending.?(s.onPoll()), "sent");
+	}
+	HostOs.poll([], 0, 2100);
+	t.assert(completed(t, finish(s)) != null, "the late result is used");
 	t.asserti(1, s.workersStarted);
 	s.close();
 }

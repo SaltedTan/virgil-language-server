@@ -98,9 +98,9 @@ import java.util.regex.Pattern;
  *     exception ends a process with exit status 1, and so do a deliberate
  *     {@code System.exit(1)} and {@code System.error}, which throws. The status
  *     therefore can't identify the failure's cause. The server classifies a
- *     worker failure from protocol state and deadlines, not this status; it
- *     reports the status as context (see {@code AnalysisSupervisor} and issue
- *     #462).
+ *     worker failure from protocol state and deadlines, not this status, except
+ *     that signal 14, the worker's own alarm, is a timeout; it reports the
+ *     status as context (see {@code AnalysisSupervisor} and issue #462).
  * <li>{@code alarm ms}: halts this process as if by SIGALRM (exit status 142)
  *     after {@code ms} milliseconds, unless called again first; 0 cancels.
  * <li>{@code gc}: runs the collector.

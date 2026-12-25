@@ -5,7 +5,7 @@
 enum AnalysisFailure {
 	UNAVAILABLE,	// startup or handshake failed
 	CRASHED,	// the worker ended during analysis
-	TIMED_OUT,	// killed at the analysis wall-clock limit
+	TIMED_OUT,	// killed at the analysis wall-clock limit, or ended by its own alarm
 	MALFORMED,	// killed after an invalid result
 	TOO_LARGE,	// request exceeded frame limit, or result exceeded allocation budget
 	BUSY		// another analysis is outstanding; nothing changed
