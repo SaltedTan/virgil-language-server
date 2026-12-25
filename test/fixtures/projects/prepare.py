@@ -298,6 +298,8 @@ if mode == "--run":
     sys.exit(128 - status if status < 0 else status)
 if mode is not None:
     sys.exit(f"error: unknown option {mode}")
+# The fixtures, about 22,000 files. test/unit/test_run.py cuts its copies of this
+# file at this comment, since it needs only the restricted directories.
 # A Virgil root with only part of x86-64-linux's runtime: rt/gc is missing.
 partial_runtime = root / "partial-runtime"
 for directory in ["rt/x86-64-linux", "rt/native"]:
@@ -793,9 +795,12 @@ with socket.socket(socket.AF_UNIX) as endpoint:
         os.chdir(original_directory)
 special_socket.chmod(0)
 
+# ProjectExpansionTest's aggregate_preflight_transfer lowers the workspace's
+# limits to what these hold: 2 * 2 * 8 = 32 sources, and 2 * 3 * 8 paths of 682
+# bytes, 32,736 bytes, 32 short of 32 KiB.
 for case, projects, files, path_length in [
-    ("aggregate-references", 8, 512, None),
-    ("aggregate-paths", 12, 256, 682),
+    ("aggregate-references", 2, 8, None),
+    ("aggregate-paths", 3, 8, 682),
 ]:
     base = root / case
     if base.exists():

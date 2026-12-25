@@ -143,6 +143,10 @@ class WorkspaceProjects(store: DocumentStore) {
 	// room for every open document (DocumentLimits.MAX_BYTES) in one program.
 	def MAX_CHECKED_BYTES = 5 * 1024 * 1024;
 	var checkedBudget = MAX_CHECKED_BYTES;
+	// What all contexts' source lists may hold together: how many sources, and
+	// how many bytes of their paths. Tests lower them.
+	var sourceReferenceLimit = MAX_SOURCE_REFERENCES;
+	var sourcePathLimit = MAX_RETAINED_BYTES;
 	// Fixed for the session: initialize() sets it, and clients restart the
 	// server to change it. Were it to change, otherProgram() could miss a
 	// dependency that a context's list still holds from the old root.
@@ -827,7 +831,7 @@ class WorkspaceProjects(store: DocumentStore) {
 			ctx.sources = expanded.sources;
 			references += ctx.sources.length;
 			for (source in ctx.sources) pathBytes += source.path.length;
-			if (references > MAX_SOURCE_REFERENCES || pathBytes > MAX_RETAINED_BYTES) {
+			if (references > sourceReferenceLimit || pathBytes > sourcePathLimit) {
 				diagnostics.put(ProjectConfigDiagnostic.new(ProjectConfigCode.EXPANSION_LIMIT, ctx.definition.begin, ctx.definition.end, "workspace source-list capacity exceeded"));
 				break;
 			}

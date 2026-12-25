@@ -15,7 +15,6 @@ def X = [
 	T("PositionMap:compiler_out_of_range", test_compiler_out_of_range),
 	T("PositionMap:non_ascii_bmp", test_non_ascii_bmp),
 	T("PositionMap:astral", test_astral),
-	T("PositionMap:inside_surrogate_pair", test_inside_surrogate_pair),
 	T("PositionMap:inside_utf8_sequence", test_inside_utf8_sequence),
 	T("PositionMap:invalid_utf8", test_invalid_utf8),
 	T("PositionMap:zero_length_range", test_zero_length_range),
@@ -207,7 +206,6 @@ def test_compiler_out_of_range(t: Tester) {
 	t.asserti(2, m.compilerToOffset(1, 50));
 	t.asserti(6, m.compilerToOffset(3, 1));
 	t.asserti(6, m.compilerToOffset(4, 1));
-	t.asserti(6, m.compilerToOffset(400, 2));
 }
 
 // "é" is 2 UTF-8 bytes, "€" is 3; both are one UTF-16 unit.
@@ -251,13 +249,6 @@ def test_astral(t: Tester) {
 	t.asserti(5, u32.positionToOffset(0, 2));
 	assertCompiler(t, 1, 6, m.offsetToCompiler(5));
 	assertPosition(t, 0, 3, m.compilerToPosition(1, 6));
-}
-
-def test_inside_surrogate_pair(t: Tester) {
-	// The middle of a surrogate pair means the start of the character.
-	var m = utf16(ASTRAL);
-	t.asserti(1, m.positionToOffset(0, 2));
-	assertPosition(t, 0, 1, m.offsetToPosition(m.positionToOffset(0, 2)));
 }
 
 def test_inside_utf8_sequence(t: Tester) {

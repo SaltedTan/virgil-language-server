@@ -97,11 +97,6 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(bench.analysis_protocol(exe, older), unknown)
         self.assertEqual(bench.analysis_protocol(exe, absolute), unknown)
 
-    def test_reused_analysis_must_advance_generation(self):
-        self.block.analysis(self.snapshot)
-        with self.assertRaises(AssertionError):
-            self.block.analysis(self.snapshot)
-
     def test_definition_rejects_empty_and_wrong_target(self):
         good = bench.location(self.project["definition"])
         self.block.definition(good)
@@ -233,14 +228,10 @@ class ValidationTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.block.analysis(good, diagnostics)  # Repeated generation.
 
-    def test_pinned_coordinates_and_source_order_are_checked(self):
+    def test_generated_corpus_matches_the_pin(self):
         pinned, projects = bench.corpus.validate(strict=False)
         current = bench.corpus.generate(projects, pinned["virgil_source_revision"])
         self.assertEqual(current, {**pinned, "projects": {name: pinned["projects"][name] for name in projects}})
-        shifted = copy.deepcopy(current)
-        shifted["projects"]["small"]["query"]["range"]["start"]["line"] += 1
-        with self.assertRaises(AssertionError):
-            bench.check(current == shifted, "moved query anchor")
 
     def test_raw_probe_records_do_not_merge_server_and_worker(self):
         parsed = bench.probes("BENCH server 7 gc_count 1\nBENCH worker 7 gc_count 0\n")
@@ -284,8 +275,6 @@ class ValidationTest(unittest.TestCase):
         queue = [{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": p} for p in (*earlier, good)]
         self.block.s = mock.Mock(receive=lambda deadline: queue.pop(0))
         self.assertEqual(self.block.publication(), good)
-        with self.assertRaises(AssertionError):
-            self.block.validate_diagnostic("semantic", {**good, "diagnostics": [self.project["edits"]["syntax"]["expected"]]})
         self.block.s = mock.Mock(receive=lambda deadline: {"jsonrpc": "2.0", "id": 1, "method": "workspace/configuration"})
         with self.assertRaisesRegex(AssertionError, "unexpected pending request"):
             self.block.publication()

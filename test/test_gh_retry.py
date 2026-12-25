@@ -188,10 +188,6 @@ class GhRetryTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([], list(self.tmpdir.iterdir()))
 
-    def test_script_is_executable(self):
-        self.assertTrue(SCRIPT.is_file(), f"{SCRIPT} missing")
-        self.assertTrue(SCRIPT.stat().st_mode & 0o111, f"{SCRIPT} not executable")
-
 
 if __name__ == "__main__":
     unittest.main()

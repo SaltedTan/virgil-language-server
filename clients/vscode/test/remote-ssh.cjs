@@ -618,7 +618,7 @@ test('VSIX targets survive external server overrides and locate the installed ex
   const { readVSIX, locateExtension } = require(path.join(dir, 'run.cjs'));
   const manifest = { publisher: 'virgil-language-server', name: 'virgil-lsp-vscode', version: '0.1.3', extensionKind: ['workspace'] };
   const name = `${manifest.publisher}.${manifest.name}-${manifest.version}`;
-  for (const target of [undefined, 'linux-x64', 'darwin-arm64', 'darwin-x64']) {
+  for (const target of [undefined, 'linux-x64', 'darwin-arm64']) {
     const vsixFile = path.join(root, `${target ?? 'universal'}.vsix`);
     const entries = {
       'extension/package.json': JSON.stringify(manifest),

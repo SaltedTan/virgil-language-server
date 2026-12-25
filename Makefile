@@ -186,64 +186,64 @@ SUITE_DIGESTS ?=
 # target" below.
 native_only = $(if $(filter jvm,$(V3C_TARGET)),,$(1))
 SUITES = \
+	'test/release/run.sh' \
 	'python3 test/e2e/test_nvim_results.py $(BUILD)/virgil-lsp StreamTest' \
 	'test/cli/run.sh $(BUILD)/virgil-lsp analyze' \
+	'env VIRGIL_LSP_EXE=$(BUILD)/virgil-lsp python3 test/protocol/test_source_mutations.py' \
+	'python3 scripts/bench-tolerance.py --smoke --exe $(BUILD)/virgil-lsp --output /dev/null' \
+	'python3 test/unit/test_run.py' \
 	'python3 test/protocol/worker.py $(BUILD)/virgil-lsp' \
-	'python3 test/e2e/clean-install/test_install.py' \
-	'$(PROTOCOL_SHAPES)' \
-	'python3 test/fixtures/projects/test_cleanup.py' \
-	'test/release/run.sh' \
-	'python3 test/e2e/test_editor_results_render.py' \
-	'$(BUILD)/type-depth-probe' \
-	'python3 test/e2e/test_coverage.py' \
-	'python3 test/e2e/test_editor_results.py' \
+	$(call native_only,'python3 test/format/corpus.py $(BUILD)/virgil-lsp') \
 	'python3 test/e2e/test_nvim_results.py $(BUILD)/virgil-lsp ReaderTest TargetTest CheckLuaTest' \
 	'test/cli/run.sh $(BUILD)/virgil-lsp format' \
-	'python3 test/e2e/test_lazyvim_results.py' \
-	'python3 scripts/bench-tolerance.py --smoke --exe $(BUILD)/virgil-lsp --output /dev/null' \
-	'test/protocol/run.sh $(BUILD)/virgil-lsp' \
-	'python3 test/unit/test_run.py' \
 	'python3 test/test_suites.py' \
-	'python3 test/test_ci_budgets.py' \
-	'python3 test/test_vscode_relaunch_rate.py' \
-	'python3 test/test_gh_retry.py' \
-	'python3 test/test_git_hooks.py' \
+	'python3 test/e2e/test_editor_results_render.py' \
+	'python3 test/protocol/outline_parse_budget.py $(BUILD)/virgil-lsp' \
+	'$(PROTOCOL_SHAPES)' \
+	'python3 test/fixtures/projects/test_cleanup.py' \
+	'python3 test/e2e/test_lazyvim_results.py' \
+	'python3 test/e2e/test_coverage.py' \
+	'python3 test/benchmarks/test_client.py' \
 	'python3 test/diagnostics/run.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/fingerprints.py $(BUILD)/virgil-lsp' \
+	'test/protocol/run.sh $(BUILD)/virgil-lsp' \
+	'python3 test/e2e/clean-install/test_install.py' \
+	'python3 test/protocol/inlay_hints.py $(BUILD)/virgil-lsp' \
+	'python3 test/e2e/test_editor_results.py' \
 	'python3 test/benchmarks/test_report.py' \
+	'$(BUILD)/type-depth-probe' \
+	'python3 test/test_git_hooks.py' \
+	'python3 test/protocol/formatting.py $(BUILD)/virgil-lsp' \
+	'python3 test/protocol/fingerprints.py $(BUILD)/virgil-lsp' \
+	'python3 test/protocol/out_of_sync_edits.py $(BUILD)/virgil-lsp' \
+	'python3 test/test_ci_budgets.py' \
+	'python3 test/protocol/document_symbol_budget.py $(BUILD)/virgil-lsp' \
+	'python3 test/protocol/semantic_tokens.py $(BUILD)/virgil-lsp' \
+	'test/cli/run.sh $(BUILD)/virgil-lsp basics stdio' \
+	'python3 test/protocol/current_repair.py $(BUILD)/virgil-lsp' \
+	'python3 test/test_gh_retry.py' \
+	'test/e2e/nvim/run.sh $(BUILD)/virgil-lsp' \
+	'python3 test/benchmarks/test_tolerance.py' \
 	'python3 test/protocol/bundled_library.py $(BUILD)/virgil-lsp' \
 	'python3 test/protocol/body_fallback.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/capacity_warning.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/current_repair.py $(BUILD)/virgil-lsp' \
 	'python3 scripts/bench-lsp.py --smoke --exe $(BUILD)/virgil-lsp --output /dev/null' \
-	'test/e2e/nvim/run.sh $(BUILD)/virgil-lsp' \
 	$(call native_only,'python3 test/protocol/coordinates.py $(BUILD)/virgil-lsp') \
-	'python3 test/benchmarks/test_client.py' \
-	'python3 test/protocol/type_definition.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/inlay_hints.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/semantic_tokens.py $(BUILD)/virgil-lsp' \
+	'python3 test/protocol/target_analysis.py $(BUILD)/virgil-lsp' \
+	'$(CHECK_FORMAT)' \
 	'python3 test/protocol/implementation.py $(BUILD)/virgil-lsp' \
 	'python3 test/protocol/type_hierarchy.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/folding_ranges.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/formatting.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/selection_ranges.py $(BUILD)/virgil-lsp' \
 	'python3 test/protocol/call_hierarchy.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/code_actions.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/out_of_sync_edits.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/document_symbol_budget.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/outline_parse_budget.py $(BUILD)/virgil-lsp' \
-	'python3 test/benchmarks/test_tolerance.py' \
+	'python3 test/protocol/type_definition.py $(BUILD)/virgil-lsp' \
 	'python3 test/protocol/test_reply_shapes.py' \
-	'env VIRGIL_LSP_EXE=$(BUILD)/virgil-lsp python3 test/protocol/test_source_mutations.py' \
+	'python3 test/test_vscode_relaunch_rate.py' \
+	'python3 test/protocol/capacity_warning.py $(BUILD)/virgil-lsp' \
 	'python3 test/protocol/client_initialization.py $(BUILD)/virgil-lsp' \
-	$(call native_only,'python3 test/protocol/idle_memory.py $(BUILD)/virgil-lsp') \
+	'python3 test/protocol/folding_ranges.py $(BUILD)/virgil-lsp' \
+	'python3 test/protocol/code_actions.py $(BUILD)/virgil-lsp' \
 	'python3 test/protocol/first_project.py $(BUILD)/virgil-lsp' \
-	'python3 test/protocol/target_analysis.py $(BUILD)/virgil-lsp' \
-	$(call native_only,'python3 test/format/corpus.py $(BUILD)/virgil-lsp') \
 	$(call native_only,'$(BUILD)/retain-probe') \
-	'test/cli/run.sh $(BUILD)/virgil-lsp basics stdio' \
 	'python3 test/e2e/clean-install/test_readme.py' \
-	'$(CHECK_FORMAT)'
+	'python3 test/protocol/selection_ranges.py $(BUILD)/virgil-lsp' \
+	$(call native_only,'python3 test/protocol/idle_memory.py $(BUILD)/virgil-lsp')
 RUN_SUITES = python3 test/suites.py $(if $(SUITE_JOBS),--jobs=$(SUITE_JOBS)) \
   $(if $(SHARD),--shard=$(SHARD) --times=$(SUITE_TIMES)) \
   $(if $(SUITE_REPORT),--report=$(SUITE_REPORT)) $(foreach f,$(SUITE_DIGESTS),--record-digest=$(f)) $(SUITES)

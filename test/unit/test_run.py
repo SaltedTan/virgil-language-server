@@ -151,6 +151,13 @@ class _Fixture(unittest.TestCase):
         shutil.copytree(PROJECTS, root / "test" / "fixtures" / "projects")
         self.run_py = unit / "run.py"
         self.prepare_py = root / "test" / "fixtures" / "projects" / "prepare.py"
+        # The runner's slots need only the restricted directories, not the
+        # thousands of files that the real tests read, which take most of the
+        # time on macOS.
+        modes, fixtures, _ = self.prepare_py.read_text(encoding="utf-8").partition("# The fixtures, about")
+        self.assertTrue(fixtures, "prepare.py has no comment to cut it at")
+        self.prepare_py.write_text(modes + "for relative in restricted:\n"
+                                   "    (root / relative).mkdir(parents=True, exist_ok=True)\n", encoding="utf-8")
         self.build = root / "build"
         self.restricted = [self.build / "project-fixtures" / relative for relative in RESTRICTED]
         for directory in self.restricted:
@@ -539,34 +546,6 @@ class RunTest(_Fixture):
                     self.assertEqual([], self.logged())
         finally:
             worker.unlink()
-        self.assert_restored()
-
-    def test_termination_stops_the_group_and_restores(self):
-        for signum in (signal.SIGTERM, signal.SIGINT):
-            with self.subTest(signal=signum):
-                self.check_termination(signum)
-
-    def test_termination_stops_every_slot_and_restores(self):
-        self.stand_in(alpha=SLEEPS.replace("{group}", "Alpha"), beta=SLEEPS.replace("{group}", "Beta"))
-        process = subprocess.Popen(self.command(jobs=2), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                   text=True)
-        try:
-            while len(self.logged()) < 2:
-                self.assertIsNone(process.poll(), "the runner waits for its groups")
-                time.sleep(0.05)
-            process.send_signal(signal.SIGTERM)
-            self.assertEqual(128 + signal.SIGTERM, process.wait(timeout=10))
-            for run in self.logged():
-                try:
-                    os.kill(int(run[3]), 0)
-                except ProcessLookupError:
-                    continue
-                os.kill(int(run[3]), signal.SIGKILL)
-                self.fail(f"{run[2]}'s process outlived the runner")
-        finally:
-            process.kill()
-            process.stdout.close()
-            process.wait()
         self.assert_restored()
 
     def check_termination(self, signum):

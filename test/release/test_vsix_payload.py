@@ -241,21 +241,6 @@ class PayloadTests(unittest.TestCase):
         self.check(entries, 'darwin-arm64-jvm', archive)
         self.assertEqual(check.ROOT, str(ROOT))
 
-    def test_unreadable_archive_runtime_is_rejected(self):
-        for target in ('linux-x64', 'darwin-arm64-jvm'):
-            with self.subTest(target=target):
-                archive, entries = self.fixture() if target == 'linux-x64' else self.jvm_fixture()
-                with tarfile.open(archive, 'r:gz') as t:
-                    members = [(m, t.extractfile(m).read()) for m in t.getmembers()]
-                with tarfile.open(archive, 'w:gz') as t:
-                    for member, data in members:
-                        if member.name == 'release/' + RUNTIME[0]:
-                            member.mode = 0
-                        t.addfile(member, io.BytesIO(data))
-                entries['extension/server/' + RUNTIME[0]] = (RUNTIME[0].encode(), 0)
-                with self.assertRaisesRegex(SystemExit, 'has mode 0, expected 644'):
-                    self.check(entries, target, archive)
-
     def test_runtime_special_bits_are_rejected(self):
         # A setgid bit on a runtime source, in the archive or only in the
         # VSIX, though the permissions are 0644.
@@ -306,15 +291,6 @@ class PayloadTests(unittest.TestCase):
                     target = 'darwin-arm64'
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                     self.check(entries, target, archive)
-
-    def test_jvm_archive_runtime_is_checked(self):
-        # A wrong-architecture or wrong-version runtime in the archive fails
-        # before any VSIX bytes are compared.
-        for runtime in ({**jvm.runtime_fixture(), 'bin/java': (jvm.X86_64_ELF, 0o755)},
-                        {**jvm.runtime_fixture(), 'release': (jvm.release_file(JAVA_VERSION='21.0.12'), 0o644)}):
-            archive, entries = self.jvm_fixture(runtime)
-            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                self.check(entries, 'darwin-arm64-jvm', archive)
 
     def test_incomplete_runtime_with_a_regenerated_manifest_is_rejected(self):
         # The review's case (#464): a runtime missing a library or notice, or

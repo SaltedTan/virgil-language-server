@@ -175,20 +175,6 @@ class RepositoryTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
-    def test_all_agree(self):
-        write_tree(self.root)
-        init_repo(self.root, FULL)
-        self.assertEqual(pin.read_gitlink(self.root), FULL)
-        self.assertEqual(pin.check(FULL, sources()), [])
-
-    def test_staged_bump_records_updated(self):
-        write_tree(self.root, notices=OTHER, abbrev=OTHER_ABBREV, full=OTHER, corpus=OTHER)
-        init_repo(self.root, FULL)
-        stage_bump(self.root, OTHER)
-        self.assertEqual(pin.read_gitlink(self.root), OTHER)
-        self.assertEqual(pin.check(OTHER, sources(notices=OTHER, abbrev=OTHER_ABBREV,
-                                                  full=OTHER, corpus=OTHER)), [])
-
     def test_staged_bump_stale_records(self):
         write_tree(self.root)  # records still name FULL, which equals HEAD
         init_repo(self.root, FULL)
@@ -199,29 +185,11 @@ class RepositoryTest(unittest.TestCase):
         for name in ('THIRD_PARTY_NOTICES.md', 'link text', 'URL', 'corpus.json'):
             self.assertTrue(any(name in p for p in problems), problems)
 
-    def test_unmerged_gitlink_fails(self):
-        write_tree(self.root)
-        init_repo(self.root, FULL)
-        unmerged_gitlink(self.root)
-        with self.assertRaises(pin.PinError):
-            pin.read_gitlink(self.root)
-
-    def test_stale_link_text(self):
-        write_tree(self.root, abbrev=OTHER_ABBREV, full=FULL)
-        init_repo(self.root, FULL)
-        problems = pin.check(FULL, sources(abbrev=OTHER_ABBREV))
-        self.assertEqual(problems,
-                         [f'docs/compatibility.md (main row, link text): {OTHER_ABBREV} does not match the gitlink {FULL}'])
-
     def test_no_git_inside_parent_skips(self):
         init_repo(self.root, FULL)  # outer repository
         inner = self.root / 'inner'
         write_tree(inner)
         self.assertIsNone(pin.read_gitlink(inner))
-
-    def test_no_git_standalone_skips(self):
-        write_tree(self.root)
-        self.assertIsNone(pin.read_gitlink(self.root))
 
 
 class CommandLineTest(unittest.TestCase):

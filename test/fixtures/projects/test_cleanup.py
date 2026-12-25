@@ -139,13 +139,16 @@ class FixtureCleanupTest(unittest.TestCase):
             finally:
                 self.restore(build)
 
-    def assert_build_is_removable(self, build):
+    def assert_directories_are_removable(self, build):
         directories = [build]
         for parent, names, _ in os.walk(build):
             directories.extend(Path(parent) / name for name in names)
         for directory in directories:
             mode = stat.S_IMODE(directory.stat().st_mode)
             self.assertEqual(0o700, mode & 0o700, f"{directory} lacks owner rwx")
+
+    def assert_build_is_removable(self, build):
+        self.assert_directories_are_removable(build)
         shutil.rmtree(build)
 
     def test_make_clean_removes_restricted_fixtures(self):
@@ -175,69 +178,55 @@ class FixtureCleanupTest(unittest.TestCase):
                             if directory.exists():
                                 directory.chmod(0o700)
 
-    def test_passing_run_leaves_build_removable(self):
-        with self.build_directory("project-pass-") as build:
+    def test_run_leaves_build_removable(self):
+        with self.build_directory("project-run-") as build:
             self.prepare(build)
-            result = self.run_consumer(build, 0)
-            self.assertEqual(0, result.returncode)
+            for status in [0, 3]:
+                with self.subTest(status=status):
+                    result = self.run_consumer(build, status)
+                    self.assertEqual(status, result.returncode)
+                    self.assert_directories_are_removable(build)
             self.assert_build_is_removable(build)
 
-    def test_failing_run_leaves_build_removable(self):
-        with self.build_directory("project-fail-") as build:
+    def test_run_unit_tests_wrapper(self):
+        # The wrapper restores the permissions after passing and failing runs.
+        # `make test UNIT_SHUFFLE=1` runs this suite with the override in
+        # MAKEFLAGS, and `UNIT_SHUFFLE=1 make test` with it in the environment.
+        # Neither may turn the pattern run below into a refused shuffled one.
+        cases = {
+            "passing": (0, {}),
+            "failing": (3, {}),
+            "MAKEFLAGS UNIT_SHUFFLE=1": (0, {"MAKEFLAGS": makeflags("UNIT_SHUFFLE=1")}),
+            "MAKEFLAGS UNIT_SEED=42": (0, {"MAKEFLAGS": makeflags("UNIT_SEED=42")}),
+            "environment UNIT_SHUFFLE=1": (0, {"UNIT_SHUFFLE": "1"}),
+            "environment UNIT_SEED=42": (0, {"UNIT_SEED": "42"}),
+        }
+        with self.build_directory("project-wrapper-") as build:
             self.prepare(build)
-            result = self.run_consumer(build, 3)
-            self.assertEqual(3, result.returncode)
-            self.assert_build_is_removable(build)
-
-    def test_run_unit_tests_wrapper_restores_permissions(self):
-        for status in [0, 3]:
-            with self.subTest(status=status):
-                with self.build_directory(f"project-wrapper-{status}-") as build:
-                    self.prepare(build)
+            for name, (status, ambient) in cases.items():
+                with self.subTest(name):
+                    env = {**clean_environment(), **ambient}
+                    if ambient:
+                        # The ambient setting reaches a make that doesn't
+                        # override it, so the check below would fail without
+                        # the overrides.
+                        dry = subprocess.run(
+                            ["make", "--no-print-directory", "-n", "run-unit-tests", "ARGS=*"],
+                            cwd=ROOT, check=True, capture_output=True, text=True, env=env,
+                        )
+                        self.assertRegex(dry.stdout, r"--shuffle|--seed=42", dry.stdout)
                     script, report = self.stand_in(build.parent, build, status)
-                    result = self.run_unit_tests(build, script)
+                    result = self.run_unit_tests(build, script, env=env)
                     output = result.stdout + result.stderr
-                    if status == 0:
-                        self.assertEqual(0, result.returncode, output)
-                    else:
-                        self.assertNotEqual(0, result.returncode, output)
+                    (self.assertEqual if status == 0 else self.assertNotEqual)(0, result.returncode, output)
                     self.assertEqual(
                         {str(path): 0 for path in self.restricted(build)},
                         json.loads(report.read_text(encoding="utf-8")),
                         output,
                     )
-                    self.assert_build_is_removable(build)
-
-    def test_run_unit_tests_wrapper_ignores_inherited_shuffle_and_seed(self):
-        # `make test UNIT_SHUFFLE=1` runs this suite with the override in
-        # MAKEFLAGS, and `UNIT_SHUFFLE=1 make test` with it in the environment.
-        # Neither may turn the pattern run below into a refused shuffled one.
-        cases = {
-            "MAKEFLAGS UNIT_SHUFFLE=1": {"MAKEFLAGS": makeflags("UNIT_SHUFFLE=1")},
-            "MAKEFLAGS UNIT_SEED=42": {"MAKEFLAGS": makeflags("UNIT_SEED=42")},
-            "environment UNIT_SHUFFLE=1": {"UNIT_SHUFFLE": "1"},
-            "environment UNIT_SEED=42": {"UNIT_SEED": "42"},
-        }
-        for name, ambient in cases.items():
-            with self.subTest(ambient=name):
-                env = {**clean_environment(), **ambient}
-                # The ambient setting reaches a make that doesn't override it,
-                # so the check below would fail without the overrides.
-                dry = subprocess.run(
-                    ["make", "--no-print-directory", "-n", "run-unit-tests", "ARGS=*"],
-                    cwd=ROOT, check=True, capture_output=True, text=True, env=env,
-                )
-                self.assertRegex(dry.stdout, r"--shuffle|--seed=42", dry.stdout)
-                with self.build_directory("project-ambient-") as build:
-                    self.prepare(build)
-                    script, report = self.stand_in(build.parent, build, 0)
-                    result = self.run_unit_tests(build, script, env=env)
-                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                    self.assertEqual(
-                        {str(path): 0 for path in self.restricted(build)},
-                        json.loads(report.read_text(encoding="utf-8")),
-                    )
-                    self.assert_build_is_removable(build)
+                    report.unlink()
+                    self.assert_directories_are_removable(build)
+            self.assert_build_is_removable(build)
 
 
 # The variables through which a make running this suite passes its options and

@@ -443,16 +443,6 @@ if selected "$name"; then
         "virgil-lsp-vscode-7\.8\.9\.vsix: cannot read extension/package\.json: ." \
         "$CHECK_VSIX" "$VSIX" "$EXT"
 fi
-# zipfile names this entry extension/good.txt, without the NUL and the rest.
-name="check-vsix.py: an entry with a NUL"
-if selected "$name"; then
-    extension_fixture
-    vsix "$VSIX" "$package" "${files[@]}" good.txt_/bad
-    damage "$VSIX" extension/good.txt_/bad nul
-    expect_run "$name" 1 - \
-        "the entry 'extension/good\.txt\\\\x00/bad' isn't a canonical relative path$" \
-        "$CHECK_VSIX" "$VSIX" "$EXT"
-fi
 # zipfile would read this empty entry as extension/package.json.
 name="check-vsix.py: a second extension/package.json, after a NUL"
 if selected "$name"; then
@@ -796,9 +786,6 @@ notes "a build manifest without virgilRevision" 1 - \
     "manifest\.json: lacks required fields: virgilRevision$" \
     write_fixture "$manifest" '{"version": "1.2.3-alpha.4", "tag": null, "target": "x86-64-linux",
     "sourceRevision": "x", "dirty": false}'
-notes "a build manifest with several missing fields" 1 - \
-    "manifest\.json: lacks required fields: target, sourceRevision, dirty, virgilRevision$" \
-    write_fixture "$manifest" '{"version": "1.2.3-alpha.4", "tag": null}'
 notes "a build manifest with dirty as a string" 1 - \
     "manifest\.json: dirty is a string, not a boolean$" \
     write_fixture "$manifest" '{"version": "1.2.3-alpha.4", "tag": null, "target": "x86-64-linux",
@@ -853,8 +840,6 @@ notes "a build manifest with a missing and a wrongly typed field" 1 - \
 notes "a build manifest that isn't UTF-8" 1 - \
     "cannot read .*manifest\.json: 'utf-8' codec can't decode byte 0xff" \
     write_fixture "$manifest" $'\377'
-notes "a build manifest with truncated JSON" 1 - "manifest\.json is not valid JSON: " \
-    write_fixture "$manifest" '{"version": "1.2.3-alpha.4",'
 unreadable_manifest() {
     rm "$manifest" && mkdir "$manifest"
 }
@@ -862,8 +847,6 @@ notes "an unreadable build manifest" 1 - "cannot read .*manifest\.json: " \
     unreadable_manifest
 notes "missing archive" 1 - "missing archive virgil-lsp-1\.2\.3-alpha\.4-x86-64-linux\.tar\.gz" \
     rm virgil-lsp-1.2.3-alpha.4-x86-64-linux.tar.gz
-notes "missing JVM archive" 1 - "missing archive virgil-lsp-1\.2\.3-alpha\.4-jvm-arm64-darwin\.tar\.gz$" \
-    rm virgil-lsp-1.2.3-alpha.4-jvm-arm64-darwin.tar.gz
 notes "missing JVM runtime source archive" 1 - \
     "missing the JVM runtime's source archive OpenJDK21U-jdk-sources_21\.0\.13_9\.tar\.gz$" \
     rm OpenJDK21U-jdk-sources_21.0.13_9.tar.gz

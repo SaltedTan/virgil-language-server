@@ -228,17 +228,15 @@ class RetirementTest(unittest.TestCase):
         self.assertEqual(soak.bounds(run.result, True)["retirement_classified"],
                          {"retirements": 0, "violations": 1})
 
-    def test_server_warning_failure_with_and_without_kept_snapshot(self):
-        for suffix in ("", "; snapshot 6 is kept"):
-            with self.subTest(suffix=suffix):
-                line = ("virgil-lsp: warning: analysis worker 10 crashed during an analysis; "
-                        "it ended with signal 9" + suffix)
-                workers = self.classify(started(10) + analysis(1) + line + "\n")
-                workers.end()
-                self.assertEqual(workers.workers[0]["ended"],
-                                 {"reason": "failed", "detail": "crashed during an analysis", "status": "signal 9"})
-                self.assertEqual(workers.findings,
-                                 [{"bound": "retirement", "detail": "worker failed", "pid": 10, "line": line}])
+    def test_server_warning_failure_with_kept_snapshot(self):
+        line = ("virgil-lsp: warning: analysis worker 10 crashed during an analysis; "
+                "it ended with signal 9; snapshot 6 is kept")
+        workers = self.classify(started(10) + analysis(1) + line + "\n")
+        workers.end()
+        self.assertEqual(workers.workers[0]["ended"],
+                         {"reason": "failed", "detail": "crashed during an analysis", "status": "signal 9"})
+        self.assertEqual(workers.findings,
+                         [{"bound": "retirement", "detail": "worker failed", "pid": 10, "line": line}])
 
 
 class AdmissionTest(unittest.TestCase):

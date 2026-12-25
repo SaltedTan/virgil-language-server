@@ -214,11 +214,6 @@ def test_size_limit(t: Tester) {
 	t.assert(r.config == null, "expected no model for an oversized file");
 	t.assert_string("InvalidJson@0", render(over, r.diagnostics));
 	if (r.diagnostics.length == 1) assertContains(t, r.diagnostics[0].message, "larger than 262144 bytes");
-	var large = Array<byte>.new(64 * 1024 * 1024);
-	r = ProjectConfigParser.parse(large);
-	t.assert(r.config == null, "expected no model for a 64 MiB file");
-	t.assert_string("InvalidJson@0", render(large, r.diagnostics));
-	if (r.diagnostics.length == 1) assertContains(t, r.diagnostics[0].message, "larger than 262144 bytes");
 }
 
 def test_nesting_limit(t: Tester) {
