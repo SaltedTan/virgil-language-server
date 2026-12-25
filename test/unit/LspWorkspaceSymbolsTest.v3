@@ -35,7 +35,7 @@ def X = [
 	T("LspWorkspaceSymbols:partial_joins_complete_and_coalesced_edit", test_partial_joins_and_coalesced),
 	T("LspWorkspaceSymbols:partial_waits_registered_first", test_partial_registered_first),
 	T("LspWorkspaceSymbols:partial_best_effort", test_partial_best_effort),
-	T("LspWorkspaceSymbols:partial_cancel_bound_close", test_partial_cancel_bound_close),
+	T("LspWorkspaceSymbols:partial_cancel_bound_close", ResultReuse.off(_, test_partial_cancel_bound_close)),
 	T("LspWorkspaceSymbols:partial_long_query_answered_at_once", test_partial_long_query),
 	()
 ];

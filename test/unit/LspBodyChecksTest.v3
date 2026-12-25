@@ -12,7 +12,7 @@ def X = [
 	T("LspBodyChecks:body_edit_keeps_closed_errors", test_body_edit),
 	T("LspBodyChecks:header_edit_checks_callers", test_header_edit),
 	T("LspBodyChecks:closed_file_changed", test_closed_changed),
-	T("LspBodyChecks:unchanged_inputs_merge", test_unchanged_inputs),
+	T("LspBodyChecks:unchanged_inputs_merge", ResultReuse.off(_, test_unchanged_inputs)),
 	T("LspBodyChecks:body_edit_then_idle", test_idle),
 	T("LspBodyChecks:body_edit_merges", test_merges),
 	T("LspBodyChecks:error_limit", test_error_limit),

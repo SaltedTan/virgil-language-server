@@ -100,6 +100,10 @@ MERGE ?= 1
 # (LspBodyChecks, ADR-0023), for A/B benchmarks, also for a separate build
 # directory only.
 BODY_CHECKS ?= 1
+# REUSE=0 builds a server that analyzes a project again at every save, open, or
+# close, though no source changed (LspResultReuse), for A/B benchmarks, also for
+# a separate build directory only.
+REUSE ?= 1
 comma := ,
 ifeq ($(BENCH),1)
 BENCH_FIELDS = BenchProbe.enabled=true,GcStats.enabled=true
@@ -116,6 +120,9 @@ BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))$(MERGE_FIELDS)
 endif
 ifeq ($(BODY_CHECKS),0)
 BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))LspBodyChecks.DEFAULT=false
+endif
+ifeq ($(REUSE),0)
+BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))LspResultReuse.DEFAULT=false
 endif
 ifneq ($(BENCH_FIELDS),)
 BENCH_FLAGS = -redef-field=$(BENCH_FIELDS)

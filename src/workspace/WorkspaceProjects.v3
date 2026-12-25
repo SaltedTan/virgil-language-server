@@ -32,6 +32,9 @@ class ProjectContext(config: ProjectRevision, definition: ProjectDefinition) {
 	// LspSemanticDiagnostics.whenAnalyzed). A context never analyzed, or
 	// whose analysis failed after the eviction, has neither.
 	var evicted: bool;
+	// What the last completed automatic analysis was given, which outlives an
+	// evicted snapshot (LspSemanticDiagnostics.reuse), or null.
+	var analyzed: LspAnalyzedSources;
 	// The reason this context's complete analysis failed, latched because no
 	// event scheduled the context while it ran, or null. Until the next
 	// event that schedules the context, a request that needs a complete
@@ -610,6 +613,10 @@ class WorkspaceProjects(store: DocumentStore) {
 			live.put(c);
 		}
 		configs = live;
+	}
+	// {ctx} was just used, as admitting an analysis of it records.
+	def used(ctx: ProjectContext) {
+		ctx.lastUsed = ++nextUse;
 	}
 	// Admits an automatic or demand analysis, whose result replaces {active}'s
 	// snapshot and which requests for that snapshot wait for, within
