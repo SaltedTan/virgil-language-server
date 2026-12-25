@@ -52,11 +52,14 @@ def inspect(s):
     return result
 
 
-def completed(s, generation):
+def completed(s, generation, current=False):
+    """The snapshot, once it is {generation} or later and, if {current}, no
+    file event is newer than its sources."""
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         result = inspect(s)
-        if result is not None and result['generation'] >= generation:
+        if result is not None and result['generation'] >= generation and not (
+                current and not all(v['current'] for v in result['documentVersions'])):
             return result
         time.sleep(0.01)
     raise AssertionError('analysis did not finish')
@@ -143,7 +146,10 @@ def publication_case(exe, work, mode):
                     'diskBytesAfterMutation': b.stat().st_size if b.exists() else None}
         os.kill(paused, signal.SIGCONT)
         paused = None
-        snapshot = completed(s, 3 if mode == 'reported-unchanged' else 2)
+        # The reported file has the bytes that were captured, so the result
+        # that the event discarded is published without another analysis.
+        snapshot = completed(s, 2, current=mode == 'reported-unchanged')
+        assert snapshot['generation'] == 2, snapshot
         # The automatic analysis collects only open A.v3's occurrences.
         assert snapshot['complete'] is False, snapshot
         blocked = mode in {'same-length-edit', 'shorter', 'longer', 'deleted',
@@ -161,7 +167,8 @@ def publication_case(exe, work, mode):
                 b.unlink()
             b.write_bytes(B.encode())
             changed(s, b.as_uri())
-            completed(s, 3)
+            # The restored bytes are those of analysis 2, whose result stands.
+            assert completed(s, 2, current=True)['generation'] == 2
         if mode == 'reported-unchanged':
             assert 'discarded analysis 2' in s.logs(), s.logs()
             assert 'changed after its sources were captured' in s.logs(), s.logs()
