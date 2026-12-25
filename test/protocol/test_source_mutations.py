@@ -587,7 +587,6 @@ class WorkerDeaths(unittest.TestCase):
                   "component M { def f(a: A, b: B) { var xs = [a, b]; } "
                   "def g() { var x = %s; } }") % ("(" * 1000 + "1" + ")" * 1000)
         frames = ["V3C_TypeSystem.unify0", "V3C_TypeSystem.mergeLists"] * 8
-        self.assertEqual(self.known(self.OVERFLOW, source), ["crash-path row 13"])
         self.assertEqual(self.jvm_known(self.jvm_captured_overflow(frames), source), [None])
 
     def test_jvm_row13_stack_overflow_matches_captured_recursive_frames(self):

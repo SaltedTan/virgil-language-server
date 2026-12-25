@@ -89,7 +89,7 @@ jobs:
         id: budget
         run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Build and run the unit tests
-        run: make test-unit
+        run: make -j4 test-unit
       # The workers the unit tests ran, for test to compare with the shards'.
       - name: Record the workers' digests
         id: digests
@@ -145,7 +145,7 @@ jobs:
         run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Build and run the shard's suites
         run: >-
-          make test-suites SHARD=${{ matrix.shard }}
+          make -j4 test-suites SHARD=${{ matrix.shard }}
           SUITE_REPORT="$RUNNER_TEMP/shard-${{ matrix.index }}.json"
           SUITE_DIGESTS="build/virgil-lsp build/virgil-lsp-worker build/stall/virgil-lsp-worker"
       - name: Check the running time against its budget
@@ -399,7 +399,7 @@ jobs:
         id: budget
         run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Build and run the unit tests
-        run: make test-unit
+        run: make -j3 test-unit
       # The workers the unit tests ran, for test-macos to compare with the
       # shards'.
       - name: Record the workers' digests
@@ -461,7 +461,7 @@ jobs:
         run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Build and run the shard's suites
         run: >-
-          make test-suites SHARD=${{ matrix.shard }}
+          make -j3 test-suites SHARD=${{ matrix.shard }}
           SUITE_REPORT="$RUNNER_TEMP/shard-${{ matrix.index }}.json"
           SUITE_DIGESTS="build/virgil-lsp build/virgil-lsp-worker build/stall/virgil-lsp-worker"
       - name: Check the running time against its budget

@@ -761,25 +761,28 @@ class StreamTest(Case):
         self.assertNoWork()
 
     def test_malformed_observation_fields(self):
+        """Each malformed record is reported, and none stops the valid ones."""
+        records = []
         for changes in ({"startedAt": True}, {"endedAt": False}, {"id": []}, {"id": {}},
                         {"startedAt": float("nan")}, {"endedAt": float("inf")},
                         {"endedAt": 10 ** 1000}, {"startedAt": 0},
                         {"startedAt": "<LATER>", "endedAt": "<NOW>"},
                         {"observation": []}, {"status": []}, {"reason": []}, {"failureCode": []}):
             for status in ("pass", "fail"):
-                with self.subTest(changes=changes, status=status):
-                    record = json.loads(passing(ORDER[0]) if status == "pass" else failing(ORDER[0], "failed"))
-                    record.update(changes)
-                    if status == "pass" and ("reason" in changes or "failureCode" in changes):
-                        continue
-                    self.scenario(lines=[json.dumps(record), *map(passing, ORDER)])
-                    run = self.assertFailed(self.run_sh())
-                    self.assertTrue(run.end["complete"])
-                    self.assertTrue(any("malformed observation" in issue for issue in run.end["issues"]),
-                                    run.end["issues"])
-                    self.assertEqual(run.end["cleanup"], "verified")
-                    self.assertStopped()
-                    self.assertNoWork()
+                if status == "pass" and ("reason" in changes or "failureCode" in changes):
+                    continue
+                record = json.loads(passing(ORDER[0]) if status == "pass" else failing(ORDER[0], "failed"))
+                record.update(changes)
+                records.append(json.dumps(record))
+        self.scenario(lines=[*records, *map(passing, ORDER)])
+        run = self.assertFailed(self.run_sh())
+        self.assertTrue(run.end["complete"])
+        malformed = [issue for issue in run.end["issues"] if "malformed observation" in issue]
+        self.assertEqual(len(malformed), len(records), run.end["issues"])
+        self.assertEqual([check_id for check_id in ORDER if self.checks()[check_id]["status"] != "pass"], [])
+        self.assertEqual(run.end["cleanup"], "verified")
+        self.assertStopped()
+        self.assertNoWork()
 
     def test_temporary_directory_left(self):
         self.scenario(lines=[passing(check_id) for check_id in ORDER], lock=True)

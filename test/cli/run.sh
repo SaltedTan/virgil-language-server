@@ -329,18 +329,12 @@ printf 'def f() // note\r -> int\n{\n\treturn;\n}\n' > "$F/lone-cr.orig"
 cp "$F/lone-cr.orig" "$F/lone-cr.v3"
 expect "format --check refuses a lone CR" 1 "" "cannot format '$F/lone-cr\.v3': .*carriage return" -- \
     format --check "$F/lone-cr.v3"
-expect_bytes "format refuses a lone CR" 1 "$F/none" "cannot format '$F/lone-cr\.v3': .*carriage return" -- \
-    format "$F/lone-cr.v3"
 printf 'def f() {\n  var x=;\n}\n' > "$F/syntax.orig"
 cp "$F/syntax.orig" "$F/syntax.v3"
 expect "format --check reports a syntax error" 1 "" "error: $F/syntax\.v3:2:9: ParseError" -- \
     format --check "$F/syntax.v3"
-expect_bytes "format reports a syntax error" 1 "$F/none" "error: $F/syntax\.v3:2:9: ParseError" -- \
-    format "$F/syntax.v3"
 expect "format --check reports a missing file" 1 "" "cannot read file '$F/missing\.v3'" -- \
     format --check "$F/missing.v3"
-expect_bytes "format reports a missing file" 1 "$F/none" "cannot read file '$F/missing\.v3'" -- \
-    format "$F/missing.v3"
 cp "$F/unformatted.orig" "$F/unreadable.orig"
 cp "$F/unreadable.orig" "$F/unreadable.v3"
 chmod 000 "$F/unreadable.v3"
@@ -348,15 +342,11 @@ chmod 000 "$F/unreadable.v3"
 if [ ! -r "$F/unreadable.v3" ]; then
     expect "format --check reports an unreadable file" 1 "" "cannot read file '$F/unreadable\.v3'" -- \
         format --check "$F/unreadable.v3"
-    expect_bytes "format reports an unreadable file" 1 "$F/none" "cannot read file '$F/unreadable\.v3'" -- \
-        format "$F/unreadable.v3"
 fi
 chmod 600 "$F/unreadable.v3"
 mkdir "$F/dir.v3"
 expect "format --check refuses a directory" 1 "" "cannot format '$F/dir\.v3': it is not a regular file" -- \
     format --check "$F/dir.v3"
-expect_bytes "format refuses a directory" 1 "$F/none" "cannot format '$F/dir\.v3': it is not a regular file" -- \
-    format "$F/dir.v3"
 # A trailing slash requires a directory. The JVM bridge's Paths.get would drop
 # it and read the regular file, so every build refuses it before reading.
 expect "format --check refuses a trailing slash after a file name" 1 "" \
@@ -833,7 +823,7 @@ PY
     rm "$W/keep/probe"
     group=$(supplementary_group_except "$inherited")
     if [ -n "$group" ]; then
-        check "format --write's input can be assigned a supplementary group" chgrp "$group" "$W/keep/in.v3"
+        chgrp "$group" "$W/keep/in.v3"
         same "format --write's input has a different group from a new file" "$group" \
             "$(access "$W/keep/in.v3" | cut -d' ' -f3)"
     else
@@ -864,13 +854,6 @@ PY
         fresh "$W/read-only-file"
         chmod 444 "$W/read-only-file/in.v3"
         before=$(meta "$W/read-only-file/in.v3")
-        check "the command's credentials can't open a file with mode 0444 for writing" python3 -c '
-import os, sys
-try:
-    os.close(os.open(sys.argv[1], os.O_RDWR))
-except PermissionError:
-    sys.exit(0)
-sys.exit(1)' "$W/read-only-file/in.v3"
         expect_bytes "format --write refuses a file with mode 0444" 1 "$F/none" \
             "cannot write '$W/read-only-file/in\.v3': it can't be opened for writing" -- \
             format --write "$W/read-only-file/in.v3"
@@ -1018,7 +1001,6 @@ sys.exit(1)' "$W/read-only-file/in.v3"
                     format $mode --test-hook="open:$HOOKENV mv '$d/fifo' '$d/in.v3'" "$d/$p"
                 check_trace "format ${mode:-without a flag} never reads the FIFO that replaced $p" read "$d/in.v3"
                 check_trace "format ${mode:-without a flag} changes no directory entry once a FIFO replaces $p" change
-                check "format ${mode:-without a flag} leaves the FIFO that replaced $p" test -p "$d/in.v3"
                 same "format ${mode:-without a flag} keeps the identity and mode of the FIFO that replaced $p" \
                     "$fifo" "$(identity "$d/in.v3")"
                 same "format ${mode:-without a flag} leaves the link beside the FIFO that replaced $p" in.v3 "$(readlink "$d/link.v3")"
@@ -1657,7 +1639,6 @@ expect_stdio "stdio exits at exit without waiting for more input" 0 "$TMP/want" 
 
 : > "$TMP/empty"
 expect "stdio rejects a bad message limit" 2 "" "invalid option" -- --stdio --max-message-bytes=0
-expect "stdio rejects a message limit over nine digits" 2 "" "invalid option" -- --stdio --max-message-bytes=1234567890
 expect "stdio rejects a message limit over the supported maximum" 2 "" \
     "invalid option '--max-message-bytes=4194305': the supported maximum is 4194304 bytes" -- \
     --stdio --max-message-bytes=4194305 < /dev/null

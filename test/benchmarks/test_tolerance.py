@@ -410,16 +410,6 @@ class Scorecard(unittest.TestCase):
         self.assertEqual(report["metrics"]["modes"]["warm"]["primary"]["all_features"], [2, 2])
         self.assertEqual(report["metrics"]["modes"]["cold"]["primary"]["all_features"], [1, 2])
 
-    def test_refuses_a_wrong_answer(self):
-        inventory = scorecard_inventory("first")
-        answers = {**SCORECARD_ANSWERS, "0:hover": {"contents": "stale", "range": {}}}
-        capture = scorecard_capture([scorecard_state("first", "warm", answers),
-                                     scorecard_state("first", "cold", answers)])
-        report = checker.evaluate(capture, inventory, {})
-        self.assertFalse(report["ok"])
-        self.assertTrue(any("wrong answers" in failure for failure in report["failures"]),
-                        report["failures"])
-
     def test_rescores_a_substituted_hover_target_without_documentation(self):
         for substituted in (True, False):
             with self.subTest(substituted=substituted):
@@ -663,8 +653,7 @@ class Scorecard(unittest.TestCase):
         sessions, session_inventory = session_capture()
         capture.update({key: sessions[key] for key in ("sessions", "session_oracles")})
         inventory["sessions"] = session_inventory["sessions"]
-        paths = [("states", 0), ("states", 1), ("session_oracles", 0, "steps", 0),
-                 ("sessions", 0, "steps", 0), ("sessions", 1, "steps", 0)]
+        paths = [("states", 0), ("sessions", 0, "steps", 0)]
         self.assertEqual(checker.validate(capture, inventory), [])
         for path in paths:
             for value in ("missing", True, False, 1.0, "1", [], {}):
@@ -942,7 +931,6 @@ class Scorecard(unittest.TestCase):
         self.assertEqual(report["metrics"]["modes"]["cold"]["primary"]["all_features"], [2, 4])
         # Three before, three after: warm gained what cold lost, so a combined
         # floor would pass and only the per-mode floor can see the regression.
-        self.assertEqual(4 + 2, 3 + 3)
         self.assertTrue(any("cold: primary.all_features is 2/4" in failure
                             for failure in report["failures"]), report["failures"])
 

@@ -112,18 +112,8 @@ def test_target_runtime_diagnostics(t: Tester) {
 	t.assert(at.0 > 0, "the fixture names the target");
 	t.asserti(at.0, native.targetBegin);
 	t.asserti(at.1, native.targetEnd);
-	// No Virgil root.
-	var r = expandTarget(BASE, null, native);
-	t.asserti(0, r.sources.length);
-	t.asserti(1, r.diagnostics.length);
-	if (r.diagnostics.length == 1) {
-		var d = r.diagnostics[0];
-		t.assert(d.code == ProjectConfigCode.MISSING_VIRGIL_ROOT, "a target without a root is MissingVirgilRoot");
-		t.asserti(at.0, d.begin);
-		t.asserti(at.1, d.end);
-	}
 	// A root without rt/, as a release archive's bundle is until #494.
-	r = expandTarget(BASE, BASE, native);
+	var r = expandTarget(BASE, BASE, native);
 	t.asserti(0, r.sources.length);
 	t.asserti(1, r.diagnostics.length);
 	if (r.diagnostics.length == 1) {

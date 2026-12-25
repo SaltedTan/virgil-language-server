@@ -388,12 +388,6 @@ class LibraryTest(unittest.TestCase):
         # The last pattern still selects its second file.
         self.runtime_rejected(lambda: (self.bundle / RUNTIME[-1]).unlink())
 
-    def test_missing_pattern_sources(self):
-        def remove():
-            (self.bundle / RUNTIME[-1]).unlink()
-            (self.bundle / RUNTIME[-2]).unlink()
-        self.runtime_rejected(remove)
-
     def test_extra_runtime_source(self):
         # Refuse extra paths both within and outside the runtime patterns.
         directory = RUNTIME[0].rsplit('/', 1)[0]

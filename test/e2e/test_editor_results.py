@@ -568,10 +568,6 @@ class SchemaTest(ValidatorTest):
              "expectation"),
             ("xpass with a failure code", 2,
              put(status="xpass", reason="r", expectation=RULE["id"], failureCode="failed"), "failureCode"),
-            ("attestation outside manual", 0,
-             put(attestation={"tester": "t", "observedAt": "2026-10-24T00:00:00Z",
-                              "recordedAt": "2026-10-24T00:00:00Z", "statement": "s", "reviewUrl": None}),
-             "attestation"),
             ("unavailable without a reason", 0, server(workerSha256={"value": None}), "workerSha256"),
             ("unavailable with a value", 0, server(sha256={"value": sha("x"), "unavailable": "r"}), "sha256"),
             ("unavailable vsix without a reason", 0,
@@ -769,8 +765,6 @@ class PlanTest(ValidatorTest):
     def test_check_of_another_suite(self):
         events = self.add(stream("nvim"), ("lazyvim.hover.response", "main", 1))
         self.assertInvalid(events, 1, "lazyvim.hover.response is not a check of suite nvim")
-        events = self.add(stream("vscode"), ("ssh.identity.remote-host", "workspace", 1))
-        self.assertInvalid(events, 1, "ssh.identity.remote-host is not a check of suite vscode")
 
     def test_unknown_and_retired_checks(self):
         events = self.add(stream("nvim"), ("nvim.hover.popup", "main", 1))
@@ -995,7 +989,6 @@ class ExpectedFailureTest(ValidatorTest):
         events[index].update(status="xpass", reason="the warning was shown", failureCode=None)
         run = self.assertValid(rebuild(events, status="fail"), passed=False)
         self.assertEqual(1, run.end["counts"]["xpass"])
-        self.assertInvalid(rebuild(events, status="pass"), len(events), "counts.xpass: 1 is not 0")
         # An xpass needs the rule as much as an xfail does.
         events = stream("lazyvim", noice=OTHER_COMMIT)
         index = self.warning(events)

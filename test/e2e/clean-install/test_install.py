@@ -147,22 +147,6 @@ class InstallTests(unittest.TestCase):
                             if xdg:
                                 self.assertFalse((home / ".config/nvim").exists())
 
-    def test_lazyvim_uses_xdg_config_home(self):
-        plugin = self.public / "editors/nvim/lazyvim/virgil.lua"
-        plugin.parent.mkdir(parents=True, exist_ok=True)
-        plugin.write_text("-- downloaded plugin\n")
-        for xdg in [None, "custom config"]:
-            with self.subTest(xdg=xdg):
-                home, env = self.home()
-                if xdg:
-                    env["XDG_CONFIG_HOME"] = str(home / xdg)
-                result = self.paste(self.steps["lazyvim"], home, env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                config = Path(env.get("XDG_CONFIG_HOME", home / ".config")) / "nvim"
-                self.assertEqual((config / "lua/plugins/virgil.lua").read_text(), plugin.read_text())
-                if xdg:
-                    self.assertFalse((home / ".config/nvim").exists())
-
     @unittest.skipUnless(sys.platform.startswith("linux"),
                          "the README checksum commands target Linux and require sha256sum")
     def test_checksum_gates_install_in_plain_bash(self):

@@ -592,9 +592,16 @@ def moveFixture(t: Tester, from: string, to: string) -> bool {
 }
 def test_aggregate_preflight_transfer(t: Tester) {
 	var fixtures = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "project-fixtures");
-	for (scenario in [("aggregate-references", 512), ("aggregate-paths", 256)]) {
+	def FILES = 8;
+	def REFERENCES = 8192, PATH_BYTES = 4 * 1024 * 1024;
+	// Each scenario fills one limit, lowered so that few files reach it.
+	for (scenario in [("aggregate-references", 32, PATH_BYTES), ("aggregate-paths", REFERENCES, 32 * 1024)]) {
 		var base = ProjectFiles.join(fixtures, scenario.0), a = ProjectFiles.join(base, "A"), b = ProjectFiles.join(base, "B");
 		var w = WorkspaceProjects.new(DocumentStore.new(null, DocumentLimits.MAX_BYTES));
+		t.asserti(REFERENCES, w.sourceReferenceLimit);
+		t.asserti(PATH_BYTES, w.sourcePathLimit);
+		w.sourceReferenceLimit = scenario.1;
+		w.sourcePathLimit = scenario.2;
 		var first = w.load(ProjectFiles.join(a, ".virgil-lsp.json")), second = w.load(ProjectFiles.join(b, ".virgil-lsp.json"));
 		t.asserti(0, first.diagnostics.length);
 		t.asserti(0, second.diagnostics.length);
@@ -606,12 +613,12 @@ def test_aggregate_preflight_transfer(t: Tester) {
 		var uri = ProjectFiles.uri(first.contexts[0].sources[0].path), revision = first.revision;
 		if (!moveFixture(t, from, to)) return;
 		w.forDocument(uri);
-		for (c in [first, second]) { for (ctx in c.contexts) t.asserti(scenario.1, ctx.sources.length); }
+		for (c in [first, second]) { for (ctx in c.contexts) t.asserti(FILES, ctx.sources.length); }
 		t.assert(w.forAnalysis(uri).active != null, "same preflight admits released capacity");
 		t.asserti(0, first.diagnostics.length);
 		t.asserti(0, second.diagnostics.length);
-		for (ctx in first.contexts) t.asserti(scenario.1 + 1, ctx.sources.length);
-		for (ctx in second.contexts) t.asserti(scenario.1 - 1, ctx.sources.length);
+		for (ctx in first.contexts) t.asserti(FILES + 1, ctx.sources.length);
+		for (ctx in second.contexts) t.asserti(FILES - 1, ctx.sources.length);
 		t.assert(first.revision == revision, "source transfer keeps configuration revision");
 		var spare = ProjectFiles.join(base, "Spare.txt"), extra = ProjectFiles.join(ProjectFiles.parent(to), "Extra.v3");
 		if (moveFixture(t, spare, extra)) {
@@ -623,11 +630,11 @@ def test_aggregate_preflight_transfer(t: Tester) {
 			w.forAnalysis(uri);
 			t.asserti(0, first.diagnostics.length);
 			t.asserti(0, second.diagnostics.length);
-			for (ctx in second.contexts) t.asserti(scenario.1 - 1, ctx.sources.length);
+			for (ctx in second.contexts) t.asserti(FILES - 1, ctx.sources.length);
 		}
 		moveFixture(t, to, from);
 		w.forAnalysis(uri);
-		for (c in [first, second]) { for (ctx in c.contexts) t.asserti(scenario.1, ctx.sources.length); }
+		for (c in [first, second]) { for (ctx in c.contexts) t.asserti(FILES, ctx.sources.length); }
 	}
 }
 def test_active_precedence(t: Tester) {

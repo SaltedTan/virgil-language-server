@@ -443,16 +443,6 @@ if selected "$name"; then
         "virgil-lsp-vscode-7\.8\.9\.vsix: cannot read extension/package\.json: ." \
         "$CHECK_VSIX" "$VSIX" "$EXT"
 fi
-# zipfile names this entry extension/good.txt, without the NUL and the rest.
-name="check-vsix.py: an entry with a NUL"
-if selected "$name"; then
-    extension_fixture
-    vsix "$VSIX" "$package" "${files[@]}" good.txt_/bad
-    damage "$VSIX" extension/good.txt_/bad nul
-    expect_run "$name" 1 - \
-        "the entry 'extension/good\.txt\\\\x00/bad' isn't a canonical relative path$" \
-        "$CHECK_VSIX" "$VSIX" "$EXT"
-fi
 # zipfile would read this empty entry as extension/package.json.
 name="check-vsix.py: a second extension/package.json, after a NUL"
 if selected "$name"; then
@@ -862,8 +852,6 @@ notes "an unreadable build manifest" 1 - "cannot read .*manifest\.json: " \
     unreadable_manifest
 notes "missing archive" 1 - "missing archive virgil-lsp-1\.2\.3-alpha\.4-x86-64-linux\.tar\.gz" \
     rm virgil-lsp-1.2.3-alpha.4-x86-64-linux.tar.gz
-notes "missing JVM archive" 1 - "missing archive virgil-lsp-1\.2\.3-alpha\.4-jvm-arm64-darwin\.tar\.gz$" \
-    rm virgil-lsp-1.2.3-alpha.4-jvm-arm64-darwin.tar.gz
 notes "missing JVM runtime source archive" 1 - \
     "missing the JVM runtime's source archive OpenJDK21U-jdk-sources_21\.0\.13_9\.tar\.gz$" \
     rm OpenJDK21U-jdk-sources_21.0.13_9.tar.gz

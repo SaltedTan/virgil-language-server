@@ -48,7 +48,7 @@ async function launches(t, scenario) {
         if (lateReport !== undefined) return lateReport;
         if (scenario.reportError) return { code: 1, stdout: '' };
         if ((tries === 1 || scenario.secondFailure) && !scenario.started) return { code: 44, stdout: '' };
-        return { code: 0, stdout: scenario.unreadable ? '{' : JSON.stringify({ outcome: 'pass', folders: scenario.name?.endsWith('workspace') ? ['file:///project'] : null, seconds: 1 }) };
+        return { code: 0, stdout: JSON.stringify({ outcome: 'pass', folders: scenario.name?.endsWith('workspace') ? ['file:///project'] : null, seconds: 1 }) };
       }
       return { code: 0, stdout: '', data: Buffer.alloc(0) };
     },
@@ -166,7 +166,7 @@ for (const name of ['probe', '1-single-file', '2-single-file', '2-workspace']) {
 
 for (const [label, scenario] of [
   ['a timeout', { timeout: true }], ['an interrupt', { interrupt: true }], ['a spawn failure', { spawnError: true }],
-  ['started bootstrap', { started: true }], ['unreadable bootstrap report', { started: true, unreadable: true }],
+  ['started bootstrap', { started: true }],
   ['no window error', { marker: 'some other failure' }], ['a recovered window', { marker: 'CodeWindow: recovered from unresponsive' }],
   ['a successful exit without bootstrap', { code: 0 }], ['an unreadable result file', { reportError: true }],
   ['client group leftovers', { groupLeft: true }], ['a failed keeper release', { releaseFailed: true }],

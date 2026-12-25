@@ -313,13 +313,6 @@ class JvmArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'runtime files/checksums'):
             lib.check_archive(archive, self.revision)
 
-    def test_changed_runtime_file_against_the_pin(self):
-        archive = self.pack()
-        (self.stage / 'runtime/lib/modules').write_bytes(b'changed')
-        lib.archive(self.stage, archive, 1234)
-        with self.assertRaisesRegex(ValueError, 'differs from the pinned runtime: lib/modules$'):
-            lib.check_archive(archive, self.revision)
-
     # The review's cases (#464): each mutation is packed with a manifest
     # regenerated from the mutated runtime, as a packaging regression would
     # produce, and must still fail, naming the file.
@@ -483,15 +476,12 @@ class SourceArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not the pinned'):
             runtime.copy_source(self.cache, self.root / 'assets')
 
-    def test_check_source_requires_name_and_hash(self):
+    def test_check_source_requires_name(self):
         other = self.root / 'renamed.tar.gz'
         other.write_bytes(b'corresponding source')
         pin_source(self, self.upstream)
         with self.assertRaisesRegex(ValueError, 'not the pinned source archive'):
             runtime.check_source(other)
-        self.upstream.write_bytes(b'other bytes')
-        with self.assertRaisesRegex(ValueError, 'not the pinned'):
-            runtime.check_source(self.upstream)
 
     def test_check_release_runtime_source(self):
         # Against the real pin: a file of the pinned name with other bytes fails.

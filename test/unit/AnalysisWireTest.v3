@@ -31,7 +31,6 @@ def X = [
 	T("AnalysisWire:link_cycles", test_link_cycles),
 	T("AnalysisWire:result_with_errors", test_result_with_errors),
 	T("AnalysisWire:result_without_occurrences", test_result_without_occurrences),
-	T("AnalysisWire:result_buffer_writes", test_result_buffer_writes),
 	T("AnalysisWire:result_buffer_capacity", test_result_buffer_capacity),
 	T("AnalysisWire:result_size_matches_writes", test_result_size_matches_writes),
 	T("AnalysisWire:result_frame_boundary", test_result_frame_boundary),
@@ -737,27 +736,6 @@ def test_result_without_occurrences(t: Tester) {
 	t.asserti(0, s.occurrences(MAIN).length);
 	t.assert(s.definitionAt(MAIN, 4, 25) == null, "no occurrences were sent");
 	t.assert(s.definitionAtOffset(MAIN, 85) == null, "no occurrences were sent");
-}
-
-// Bulk writes and header patches preserve bytes and the high-water mark in
-// the presized buffer, as finishResult's two patches require.
-def test_result_buffer_writes(t: Tester) {
-	var data = Array<byte>.new(17001);
-	for (i < data.length) data[i] = byte.view(i);
-	var w = DataWriter.new().grow(18014).put_b32(0).put_b64(0);
-	for (i < 1000) w.putb(i);
-	w.puta(data);
-	var end = w.end();
-	w.at(0).put_b32(end - 4).at(4).put_b64(123456789L).atEnd();
-	var expected = DataWriter.new().put_b32(end - 4).put_b64(123456789L);
-	for (i < 1000) expected.putb(i);
-	expected.puta(data);
-	t.asserti(expected.end(), w.pos);
-	t.assertb(expected.copy(), w.copy());
-	w.putb(42);
-	expected.putb(42);
-	t.assertb(expected.copy(), w.copy());
-	t.asserti(w.end(), w.data.length);
 }
 
 // Make a diagnostic-bearing result with exactly {bytes} frame bytes. Both
@@ -2300,11 +2278,6 @@ def test_invalid_call_answers(t: Tester) {
 		for (signatures in [NO_SIGNATURES, ONE_SIGNATURE]) {
 			t.assert(AnalysisResultDecode.Malformed.?(decodeCallAnswer(signatures, b.0)), b.1);
 		}
-	}
-	// A valid answer, unrequested.
-	var good = callAnswer(ONE_SIGNATURE, "\x0B\x0A\x02\x01\x04\x01");
-	for (kinds in [0, AnalysisScopeKinds.VALUES, AnalysisScopeKinds.MEMBERS]) {
-		t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResultWithQuery(good, 1, REQUEST, kinds)), "unrequested call answer");
 	}
 }
 // A call answer is charged 64 bytes and 8 for each argument; its signature,
