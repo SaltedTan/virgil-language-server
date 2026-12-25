@@ -11,6 +11,8 @@ def X = [
 	T("LspResultReuse:closed_file_changed", test_closed_changed),
 	T("LspResultReuse:undo_after_failure", test_undo_after_failure),
 	T("LspResultReuse:evicted", test_evicted),
+	T("LspResultReuse:evicted_stale_stamp", test_evicted_stale_stamp),
+	T("LspResultReuse:evicted_gains_file", test_evicted_gains_file),
 	T("LspResultReuse:idle_after_failure", test_idle_after_failure),
 	T("LspResultReuse:off", ResultReuse.off(_, test_off)),
 	()
@@ -32,6 +34,7 @@ def PARTIAL_A = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent 
 def PARTIAL_B = "class Square extends Shape {\n\tdef area() -> int { return Make.unit(); }\n}\ncomponent Use {\n\tdef total(s: Shape) -> int { return s.area() + Make.unit(); }\n}\n";
 def PARTIAL_C = "component Extra {\n\tdef more() -> int { return Make.unit() + 2; }\n}\n";
 def IDLE_MS = 500;
+def EMPTY = "{\"version\":1,\"projects\":[]}";
 // An open document with an error, whose publications carry its version.
 def ERROR_A = Strings.format1("%scomponent Broken { def value() -> int { return missing; } }\n", PARTIAL_A);
 def session(t: Tester) -> PartialScheduler { return sessionWith(t, PARTIAL_A); }
@@ -62,6 +65,16 @@ def write(t: Tester, s: PartialScheduler, name: string, text: string) {
 	t.assert(fd >= 0, "file written");
 	System.fileWriteK(fd, text, 0, text.length);
 	System.fileClose(fd);
+}
+// The number of diagnostics last published for {uri}, or -1.
+def errors(messages: Vector<HashMap<string, JsonValue>>, uri: string) -> int {
+	for (i = messages.length - 1; i >= 0; i--) {
+		if (!JsonValue.JObject.?(messages[i]["params"])) continue;
+		var params = JsonValue.JObject.!(messages[i]["params"]).v;
+		if (!params.has("diagnostics") || !Strings.equal(uri, JsonValue.String.!(params["uri"]).v)) continue;
+		return JsonValue.JArray.!(params["diagnostics"]).v.length;
+	}
+	return -1;
 }
 // The document version of the last diagnostics published for {name}, or -1.
 def publishedVersion(s: PartialScheduler, name: string) -> int {
@@ -179,10 +192,71 @@ def test_evicted(t: Tester) {
 	s.open(t, "B.v3", PARTIAL_B);
 	t.asserti(1, run(s));
 	t.assertz(true, s.hasData("B.v3"));
+	// Closing it isn't, and its error, if any, is published again.
+	ctx.snapshot = null;
+	ctx.evicted = true;
+	t.assert(s.store.close(s.uri("B.v3")) == null, "close");
+	t.asserti(0, run(s));
 	// A context without a snapshot that admission didn't free is analyzed.
 	ctx.snapshot = null;
+	ctx.evicted = false;
 	t.asserti(1, run(s));
 	s.close();
+}
+
+// The diagnostics of a freed snapshot are published again, with the new
+// versions and disk stamps. Otherwise the empty change, which finds the
+// dependency's stamp newer than the published one, would drop the error with
+// nothing to restore it.
+def test_evicted_stale_stamp(t: Tester) {
+	var s = SemanticTestSession.new(), uri = s.uri("main.v3");
+	var main = Strings.format1("%s\ncomponent Broken { def value() -> int { return missing; } }\n", s.main);
+	s.open("main.v3", 1, main);
+	s.settle();
+	t.asserti(1, errors(s.messages, uri));
+	var ctx = s.server.projects.forDocument(uri).active, generation = s.supervisor.generation;
+	ctx.snapshot = null;
+	ctx.evicted = true;
+	for (version = 2; version < 4; version++) {
+		var change = Strings.newMap<JsonValue>();
+		change["uri"] = JsonValue.String(s.uri("shapes.v3"));
+		change["type"] = JsonValue.Int(2);
+		s.watched([JsonValue.JObject(change)]);
+		s.settle();
+		s.versionOnly("main.v3", version);
+		s.settle();
+		t.asserti(1, errors(s.messages, uri));
+	}
+	t.assert(ctx.snapshot == null && ctx.evicted, "the eviction stands");
+	t.asserti(generation, s.supervisor.generation);
+	s.server.close();
+}
+
+// A project whose snapshot was freed comes to own a file when a nested
+// project drops it, and publishes that file's errors, which its own sources
+// always had.
+def test_evicted_gains_file(t: Tester) {
+	var source = "component A { }\n", nested = "{\"version\":1,\"projects\":[{\"name\":\"n\",\"sources\":[\"%s\"]}]}";
+	var s = RenameTestSession.new("rename-budget", [
+		(".virgil-lsp.json", "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"Kinds.v3\",\"a/G.v3\"]}]}"),
+		("a/.virgil-lsp.json", Strings.format1(nested, "G.v3")),
+		("b/.virgil-lsp.json", EMPTY), ("c/.virgil-lsp.json", EMPTY),
+		("Kinds.v3", source), ("a/G.v3", "component G { def value() -> int { return missing; } }\n")], true, null, t);
+	s.open("Kinds.v3", 1, source);
+	s.settle();
+	var ctx = s.server.projects.forDocument(s.uri("Kinds.v3")).active, uri = s.uri("a/G.v3");
+	t.assert(s.server.projects.forDocument(uri).active != ctx, "the nested project owns it");
+	t.asserti(1, errors(s.notifications, uri));
+	ctx.snapshot = null;
+	ctx.evicted = true;
+	s.write(t, "a/.virgil-lsp.json", Strings.format1(nested, "Other.v3"));
+	s.reportChanged("a/.virgil-lsp.json");
+	s.settle();
+	t.assert(s.server.projects.forDocument(s.uri("Kinds.v3")).active == ctx, "the outer project is the same");
+	t.assert(ctx.snapshot == null && ctx.evicted, "its result was reused");
+	t.assert(s.server.projects.forDocument(uri).active == ctx, "the outer project owns the file");
+	t.asserti(1, errors(s.notifications, uri));
+	s.server.close();
 }
 
 // An event after a failed idle completion lets it run again, although the

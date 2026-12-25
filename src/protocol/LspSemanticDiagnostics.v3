@@ -26,9 +26,10 @@ class LspSemanticRun(context: ProjectContext, keys: Array<string>, inputs: LspAn
 	var reference: LspCheckedProgram;
 	var checkedPaths: OrderedStringMap<bool>;
 }
-// What an automatic analysis was given: each source's version, and its length
-// and hash.
-class LspAnalyzedSources(versions: Array<AnalysisDocumentVersion>, stamps: Array<(int, u64)>) { }
+// What an automatic analysis was given, each source's version, and its length
+// and hash, and the diagnostics it gave, whose count and size are bounded, so
+// admission doesn't count them.
+class LspAnalyzedSources(versions: Array<AnalysisDocumentVersion>, stamps: Array<(int, u64)>, result: AnalysisSnapshot) { }
 // Whether a scheduled analysis whose sources are the bytes of the context's
 // last one uses that result (LspSemanticDiagnostics.reuse). A build can turn
 // it off (Makefile, REUSE), and a test.
@@ -632,41 +633,44 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// the open or close of a file whose text is the disk's, changes none. Then
 	// the snapshot describes {inputs} too: it is stamped with them and
 	// published again. It must have the occurrences that the analysis would
-	// collect. If admission freed the snapshot, the published diagnostics still
-	// stand, unless a document that this context owns opened or closed, and a
+	// collect. If admission freed the snapshot, its diagnostics are published
+	// again without it, unless a document that this context owns opened, and a
 	// request that needs the snapshot demands it as before.
 	private def reuse(ctx: ProjectContext, keys: Array<string>, inputs: LspAnalysisInputs, complete: bool) -> bool {
 		var last = ctx.analyzed, now = inputs.versions, s = ctx.snapshot;
 		if (!LspResultReuse.enabled || last == null || last.versions.length != now.length) return false;
 		if (complete && (s == null || !s.complete)) return false;
-		if (s != null && s.documentVersions != last.versions) return false;
+		if (if(s == null, !wasEvicted, s.documentVersions != last.versions)) return false;
+		var opened = false;
 		for (i < now.length) {
 			var old = last.versions[i], v = now[i];
 			// A substituted text isn't its document's.
 			if (!Strings.equal(old.uri, v.uri) || old.substitution != null || v.substitution != null) return false;
 			if (v.identity != null && v.identity == old.identity) continue;
-			if (s != null && !s.complete && v.identity != null && old.identity == null) return false;
+			if (v.identity != null && old.identity == null) opened = true;
 			var p = sourceStamp(inputs, i);
 			if (p.0 != last.stamps[i].0 || p.1 != last.stamps[i].1) return false;
 		}
-		if (s == null) {
-			if (!wasEvicted) return false;
+		if (opened && s != null && !s.complete) return false;
+		if (opened && s == null) {
 			var owners = projects.sourceOwners(ctx, ProjectLookupInstant.new());
-			for (i < now.length) if (owners[i] == ctx && now[i].identity != last.versions[i].identity) return false;
-			ctx.evicted = true;
-		} else {
-			s.restamp(now, sentTexts(inputs));
+			for (i < now.length) if (owners[i] == ctx && now[i].identity != null && last.versions[i].identity == null) return false;
 		}
-		ctx.analyzed = LspAnalyzedSources.new(now, last.stamps);
 		projects.used(ctx);
 		if (BenchProbe.enabled) BenchProbe.server(0, "reused_result", if(s != null, 1, 2));
-		if (s == null) return true;
 		// What a completed analysis leaves, except what the bytes decide.
-		supervisor.reused(s);
-		inputs.cacheCompleted(ctx, projects.parseableText, s);
-		if (!s.complete) awaitIdle(ctx);
+		if (s != null) {
+			s.restamp(now, sentTexts(inputs));
+			supervisor.reused(s);
+			inputs.cacheCompleted(ctx, projects.parseableText, s);
+			if (!s.complete) awaitIdle(ctx);
+		} else {
+			ctx.evicted = true;
+			last.result.restamp(now, null);
+		}
+		ctx.analyzed = LspAnalyzedSources.new(now, last.stamps, last.result);
 		failureReported = false;
-		publish(LspSemanticRun.new(ctx, keys, inputs, s.complete, false), s);
+		publish(LspSemanticRun.new(ctx, keys, inputs, complete, false), if(s != null, s, last.result));
 		return true;
 	}
 	// The partial snapshot of {ctx} can start one idle completion.
@@ -680,10 +684,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	private var wasEvicted: bool;
 	// Whether the last call of start used the context's last result.
 	private var reused: bool;
-	private def analyzedSources(inputs: LspAnalysisInputs) -> LspAnalyzedSources {
+	private def analyzedSources(inputs: LspAnalysisInputs, result: AnalysisSnapshot) -> LspAnalyzedSources {
 		var stamps = Array<(int, u64)>.new(inputs.versions.length);
 		for (i < stamps.length) stamps[i] = sourceStamp(inputs, i);
-		return LspAnalyzedSources.new(inputs.versions, stamps);
+		return LspAnalyzedSources.new(inputs.versions, stamps, result.diagnosticsOnly());
 	}
 	private def sourceStamp(inputs: LspAnalysisInputs, i: int) -> (int, u64) {
 		var v = inputs.versions[i];
@@ -967,7 +971,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 					}
 				}
 				ctx.snapshot = snapshot;
-				if (LspResultReuse.enabled) ctx.analyzed = analyzedSources(run.inputs);
+				if (LspResultReuse.enabled) ctx.analyzed = analyzedSources(run.inputs, snapshot);
 				recordChecked(run, snapshot);
 				// Each partial snapshot can start one idle completion.
 				if (!snapshot.complete) awaitIdle(ctx);
@@ -1124,7 +1128,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			lists.semantic(run.keys[i], ctx, inputs.versions, if(found[i] != null, found[i].extract(), []));
 		}
 		lists.clearOwned(ctx, keep);
-		if (compareOpen != null) compareOpen(ctx, snapshot, owners);
+		// The diagnostics of a freed snapshot (reuse) have nothing to compare.
+		if (compareOpen != null && ctx.snapshot == snapshot) compareOpen(ctx, snapshot, owners);
 	}
 	private def discard(ctx: ProjectContext, snapshot: AnalysisSnapshot, why: string) {
 		log(info, Strings.format3("discarded analysis %d of project %s: %s", snapshot.generation, ctx.definition.name, why));
