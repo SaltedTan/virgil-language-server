@@ -69,6 +69,8 @@ class WorkerProcess {
 		}
 		return WorkerEvent.None;
 	}
+	// Whether part of a message has arrived.
+	def answering() -> bool { return reader.midFrame(); }
 	// Ends the process if it is still running, waits for it, and closes the
 	// pipes. Returns a description of how it ended, such as "exit status 255".
 	def terminate() -> string {
@@ -120,6 +122,11 @@ component WorkerProcesses {
 		var signal = status & 0x7F;
 		if (signal == 0) return Strings.format1("exit status %d", (status >> 8) & 0xFF);
 		return Strings.format1("signal %d", signal);
+	}
+	// Whether {status}, from describeStatus, is that of a worker which its own
+	// alarm ended (HostOs.setAlarm): SIGALRM, or 128 more as an exit status.
+	def endedByAlarm(status: string) -> bool {
+		return Strings.equal(status, "signal 14") || Strings.equal(status, "exit status 142");
 	}
 	private def closeAll(fds: Array<int>) {
 		for (fd in fds) {

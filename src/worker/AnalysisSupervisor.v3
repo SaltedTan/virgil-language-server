@@ -181,20 +181,6 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	// Called after poll (including a timeout). Returns Pending until completed.
 	def onPoll() -> AnalysisOutcome {
 		if (!pending) return AnalysisOutcome.Pending;
-		var now = System.ticksMs();
-		// The caller polls until the deadline, so arriving well after it means
-		// that this process was stopped, suspended, or blocked writing to a
-		// client that didn't read. The worker may have answered long ago, so it
-		// gets its time again, once.
-		if (now - deadline > LATE_MS && !extended) {
-			extended = true;
-			deadline = now + if(starting, limits.startTimeoutMs, limits.timeoutMs);
-		}
-		if (deadline - now <= 0) {
-			if (starting) return discard(AnalysisFailure.UNAVAILABLE, "sent no handshake before the startup deadline");
-			return discard(AnalysisFailure.TIMED_OUT,
-				Strings.format1("exceeded the analysis time limit of %d ms and was killed", limits.timeoutMs));
-		}
 		match (worker.onPoll()) {
 			Message(payload) => {
 				if (starting) {
@@ -252,8 +238,25 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 				if (reason != null) what = Strings.format2("%s: %s", what, reason);
 				return discard(if(starting, AnalysisFailure.UNAVAILABLE, AnalysisFailure.CRASHED), what);
 			}
-			_ => return AnalysisOutcome.Pending;
+			// Only a worker that hasn't answered can be past its deadline.
+			_ => return checkDeadline();
 		}
+	}
+	// Kills the worker if the deadline has passed. But the caller polls until
+	// the deadline, so arriving well after it means that this process was
+	// stopped, suspended, or blocked writing to a client that didn't read.
+	// Then, or if part of the answer has arrived, the worker gets its time
+	// again, once.
+	private def checkDeadline() -> AnalysisOutcome {
+		var late = System.ticksMs() - deadline;
+		if (late < 0) return AnalysisOutcome.Pending;
+		if (!extended && (late > LATE_MS || worker.answering())) {
+			extended = true;
+			deadline = System.ticksMs() + if(starting, limits.startTimeoutMs, limits.timeoutMs);
+			return AnalysisOutcome.Pending;
+		}
+		if (starting) return discard(AnalysisFailure.UNAVAILABLE, "sent no handshake before the startup deadline");
+		return discard(AnalysisFailure.TIMED_OUT, Strings.format1("exceeded the analysis time limit of %d ms and was killed", limits.timeoutMs));
 	}
 	// Synchronous development CLI and unit-test client.
 	def analyze(sources: Array<AnalysisSource>, options: Array<string>, target: AnalysisTarget,
@@ -296,6 +299,11 @@ class AnalysisSupervisor(workerPath: string, limits: AnalysisWorkerLimits) {
 	}
 	private def discard(failure: AnalysisFailure, what: string) -> AnalysisOutcome {
 		var pid = worker.pid, status = worker.terminate(), query = queryOnly;
+		// If this process was late, a hung worker's own alarm can come first.
+		if (failure == AnalysisFailure.CRASHED && WorkerProcesses.endedByAlarm(status)) {
+			failure = AnalysisFailure.TIMED_OUT;
+			what = Strings.format1("exceeded the analysis time limit of %d ms", limits.timeoutMs);
+		}
 		worker = null;
 		starting = false;
 		clearPending();
