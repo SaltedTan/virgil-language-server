@@ -48,7 +48,7 @@ async function launches(t, scenario) {
         if (lateReport !== undefined) return lateReport;
         if (scenario.reportError) return { code: 1, stdout: '' };
         if ((tries === 1 || scenario.secondFailure) && !scenario.started) return { code: 44, stdout: '' };
-        return { code: 0, stdout: scenario.unreadable ? '{' : JSON.stringify({ outcome: 'pass', folders: scenario.name?.endsWith('workspace') ? ['file:///project'] : null, seconds: 1 }) };
+        return { code: 0, stdout: JSON.stringify({ outcome: 'pass', folders: scenario.name?.endsWith('workspace') ? ['file:///project'] : null, seconds: 1 }) };
       }
       return { code: 0, stdout: '', data: Buffer.alloc(0) };
     },
