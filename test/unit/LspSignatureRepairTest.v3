@@ -580,9 +580,9 @@ def test_answer_too_large(t: Tester) {
 
 // An analysis past the time limit leaves null.
 def test_time_limit(t: Tester) {
-	var s = session(t);
+	var s = sessionOn(ExecutableFiles.adjacent("stall/virgil-lsp-worker"), t);
 	s.limits.timeoutMs = 0;
-	var id = request(t, s, inRun("\t\tUtil.add($"));
+	var id = request(t, s, inRun("\t\t// workerStallsHere\n\t\tUtil.add($"));
 	s.settle();
 	t.assert(isNull(s, id), "null after a timeout");
 	t.asserti(1, s.count(id));
