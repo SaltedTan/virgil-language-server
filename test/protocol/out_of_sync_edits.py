@@ -364,6 +364,8 @@ def refusal_before_analysis(exe, root):
         s.prepares("a.v3", A_USE)
         broken = "component A {\n"
         for replace_while_waiting in (False, True):
+            # Text that isn't the last analyzed, whose result would be reused.
+            broken += "\n"
             with paused_worker(s):
                 s.change("a.v3", broken)
                 prepare = s.send_prepare("a.v3", A_USE)

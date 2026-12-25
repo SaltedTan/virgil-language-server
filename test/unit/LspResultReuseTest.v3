@@ -1,0 +1,293 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// An automatic analysis whose sources are the bytes of the context's last one
+// uses that result (LspSemanticDiagnostics.reuse). {AnalysisSupervisor.generation}
+// counts the analyses that ran.
+def T = UnitShards.register;
+def X = [
+	T("LspResultReuse:same_bytes", test_same_bytes),
+	T("LspResultReuse:open_and_close", test_open_and_close),
+	T("LspResultReuse:closed_file_changed", test_closed_changed),
+	T("LspResultReuse:undo_after_failure", test_undo_after_failure),
+	T("LspResultReuse:evicted", test_evicted),
+	T("LspResultReuse:evicted_stale_stamp", test_evicted_stale_stamp),
+	T("LspResultReuse:evicted_gains_file", test_evicted_gains_file(_, false)),
+	T("LspResultReuse:evicted_gains_open_file", test_evicted_gains_file(_, true)),
+	T("LspResultReuse:idle_after_failure", test_idle_after_failure),
+	T("LspResultReuse:off", ResultReuse.off(_, test_off)),
+	()
+];
+
+component ResultReuse {
+	// Runs {test} with every scheduled analysis run, for one about something
+	// else that analyzes the same sources again, such as which analysis is the
+	// latest, or how a partial result of the same sources merges.
+	def off(t: Tester, test: Tester -> void) {
+		LspResultReuse.enabled = false;
+		test(t);
+		LspResultReuse.enabled = LspResultReuse.DEFAULT;
+	}
+}
+
+// What the project-fixtures/partial-analysis files hold.
+def PARTIAL_A = "class Shape {\n\tdef area() -> int { return 0; }\n}\ncomponent Make {\n\tdef unit() -> int { return 1; }\n}\n";
+def PARTIAL_B = "class Square extends Shape {\n\tdef area() -> int { return Make.unit(); }\n}\ncomponent Use {\n\tdef total(s: Shape) -> int { return s.area() + Make.unit(); }\n}\n";
+def PARTIAL_C = "component Extra {\n\tdef more() -> int { return Make.unit() + 2; }\n}\n";
+def IDLE_MS = 500;
+def EMPTY = "{\"version\":1,\"projects\":[]}";
+// An open document with an error, whose publications carry its version.
+def ERROR_A = Strings.format1("%scomponent Broken { def value() -> int { return missing; } }\n", PARTIAL_A);
+def session(t: Tester) -> PartialScheduler { return sessionWith(t, PARTIAL_A); }
+def sessionWith(t: Tester, a: string) -> PartialScheduler {
+	var s = PartialScheduler.new(t, PARTIAL_C);
+	s.open(t, "A.v3", a);
+	run(s);
+	return s;
+}
+// Schedules the project, as a save does, and returns how many analyses ran.
+def run(s: PartialScheduler) -> int {
+	var before = s.supervisor.generation;
+	s.semantic.schedule([s.context()], false);
+	s.settle();
+	return s.supervisor.generation - before;
+}
+def complete(s: PartialScheduler) {
+	s.semantic.whenAnalyzed(s.context(), s.listener(), true);
+	s.settle();
+}
+def current(s: PartialScheduler) -> bool {
+	var ctx = s.context();
+	return ctx.snapshot != null && LspAnalysisCapture.current(s.store, ctx, ctx.snapshot);
+}
+// Writes {name} on disk, with no event.
+def write(t: Tester, s: PartialScheduler, name: string, text: string) {
+	var fd = System.fileOpen(s.path(name), false);
+	t.assert(fd >= 0, "file written");
+	System.fileWriteK(fd, text, 0, text.length);
+	System.fileClose(fd);
+}
+// The number of diagnostics last published for {uri}, or -1.
+def errors(messages: Vector<HashMap<string, JsonValue>>, uri: string) -> int {
+	for (i = messages.length - 1; i >= 0; i--) {
+		if (!JsonValue.JObject.?(messages[i]["params"])) continue;
+		var params = JsonValue.JObject.!(messages[i]["params"]).v;
+		if (!params.has("diagnostics") || !Strings.equal(uri, JsonValue.String.!(params["uri"]).v)) continue;
+		return JsonValue.JArray.!(params["diagnostics"]).v.length;
+	}
+	return -1;
+}
+// The document version of the last diagnostics published for {name}, or -1.
+def publishedVersion(s: PartialScheduler, name: string) -> int {
+	for (i = s.messages.length - 1; i >= 0; i--) {
+		if (!JsonValue.JObject.?(s.messages[i]["params"])) continue;
+		var params = JsonValue.JObject.!(s.messages[i]["params"]).v;
+		if (!params.has("uri") || !Strings.equal(s.uri(name), JsonValue.String.!(params["uri"]).v)) continue;
+		return if(params.has("version"), JsonValue.Int.!(params["version"]).v, -1);
+	}
+	return -1;
+}
+
+// A save, and a change that leaves the text, analyze nothing; the snapshot is
+// current for the new version, whose diagnostics are published. Each change
+// of a byte since the last analysis is analyzed, an undo too.
+def test_same_bytes(t: Tester) {
+	var s = sessionWith(t, ERROR_A), snapshot = s.context().snapshot;
+	t.asserti(0, run(s));
+	t.assert(s.context().snapshot == snapshot, "a save keeps the snapshot");
+	s.change(t, "A.v3", 2, ERROR_A);
+	t.assertz(false, current(s));
+	t.asserti(0, run(s));
+	t.assertz(true, current(s));
+	t.asserti(2, publishedVersion(s, "A.v3"));
+	var edited = Strings.format1("%s\n", ERROR_A);
+	s.change(t, "A.v3", 3, edited);
+	t.asserti(1, run(s));
+	s.change(t, "A.v3", 4, ERROR_A);
+	t.asserti(1, run(s));
+	// An edit undone before its analysis starts changed nothing.
+	s.change(t, "A.v3", 5, edited);
+	s.change(t, "A.v3", 6, ERROR_A);
+	t.asserti(0, run(s));
+	t.assertz(true, current(s));
+	t.asserti(6, publishedVersion(s, "A.v3"));
+	s.close();
+}
+
+// A partial snapshot has no occurrences for a file that opens, so opening it
+// is analyzed. A complete one has them.
+def test_open_and_close(t: Tester) {
+	var s = session(t);
+	s.open(t, "B.v3", PARTIAL_B);
+	t.asserti(1, run(s));
+	t.assertz(true, s.hasData("B.v3"));
+	t.assert(s.store.close(s.uri("B.v3")) == null, "close");
+	t.asserti(0, run(s));
+	t.assertz(true, current(s));
+	complete(s);
+	var ctx = s.context(), snapshot = ctx.snapshot;
+	t.assertz(true, snapshot.complete);
+	s.open(t, "C.v3", PARTIAL_C);
+	t.asserti(0, run(s));
+	t.assert(ctx.snapshot == snapshot && current(s), "the complete snapshot serves the opened file");
+	t.assert(ctx.parseableTexts != null && ctx.parseableTexts[s.uri("C.v3")] != null, "its text is the last parseable one");
+	t.assert(s.store.close(s.uri("C.v3")) == null, "close");
+	t.asserti(0, run(s));
+	t.assertz(true, current(s));
+	// A file that opens with another text than the disk's is analyzed.
+	s.open(t, "C.v3", Strings.format1("%s\n", PARTIAL_C));
+	t.asserti(1, run(s));
+	s.close();
+}
+
+// A closed file rewritten with its own bytes changes nothing; other bytes are
+// analyzed.
+def test_closed_changed(t: Tester) {
+	var s = session(t);
+	write(t, s, "C.v3", PARTIAL_C);
+	t.asserti(0, run(s));
+	write(t, s, "C.v3", "component Extra {\n\tdef more() -> int { return missing; }\n}\n");
+	t.asserti(1, run(s));
+	t.assertz(false, s.context().snapshot.verified);
+	t.asserti(0, run(s));
+	write(t, s, "C.v3", PARTIAL_C);
+	t.asserti(1, run(s));
+	t.assertz(true, s.context().snapshot.verified);
+	s.close();
+}
+
+// An edit whose analysis fails leaves the older result, which is right again
+// once the edit is undone.
+def test_undo_after_failure(t: Tester) {
+	var s = sessionWith(t, ERROR_A), snapshot = s.context().snapshot, budget = s.projects.snapshotBudget;
+	s.projects.snapshotBudget = 0;
+	s.change(t, "A.v3", 2, Strings.format1("%s\n", ERROR_A));
+	t.asserti(0, run(s));
+	t.assertz(false, current(s));
+	s.change(t, "A.v3", 3, ERROR_A);
+	t.asserti(0, run(s));
+	t.assert(s.context().snapshot == snapshot && current(s), "the result stands");
+	t.asserti(3, publishedVersion(s, "A.v3"));
+	s.projects.snapshotBudget = budget;
+	s.change(t, "A.v3", 4, Strings.format1("%s\n", ERROR_A));
+	t.asserti(1, run(s));
+	s.close();
+}
+
+// After admission frees a snapshot, a save still analyzes nothing, and the
+// eviction stands, so a request demands an analysis. Opening a file that the
+// project owns is analyzed.
+def test_evicted(t: Tester) {
+	var s = session(t), ctx = s.context();
+	ctx.snapshot = null;
+	ctx.evicted = true;
+	t.asserti(0, run(s));
+	t.assert(ctx.snapshot == null && ctx.evicted, "the eviction stands");
+	var before = s.supervisor.generation;
+	t.assert(s.semantic.whenAnalyzed(ctx, s.listener(), false) != null, "a request demands an analysis");
+	s.settle();
+	t.asserti(before + 1, s.supervisor.generation);
+	t.assert(current(s) && !ctx.evicted, "which recovers");
+	ctx.snapshot = null;
+	ctx.evicted = true;
+	s.open(t, "B.v3", PARTIAL_B);
+	t.asserti(1, run(s));
+	t.assertz(true, s.hasData("B.v3"));
+	// Closing it isn't, and its error, if any, is published again.
+	ctx.snapshot = null;
+	ctx.evicted = true;
+	t.assert(s.store.close(s.uri("B.v3")) == null, "close");
+	t.asserti(0, run(s));
+	// A context without a snapshot that admission didn't free is analyzed.
+	ctx.snapshot = null;
+	ctx.evicted = false;
+	t.asserti(1, run(s));
+	s.close();
+}
+
+// The diagnostics of a freed snapshot are published again, with the new
+// versions and disk stamps. Otherwise the empty change, which finds the
+// dependency's stamp newer than the published one, would drop the error with
+// nothing to restore it.
+def test_evicted_stale_stamp(t: Tester) {
+	var s = SemanticTestSession.new(), uri = s.uri("main.v3");
+	var main = Strings.format1("%s\ncomponent Broken { def value() -> int { return missing; } }\n", s.main);
+	s.open("main.v3", 1, main);
+	s.settle();
+	t.asserti(1, errors(s.messages, uri));
+	var ctx = s.server.projects.forDocument(uri).active, generation = s.supervisor.generation;
+	ctx.snapshot = null;
+	ctx.evicted = true;
+	for (version = 2; version < 4; version++) {
+		var change = Strings.newMap<JsonValue>();
+		change["uri"] = JsonValue.String(s.uri("shapes.v3"));
+		change["type"] = JsonValue.Int(2);
+		s.watched([JsonValue.JObject(change)]);
+		s.settle();
+		s.versionOnly("main.v3", version);
+		s.settle();
+		t.asserti(1, errors(s.messages, uri));
+	}
+	t.assert(ctx.snapshot == null && ctx.evicted, "the eviction stands");
+	t.asserti(generation, s.supervisor.generation);
+	s.server.close();
+}
+
+// A project whose snapshot was freed comes to own a file when a nested
+// project drops it, and publishes that file's errors, which its own sources
+// always had. If the file is open, the project is analyzed, so that the client
+// is asked to refresh what it shows of it.
+def test_evicted_gains_file(t: Tester, open: bool) {
+	var use = "component G { def value() -> int { return missing; } }\n";
+	var source = "component A { }\n", nested = "{\"version\":1,\"projects\":[{\"name\":\"n\",\"sources\":[\"%s\"]}]}";
+	var s = RenameTestSession.new("rename-budget", [
+		(".virgil-lsp.json", "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"Kinds.v3\",\"a/G.v3\"]}]}"),
+		("a/.virgil-lsp.json", Strings.format1(nested, "G.v3")),
+		("b/.virgil-lsp.json", EMPTY), ("c/.virgil-lsp.json", EMPTY),
+		("Kinds.v3", source), ("a/G.v3", use)], true, null, t);
+	s.open("Kinds.v3", 1, source);
+	if (open) s.open("a/G.v3", 1, use);
+	s.settle();
+	var ctx = s.server.projects.forDocument(s.uri("Kinds.v3")).active, uri = s.uri("a/G.v3");
+	t.assert(s.server.projects.forDocument(uri).active != ctx, "the nested project owns it");
+	t.asserti(1, errors(s.notifications, uri));
+	ctx.snapshot = null;
+	ctx.evicted = true;
+	s.write(t, "a/.virgil-lsp.json", Strings.format1(nested, "Other.v3"));
+	s.reportChanged("a/.virgil-lsp.json");
+	s.settle();
+	t.assert(s.server.projects.forDocument(s.uri("Kinds.v3")).active == ctx, "the outer project is the same");
+	t.assertz(open, ctx.snapshot != null);
+	t.assertz(!open, ctx.evicted);
+	t.assert(s.server.projects.forDocument(uri).active == ctx, "the outer project owns the file");
+	t.asserti(1, errors(s.notifications, uri));
+	s.server.close();
+}
+
+// An event after a failed idle completion lets it run again, although the
+// event's own analysis isn't needed.
+def test_idle_after_failure(t: Tester) {
+	var s = session(t).idleCompletion(IDLE_MS), ctx = s.context(), budget = s.projects.snapshotBudget;
+	t.asserti(0, run(s));
+	t.asserti(1, s.semantic.idleCount());
+	s.projects.snapshotBudget = 0;
+	s.semantic.advance(IDLE_MS);
+	s.semantic.onPoll();
+	s.settle();
+	t.assert(ctx.completionFailure != null && s.semantic.idleCount() == 0, "the completion failed");
+	s.projects.snapshotBudget = budget;
+	t.asserti(0, run(s));
+	t.assert(ctx.completionFailure == null && s.semantic.idleCount() == 1, "it can run again");
+	s.semantic.advance(IDLE_MS);
+	s.semantic.onPoll();
+	s.settle();
+	t.assertz(true, ctx.snapshot.complete);
+	s.close();
+}
+
+// A build or test without reuse analyzes every time.
+def test_off(t: Tester) {
+	var s = session(t);
+	t.asserti(1, run(s));
+	s.close();
+}

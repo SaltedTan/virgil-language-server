@@ -13,12 +13,12 @@ def X = [
 	T("LspSemanticDiagnostics:closed_shared_owner", test_closed_shared_owner),
 	T("LspSemanticDiagnostics:configuration_reassigns_closed_file", test_configuration_reassigns_closed_file),
 	T("LspSemanticDiagnostics:configuration_transfers_between_projects", test_configuration_transfers_between_projects),
-	T("LspSemanticDiagnostics:configuration_events_schedule_loaded_projects", test_configuration_events_schedule_loaded_projects),
+	T("LspSemanticDiagnostics:configuration_events_schedule_loaded_projects", ResultReuse.off(_, test_configuration_events_schedule_loaded_projects)),
 	T("LspSemanticDiagnostics:configuration_edits_drop_obsolete_waiters", test_configuration_edits_drop_obsolete_waiters),
 	T("LspSemanticDiagnostics:hidden_configuration_blocks_parent", test_hidden_configuration_blocks_parent),
 	T("LspSemanticDiagnostics:debounce_timeout", test_debounce_timeout),
 	T("LspSemanticDiagnostics:version_only_update", test_version_only_update),
-	T("LspSemanticDiagnostics:stale_version_only_reanalyzes", test_stale_version_only_reanalyzes),
+	T("LspSemanticDiagnostics:stale_version_only_reanalyzes", ResultReuse.off(_, test_stale_version_only_reanalyzes)),
 	T("LspSemanticDiagnostics:source_membership_version_only", test_source_membership_version_only),
 	T("LspSemanticDiagnostics:source_membership_running", test_source_membership_running),
 	T("LspSemanticDiagnostics:ownership_version_only", test_ownership_version_only),
@@ -31,7 +31,7 @@ def X = [
 	T("LspSemanticDiagnostics:eviction_schedules_nothing", test_eviction_schedules_nothing),
 	T("LspSemanticDiagnostics:demand_analysis_refreshes_once", test_demand_analysis_refreshes_once),
 	T("LspSemanticDiagnostics:unchanged_demand_sends_no_refresh", test_unchanged_demand_sends_no_refresh),
-	T("LspSemanticDiagnostics:demand_refreshes_changed_documents", test_demand_refreshes_changed_documents),
+	T("LspSemanticDiagnostics:demand_refreshes_changed_documents", ResultReuse.off(_, test_demand_refreshes_changed_documents)),
 	T("LspSemanticDiagnostics:event_joins_waiting_demand", test_event_joins_waiting_demand),
 	T("LspSemanticDiagnostics:failed_demand_not_retried", test_failed_demand_not_retried),
 	T("LspSemanticDiagnostics:failed_analysis_no_demand", test_failed_analysis_no_demand),
@@ -64,13 +64,13 @@ def X = [
 	T("LspSemanticDiagnostics:partial_failed_completion_workspace_symbols", test_partial_failed_completion_workspace_symbols),
 	T("LspSemanticDiagnostics:long_symbol_query_reconciles_configuration", test_long_symbol_query_reconciles_configuration),
 	T("LspSemanticDiagnostics:partial_idle_completes", test_partial_idle_completes),
-	T("LspSemanticDiagnostics:partial_idle_restarts", test_partial_idle_restarts),
+	T("LspSemanticDiagnostics:partial_idle_restarts", ResultReuse.off(_, test_partial_idle_restarts)),
 	T("LspSemanticDiagnostics:partial_idle_after_job", test_partial_idle_after_job),
-	T("LspSemanticDiagnostics:partial_idle_after_due_context", test_partial_idle_after_due_context),
+	T("LspSemanticDiagnostics:partial_idle_after_due_context", ResultReuse.off(_, test_partial_idle_after_due_context)),
 	T("LspSemanticDiagnostics:partial_idle_refreshes_configuration", test_partial_idle_refreshes_configuration),
-	T("LspSemanticDiagnostics:partial_idle_contexts_in_order", test_partial_idle_contexts_in_order),
+	T("LspSemanticDiagnostics:partial_idle_contexts_in_order", ResultReuse.off(_, test_partial_idle_contexts_in_order)),
 	T("LspSemanticDiagnostics:partial_idle_none_when_complete", test_partial_idle_none_when_complete),
-	T("LspSemanticDiagnostics:partial_idle_off", test_partial_idle_off),
+	T("LspSemanticDiagnostics:partial_idle_off", ResultReuse.off(_, test_partial_idle_off)),
 	T("LspSemanticDiagnostics:partial_idle_latched", test_partial_idle_latched),
 	T("LspSemanticDiagnostics:partial_idle_stale", test_partial_idle_stale),
 	T("LspSemanticDiagnostics:partial_idle_edit_waits", test_partial_idle_edit_waits),
@@ -915,7 +915,7 @@ class EvictionSession {
 	// The automatic analyses completed or failed so far. No request here
 	// starts an analysis that doesn't belong to a project.
 	def analyses() -> int {
-		return failures + if(supervisor.snapshot != null, supervisor.snapshot.generation);
+		return failures + supervisor.generation;
 	}
 	def open(name: string) {
 		server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"virgil\",\"version\":1,\"text\":%s}}}",
@@ -1106,10 +1106,10 @@ def test_demand_analysis_refreshes_once(t: Tester) {
 		t.asserti(0, work.1);
 		t.assertz(true, work.2);
 	}
-	// A save analyzes the same sources again and finds nothing to refresh.
+	// A save changes no source, so it analyzes and refreshes nothing.
 	s.save(name);
 	s.settle();
-	t.asserti(before + 2, s.analyses());
+	t.asserti(before + 1, s.analyses());
 	t.asserti(1, s.tokenRefreshes);
 	t.asserti(0, s.hintRefreshes);
 	s.server.close();
@@ -2048,7 +2048,7 @@ class CompletionFailureSession(t: Tester) {
 	def context() -> ProjectContext { return server.projects.forDocument(uri("A.v3")).active; }
 	// The automatic analyses completed or failed so far.
 	def analyses() -> int {
-		return failures + if(supervisor.snapshot != null, supervisor.snapshot.generation);
+		return failures + supervisor.generation;
 	}
 	def open(name: string, text: string) {
 		server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"virgil\",\"version\":1,\"text\":%s}}}",

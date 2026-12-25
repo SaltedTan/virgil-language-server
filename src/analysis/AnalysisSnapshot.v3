@@ -99,6 +99,24 @@ class AnalysisSnapshot {
 		sentTexts = texts;
 		for (t in texts) if (t != null) retainedBytes += 64L + t.length;
 	}
+	// Describes the same bytes with newer provenance: {versions} and {texts}
+	// were captured when every source had the bytes that this snapshot
+	// analyzed (LspSemanticDiagnostics.reuse), so only which documents are
+	// open, and their stamps, can differ.
+	def restamp(versions: Array<AnalysisDocumentVersion>, texts: Array<Array<byte>>) {
+		documentVersions = versions;
+		if (sentTexts == null) return;
+		for (t in sentTexts) if (t != null) retainedBytes -= 64L + t.length;
+		recordSentTexts(texts);
+	}
+	// Its diagnostics alone, to publish them again once admission has freed it
+	// (LspSemanticDiagnostics.reuse).
+	def diagnosticsOnly() -> AnalysisSnapshot {
+		var s = AnalysisSnapshot.new(generation, paths, parsed, verified, diagnostics, stats, false, []);
+		s.projectRevision = projectRevision;
+		s.projectName = projectName;
+		return s;
+	}
 	def degraded() -> bool {
 		for (v in documentVersions) if (v.substitution != null) return true;
 		return false;

@@ -12,7 +12,7 @@ def X = [
 	T("LspBodyChecks:body_edit_keeps_closed_errors", test_body_edit),
 	T("LspBodyChecks:header_edit_checks_callers", test_header_edit),
 	T("LspBodyChecks:closed_file_changed", test_closed_changed),
-	T("LspBodyChecks:unchanged_inputs_merge", test_unchanged_inputs),
+	T("LspBodyChecks:unchanged_inputs_merge", ResultReuse.off(_, test_unchanged_inputs)),
 	T("LspBodyChecks:body_edit_then_idle", test_idle),
 	T("LspBodyChecks:body_edit_merges", test_merges),
 	T("LspBodyChecks:error_limit", test_error_limit),
@@ -277,6 +277,11 @@ def test_added_error(t: Tester) {
 		run(s);
 		if (version == 2) {
 			t.assert(s.context().checked == checked, "the closed bodies were skipped");
+			t.asserti(1, s.context().snapshot.diagnostics.length);
+			// The next event checks every body, though no source changed.
+			run(s);
+			t.assert(s.context().checked != checked, "the result wasn't reused");
+			t.asserti(0, s.context().snapshot.diagnostics.length);
 			continue;
 		}
 		t.assert(s.context().checked != checked, "every body was checked");

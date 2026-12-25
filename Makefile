@@ -104,6 +104,10 @@ BODY_CHECKS ?= 1
 # collect and never return free pages (HeapPolicy, ADR-0024), also for a
 # separate build directory only.
 HEAP_POLICY ?= 1
+# REUSE=0 builds a server that analyzes a project again at every save, open, or
+# close, though no source changed (LspResultReuse), for A/B benchmarks, also for
+# a separate build directory only.
+REUSE ?= 1
 comma := ,
 ifeq ($(BENCH),1)
 BENCH_FIELDS = BenchProbe.enabled=true,GcStats.enabled=true
@@ -123,6 +127,9 @@ BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))LspBodyChecks.DEFAU
 endif
 ifeq ($(HEAP_POLICY),0)
 BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))HeapPolicy.DEFAULT=false
+endif
+ifeq ($(REUSE),0)
+BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))LspResultReuse.DEFAULT=false
 endif
 ifneq ($(BENCH_FIELDS),)
 BENCH_FLAGS = -redef-field=$(BENCH_FIELDS)
