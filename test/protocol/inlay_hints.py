@@ -453,6 +453,37 @@ def refresh_scopes(exe, root):
         s.close()
 
 
+def large_reply(exe, root):
+    """A file of calls, each with a hint: a reply within 4 MiB is complete, a
+    larger one is refused, as is one whose hints would once have exhausted the
+    server's heap, and a smaller range of the same file is then answered."""
+    path = root / 'Large.v3'
+    (root / '.virgil-lsp.json').write_text(json.dumps({'version': 1, 'projects': [
+        {'name': 'large', 'sources': [path.name]}]}))
+    for lines, complete in ((400, True), (600, False), (1400, False)):
+        text = 'component C {\n def f(a: int) { }\n def g() {\n' + ('f(1);' * 100 + '\n') * lines + ' }\n}\n'
+        path.write_text(text)
+        s = HintsSession(exe)
+        try:
+            s.result(s.send('initialize', {'rootUri': root.as_uri(), 'capabilities': {}}))
+            open_file(s, path, text)
+            whole = {'textDocument': {'uri': path.as_uri()}, 'range': {
+                'start': {'line': 0, 'character': 0}, 'end': {'line': lines + 5, 'character': 0}}}
+            reply = s.reply(s.send('textDocument/inlayHint', whole), 60)
+            if complete:
+                assert len(reply['result']) == lines * 100, str(reply)[:300]
+            else:
+                assert 'result' not in reply, (lines, str(reply)[:300])
+                assert reply['error'] == {'code': -32803, 'message':
+                    'the inlay hints of the range need more than 4194304 bytes'}, reply
+            hints = query(s, path, {'line': 3, 'character': 0}, {'line': 4, 'character': 0})
+            assert hints == [{'position': {'line': 3, 'character': 5 * i + 2}, 'kind': 2,
+                              'label': 'a:', 'paddingRight': True} for i in range(100)], hints[:3]
+            s.shutdown()
+        finally:
+            s.close()
+
+
 def main():
     exe = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix='inlay-hints-', dir=exe.parent) as work:
@@ -465,7 +496,8 @@ def main():
         target_lines(exe, Path(work))
         fallback(exe, Path(work))
         refresh_scopes(exe, Path(work))
-    print('protocol inlay hints: UTF-16 labels/links, ranges, settings, freshness, worker replacement, refresh passed')
+        large_reply(exe, Path(work))
+    print('protocol inlay hints: UTF-16 labels/links, ranges, settings, freshness, worker replacement, refresh, large replies passed')
 
 if __name__ == '__main__':
     main()
