@@ -994,7 +994,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		for (v in inputs.versions) {
 			if (!v.matchesDocument(store)) return discard(ctx, snapshot, Strings.format1("%s changed after its sources were captured", v.uri));
 		}
-		var paths = snapshot.paths, owners = projects.owners(paths), index = OrderedStringMap<int>.new();
+		// The snapshot's files are the context's sources, as checked above.
+		var paths = snapshot.paths, owners = projects.sourceOwners(ctx, ProjectLookupInstant.new()), index = OrderedStringMap<int>.new();
 		for (i < paths.length) index.add(paths[i], i);
 		var found = Array<Vector<LspDiagnostic>>.new(paths.length);
 		var maps = Array<PositionMap>.new(paths.length);
