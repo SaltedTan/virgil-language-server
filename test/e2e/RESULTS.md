@@ -144,6 +144,8 @@ It reads the schema itself, with draft 2020-12's meaning for the keywords that t
 - 1 if every stream is valid, but a run failed, was aborted, or was unavailable;
 - 2 if a stream is invalid, or the manifest or the schema can't be used.
 
+If an event is nested too deeply for Python to read or check, the validator reports that line as invalid and continues with the next stream.
+
 [`test_editor_results.py`](test_editor_results.py), which `make test` runs, builds a passing stream for each automated suite from the manifest and attested manual streams, and breaks each rule in turn.
 
 ## The headless Neovim writer

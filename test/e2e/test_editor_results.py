@@ -1529,6 +1529,16 @@ class CommandTest(unittest.TestCase):
         self.assertEqual((2, f"{failed_line}missing.jsonl: invalid: can't read it: No such file or directory\n", ""),
                          self.run_command(failed, "missing.jsonl"))
 
+    def test_deeply_nested_event_does_not_stop_validation(self):
+        nested = self.write("nested.jsonl", b'{"event":' + b'[' * 1000 + b'0' + b']' * 1000 + b'}\n')
+        passed = self.write("passed.jsonl", stream("nvim"))
+        code, out, err = self.run_command(nested, passed)
+        self.assertEqual(code, 2)
+        self.assertEqual(err, "", err)
+        first, second = out.splitlines()
+        self.assertEqual(first, f"{nested}: invalid: line 1: is nested too deeply")
+        self.assertTrue(second.startswith(f"{passed}: valid, run passed"), second)
+
     def test_long_integer_with_python_limit_disabled(self):
         data = encode(stream("nvim")).replace(b'"durationMs":500', b'"durationMs":' + b"9" * 5000, 1)
         name = self.write("long-integer.jsonl", data)
