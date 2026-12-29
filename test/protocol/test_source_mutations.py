@@ -56,8 +56,6 @@ CAPABILITIES = {
     "workspaceSymbolProvider": True,
 }
 
-# A stand-in server: it answers initialize and shutdown, answers every other
-# request with null, and misbehaves as MODE says at the first feature request.
 FAKE = textwrap.dedent("""\
     import json, os, signal, sys, time
     MODE = %r

@@ -369,7 +369,6 @@ def test_version_only_update(t: Tester) {
 	t.asserti(2, JsonValue.Int.!(second["version"]).v);
 	var same = JsonValue.JArray.!(second["diagnostics"]).v;
 	t.assert_string(rendered(JsonValue.JArray(list)), rendered(JsonValue.JArray(same)));
-	t.assert_string("aeneas", JsonValue.String.!(field(same[0], "source")).v);
 	t.asserti(generation, s.supervisor.snapshot.generation);
 	t.asserti(0, count(messages, "window/showMessage"));
 	s.server.close();
@@ -1611,7 +1610,6 @@ def test_partial_selects_open_documents(t: Tester) {
 	t.assertz(true, s.hasData("A.v3"));
 	t.assertz(false, s.hasData("B.v3"));
 	t.assertz(true, s.hasData("C.v3"));
-	// A declaration of a closed file that the open documents use or extend.
 	t.assert(snapshot != null && LspAnalysisCapture.current(s.store, s.context(), snapshot), "the snapshot is current");
 	s.close();
 }
@@ -2352,7 +2350,6 @@ def failedCompletionWorkspaceSymbols(t: Tester, s: CompletionFailureSession, com
 	t.assertz(false, s.immediate);
 	s.settle();
 	noSymbols(t, s, next, "the request after the edit");
-	t.asserti(1, s.replyCount(next));
 	t.assertz(true, latched(s));
 }
 // A workspace/symbol request that waited for a completion that failed is

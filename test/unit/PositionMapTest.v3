@@ -437,7 +437,6 @@ def checkGenerated(t: Tester, frags: Vector<Fragment>, encoding: PositionEncodin
 	var m = PositionMap.new(text, encoding);
 	// The expected positions at the start of each fragment.
 	var offset = 0, line = 0, character = 0, cline = 1, column = 1;
-	var prev = LspPosition.new(0, 0);
 	for (i = 0; i <= frags.length; i++) {
 		var p = m.offsetToPosition(offset);
 		if (p.line != line || p.character != character) {

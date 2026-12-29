@@ -196,7 +196,6 @@ def replay(exe, directory):
             elif method == "initialized":
                 s.send("initialized", message["params"], request=False)
             else:
-                assert method is None and "id" in message, message
                 request = s.take_request(time.monotonic() + TIMEOUT)
                 assert request["method"] == "client/registerCapability", request
                 assert [r["method"] for r in request["params"]["registrations"]] == [

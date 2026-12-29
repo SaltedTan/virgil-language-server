@@ -104,7 +104,6 @@ def publication_case(exe, work, mode):
     # Turn off idle completion so completed() waits for the expected generation.
     s = Session(exe, '--idle-completion-ms=0')
     paused = None
-    observed = {}
     try:
         s.result(s.send('initialize', {'rootUri': root.as_uri(), 'capabilities': {}}))
         s.result(s.analyze([a.as_uri()]))
@@ -152,13 +151,13 @@ def publication_case(exe, work, mode):
         assert snapshot['generation'] == 2, snapshot
         # The automatic analysis collects only open A.v3's occurrences.
         assert snapshot['complete'] is False, snapshot
+        # Unreported byte changes do not change the inspection stamp.
+        assert all(v['current'] for v in snapshot['documentVersions']), snapshot
         blocked = mode in {'same-length-edit', 'shorter', 'longer', 'deleted',
                            'file-symlink', 'directory-symlink'}
         if blocked:
             assert not b_diagnostics(s, b.as_uri()), s.transcript
             assert 'changed on disk after its sources were captured' in s.logs(), s.logs()
-            # Unreported byte changes do not change the inspection stamp.
-            assert all(v['current'] for v in snapshot['documentVersions']), snapshot
             # Restore a regular file, report it, and prove publication recovers.
             if mode == 'directory-symlink':
                 dep.unlink()
@@ -173,7 +172,6 @@ def publication_case(exe, work, mode):
             assert 'discarded analysis 2' in s.logs(), s.logs()
             assert 'changed after its sources were captured' in s.logs(), s.logs()
         assert_b_diagnostic(s, b.as_uri())
-        assert all(v['current'] for v in snapshot['documentVersions']), snapshot
         s.shutdown()
         return {'scenario': mode, 'observedMutation': observed, 'snapshot': snapshot,
                 'transcript': s.transcript, 'stderr': s.logs()}

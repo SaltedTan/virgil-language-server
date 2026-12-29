@@ -465,7 +465,6 @@ def test_builtins_verify(t: Tester) {
 			var a = AeneasAdapter.analyzeProgram([AnalysisSource.new(MAIN, text)], [], null, false);
 			if (!a.verified) {
 				t.fail2("%s.%s does not verify", b.receiver.name, b.name);
-				for (d in a.diagnostics) t.fail1("  %s", d.toString());
 			}
 		}
 		if (!found) t.fail2("no use of %s.%s", b.receiver.name, b.name);
@@ -1032,10 +1031,6 @@ def cost(t: Tester, marked: string, name: string, label: string) -> (int, long, 
 	var a = AeneasAdapter.analyzeForScope([AnalysisSource.new(MAIN, m.0)], [], null, false);
 	if (!a.verified) {
 		t.fail1("%s does not verify", label);
-		for (d in a.diagnostics) {
-			t.fail1("  %s", d.toString());
-			break;
-		}
 		return (-1, -1, -1);
 	}
 	if (a.membersAt(MAIN, m.1, "") == null) {

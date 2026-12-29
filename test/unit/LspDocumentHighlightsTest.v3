@@ -133,8 +133,6 @@ class HighlightsTestSession {
 			server.onPoll();
 		}
 	}
-	// Sends a {method} request for {line}:{character} in {name}, with
-	// no context, and returns its id.
 	def request(method: string, name: string, line: int, character: int) -> int {
 		var id = nextId++;
 		requestId(JsonRpcId.Int(id), method, name, line, character);
@@ -519,16 +517,13 @@ def test_cross_file(t: Tester) {
 	var declaration = HighlightSpot.new("Decl.v3", 2, 5, 10), use = S("Decl.thing", 5, 5);
 	var twice = [HighlightSpot.new("Decl.v3", TWICE_LINE, TWICE_FIRST, TWICE_FIRST + 5), HighlightSpot.new("Decl.v3", TWICE_LINE, TWICE_SECOND, TWICE_SECOND + 5)];
 	declaration.kind = 1;
-	var all = [declaration, twice[0], twice[1], use];
 	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", use.line, use.begin), [use], "only the requested file");
-	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", use.line, use.begin), [use], "the other file excluded");
 	// From the closed file's own declaration and use, which is read again
 	// too. The open document's analysis left it out, so the first request
 	// waits for a complete analysis.
 	expectHighlightSpots(t, s, s.answerAfterWait(t, "Decl.v3", 2, 7), [declaration, twice[0], twice[1]], "from the declaration");
 	expectHighlightSpots(t, s, s.answer(t, "Decl.v3", TWICE_LINE, TWICE_SECOND + 1), [declaration, twice[0], twice[1]], "from a use after non-ASCII text");
 	// The component Decl, used from Refs.v3.
-	var decl = HighlightSpot.new("Decl.v3", 1, 10, 14);
 	expectHighlightSpots(t, s, s.answer(t, "Refs.v3", use.line, use.begin - 2), [S("Decl.thing", 0, 4)], "the component");
 	s.server.close();
 }

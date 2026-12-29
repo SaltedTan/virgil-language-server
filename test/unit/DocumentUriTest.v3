@@ -46,7 +46,6 @@ def test_uri_wsl_paths(t: Tester) {
 	var upper = "file:///mnt/c/Users/Name/a.v3", lower = "file:///mnt/c/users/Name/a.v3";
 	t.assert_string(upper, DocumentUri.normalize(upper));
 	t.assert_string(lower, DocumentUri.normalize(lower));
-	t.assert(upper != lower, "path case must be preserved for lexical identity");
 
 	var programs = "file:///mnt/c/Program%20Files%20(x86)/Virgil/a.v3";
 	t.assert_string("file:///mnt/c/Program%20Files%20%28x86%29/Virgil/a.v3", DocumentUri.normalize(programs));

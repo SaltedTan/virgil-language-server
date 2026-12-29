@@ -112,7 +112,6 @@ def test_target_runtime_diagnostics(t: Tester) {
 	t.assert(at.0 > 0, "the fixture names the target");
 	t.asserti(at.0, native.targetBegin);
 	t.asserti(at.1, native.targetEnd);
-	// A root without rt/, as a release archive's bundle is until #494.
 	var r = expandTarget(BASE, BASE, native);
 	t.asserti(0, r.sources.length);
 	t.asserti(1, r.diagnostics.length);

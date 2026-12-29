@@ -14,7 +14,6 @@ format, and known compiler traps are described in test/protocol/README.md.
 import argparse
 from collections import Counter
 import contextlib
-import copy
 import hashlib
 import json
 import os
@@ -848,7 +847,6 @@ class cancellation:
         self.raised = False
         self.deferrals = 0
         self.sessions = []
-        self.previous = {}
 
     def cancel(self, signum, frame):
         if self.first is None:
@@ -1006,8 +1004,6 @@ class MutationSession(Session):
         limit, which = self.deadlines.bound(deadline)
         try:
             msg = super().receive(limit)
-        except CaseFailure:
-            raise
         except Exception as exc:
             if time.monotonic() >= limit - 0.01:
                 raise self.deadlines.expired(which, "waiting for %s" % self.waiting_for()) from None

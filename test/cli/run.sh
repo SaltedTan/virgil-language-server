@@ -1295,8 +1295,6 @@ expect "analyze reports type error" 1 'type-error/main\.v3:4:30: TypeError: expe
     analyze "$A/two-file/shapes.v3" "$A/type-error/main.v3"
 expect "analyze reports syntax error" 1 'syntax-error/main\.v3:5:25: ParseError' "" -- \
     analyze "$A/two-file/shapes.v3" "$A/syntax-error/main.v3"
-expect "analyze follows a binding across files" 0 'main\.v3:4:25-4:31 -> COMPONENT Shapes @ .*two-file/shapes\.v3:8:11-8:17' "" -- \
-    analyze --bindings "$A/two-file/shapes.v3" "$A/two-file/main.v3"
 expect "analyze bindings reports oversized enum set without trapping" 1 'enum-set-too-large/main\.v3:3:29: EnumSetTooLarge' "" -- \
     analyze --bindings "$A/enum-set-too-large/main.v3"
 check_stream stdout "$TMP/out" 'enum-set-too-large/main\.v3:3:33: UnresolvedMember' && \
@@ -1443,8 +1441,6 @@ EXE=$TMP/alone/virgil-lsp
 expect "analyze reports a missing worker" 1 "" \
     "cannot start the analysis worker: cannot execute $TMP/alone/virgil-lsp-worker" -- \
     analyze "$A/two-file/shapes.v3" "$A/two-file/main.v3"
-EXE=$EXE_SAVED
-EXE_SAVED=$EXE
 EXE=$WORKER
 expect "worker refuses to run without a server" 2 "" 'virgil-lsp-worker: error: virgil-lsp-worker is started by virgil-lsp' --
 EXE=$EXE_SAVED

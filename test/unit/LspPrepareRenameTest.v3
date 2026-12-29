@@ -119,9 +119,6 @@ def intAt(v: JsonValue, key: string) -> int {
 	var m = member(v, key);
 	return if(JsonValue.Int.?(m), JsonValue.Int.!(m).v, -1);
 }
-def hasMember(v: JsonValue, key: string) -> bool {
-	return JsonValue.JObject.?(v) && JsonValue.JObject.!(v).v.has(key);
-}
 def stringAt(v: JsonValue, key: string) -> string {
 	var m = member(v, key);
 	return if(JsonValue.String.?(m), JsonValue.String.!(m).v, "<none>");
@@ -291,9 +288,6 @@ class PrepareRenameTestSession {
 	def partial(ctx: ProjectContext) -> bool {
 		var s = if(ctx != null, ctx.snapshot);
 		return s != null && !s.complete && LspAnalysisCapture.current(store, ctx, s);
-	}
-	def context() -> ProjectContext {
-		return server.projects.forDocument(uri("Rename.v3")).active;
 	}
 }
 // Checks that prepareRename at {line}:{character} in {name} returns the range

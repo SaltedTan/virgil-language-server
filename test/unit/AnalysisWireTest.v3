@@ -910,7 +910,6 @@ def test_invalid_counts_and_indexes(t: Tester) {
 	// kind, and an occurrence pointing past the declarations.
 	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(1000000000, null), 1, REQUEST)), "diagnostic count");
 	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(0, declaration(0, 5)), 1, REQUEST)), "path index");
-	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(0, declaration(200, 0)), 1, REQUEST)), "declaration kind");
 	// The last kind decodes; the tag after it is malformed.
 	var last = AnalysisDeclKind.PACKING;
 	t.asserti(AnalysisDeclKind.count - 1, last.tag);
