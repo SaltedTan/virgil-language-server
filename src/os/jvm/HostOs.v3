@@ -186,7 +186,7 @@ component HostOs {
 		return Arrays.range(z, 0, n);
 	}
 	private def command(op: string) -> StringBuilder {
-		return StringBuilder.new().putc('\x01').puts(op);
+		return StringBuilder.new().putc('\x00').puts(op);
 	}
 	private def run(b: StringBuilder) -> int {
 		return System.fileOpen(b.toString(), false);

@@ -109,7 +109,7 @@ component HostRuntime {
 	def allocatedSinceRelease(bytes: long) -> bool { return false; }
 	// System.gc(), which the JVM may treat as a hint.
 	def forceGC() {
-		System.fileOpen("\x01gc", false);
+		System.fileOpen("\x00gc", false);
 	}
 	// Runtime.totalMemory() - freeMemory(): an approximation of the live heap
 	// after forceGC(), which can include garbage the collector kept.
@@ -133,12 +133,12 @@ component HostRuntime {
 	}
 
 	private def frameDepth() -> long {
-		var r = System.fileLoad("\x01stack");
+		var r = System.fileLoad("\x00stack");
 		if (r == null || r.length != 9 || r[0] != 0) System.error("HostRuntimeError", "the JVM runtime's stack reply is malformed");
 		return long.view(Ref<Layout_u64>.at(r, 1).val);
 	}
 	private def memory() -> (long, long) {
-		var r = System.fileLoad("\x01memory");
+		var r = System.fileLoad("\x00memory");
 		if (r == null || r.length != 17 || r[0] != 0) System.error("HostRuntimeError", "the JVM runtime's memory reply is malformed");
 		return (long.view(Ref<Layout_u64>.at(r, 1).val), long.view(Ref<Layout_u64>.at(r, 9).val));
 	}
