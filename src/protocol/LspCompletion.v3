@@ -146,6 +146,37 @@ component LspCompletionRepair {
 		buf.putk(text, 0, ctx.cursor).puts(SENTINEL).putk(text, ctx.cursor, c.1).puts(c.0);
 		return buf.putk(text, c.1, text.length).extract();
 	}
+	// A field inherited from another file can bind the sentinel just as a
+	// local can. Check the actual inputs, including substitutions, on each
+	// submission. A substring match covers a prefix or suffix at the cursor.
+	// Only the request's private repair changes, at the same byte width.
+	def avoidSentinelCollision(text: string, cursor: int, sources: Array<AnalysisSource>) {
+		var used: Array<bool>, collision = false, slots = 1;
+		for (s in sources) slots += s.input.length / SENTINEL.length;
+		for (source in sources) {
+			var input = source.input;
+			for (i = 0; i + SENTINEL.length <= input.length; i++) {
+				if (input[i] != 'v' || (input == text && i == cursor)) continue;
+				var word = input[i ... i + SENTINEL.length];
+				if (!Ranges.startsWith(word, "virgil")) continue;
+				if (Ranges.startsWith(word, SENTINEL)) collision = true;
+				// Alternatives are virgil, eight hex digits and an underscore.
+				// They cannot overlap, so one more slot than can fit suffices.
+				if (word[word.length - 1] != '_') continue;
+				var n = Ints.parseHex(input, i + "virgil".length);
+				if (n.0 != 8) continue;
+				if (used == null) used = Array<bool>.new(slots);
+				if (n.1 < u32.view(used.length)) used[int.view(n.1)] = true;
+			}
+		}
+		var name = SENTINEL;
+		if (collision) {
+			var n = 0;
+			while (used != null && used[n]) n++;
+			name = StringBuilder.new().puts("virgil").putx_32(u32.view(n)).putc('_').extract();
+		}
+		Arrays.copyInto(name, text, cursor);
+	}
 	// {ctx}'s text, repaired where the cursor is in or just past a number
 	// literal ({ctx}.numberEnd): the literal as it is, since a name cannot
 	// continue a number and the literal already keeps the call's argument

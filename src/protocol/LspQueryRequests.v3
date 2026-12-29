@@ -23,6 +23,8 @@ class LspQueryRequest(owner: LspQueryRequests, id: JsonRpcId) {
 	var cursor: int;
 	var context: ProjectContext;
 	var text: Array<byte>;
+	// Signature help needs its inserted identifier to stay unresolved.
+	var needsUnboundName: bool;
 	var offset: int;
 	var kinds: int;
 	var prefix: string;
@@ -185,6 +187,7 @@ class LspQueryRequests(store: DocumentStore, projects: WorkspaceProjects, send: 
 			var reason = inputs.substituteOthers(store, ctx, projects.parseableText, parser, index);
 			if (reason != null) return AnalysisOutcome.Failed(AnalysisFailure.UNAVAILABLE, reason);
 		}
+		if (r.needsUnboundName) LspCompletionRepair.avoidSentinelCollision(r.text, r.cursor, inputs.sources);
 		r.versions = inputs.versions;
 		r.index = index;
 		if (!projects.admitKeeping(ctx, supervisor.snapshot, long.view(AnalysisWire.MAX_QUERY_ALLOCATION) + inputs.snapshotBytes)) {

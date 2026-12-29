@@ -13,6 +13,7 @@
 def T = UnitShards.register;
 def X = [
 	T("LspSignatureRepair:incomplete_calls", test_incomplete_calls),
+	T("LspSignatureRepair:sentinel_collision", test_sentinel_collision),
 	T("LspSignatureRepair:number_calls", test_number_calls),
 	T("LspSignatureRepair:auto_closed_calls", test_auto_closed_calls),
 	T("LspSignatureRepair:operator_member_calls", test_operator_member_calls),
@@ -192,6 +193,25 @@ def test_incomplete_calls(t: Tester) {
 	}
 	// The first case reuses the reply above.
 	t.asserti(cases.length, analyses(s));
+	s.server.close();
+}
+
+def test_sentinel_collision(t: Tester) {
+	var s = session(t);
+	var unknown = expected("def id(v: ?) -> ?", ["v: ?"], 0);
+	var known = expected("def id(v: int) -> int", ["v: int"], 0);
+	t.assert_string(unknown, help(t, s, inRun("\t\tvar virgilLspCursor = 3; Util.id($")));
+	t.assert_string(unknown, help(t, s, inRun("\t\tvar previrgilLspCursor = true; Util.id(pre$")));
+	t.assert_string(unknown, help(t, s, inRun("\t\tvar virgilLspCursor = true; var virgil00000000_ = 1; Util.id($")));
+	t.assert_string(known, help(t, s, inRun("\t\tvar virgilLspCursor = true; Util.id<int>($")));
+	t.assert_string(known, help(t, s, inRun("\t\tvar virgilLspCursor = true; Util.id(45$")));
+	// An inherited field can supply the same name from a different file.
+	s.write(t, "Util.v3", Arrays.concat(UTIL, "class Base { var virgilLspCursor: bool; def pair<A, B>(a: A, b: B) -> (A, B) { return (a, b); } }\n"));
+	s.reportChanged("Util.v3");
+	t.assert_string(unknown, help(t, s, "class Child extends Base { def run() { Util.id($\n} }\n"));
+	t.assert_string(expected("def pair(a: int, b: ?) -> (int, ?)", ["a: int", "b: ?"], 1),
+		help(t, s, "class Child extends Base { def run() { pair(1, $\n} }\n"));
+	s.write(t, "Util.v3", UTIL);
 	s.server.close();
 }
 
