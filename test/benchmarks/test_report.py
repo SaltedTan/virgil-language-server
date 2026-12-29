@@ -409,6 +409,32 @@ class ResourceTest(unittest.TestCase):
                 self.assertTrue(verdicts and all(severity == "fail" for severity, _ in verdicts), verdicts)
                 self.assertTrue(any(detail in message for _, message in messages), messages)
 
+    def test_a_missing_server_pid_cannot_hide_borrowed_probes(self):
+        block = self.result["blocks"][0]
+        first, second = [s for s in block["samples"] if s["scenario"] == "reused_analysis" and not s["warmup"]]
+        second["probes"] = first["probes"]
+        del second["server_pid"]
+        result = self.cli(self.result, mode="enforce")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("server_pid", result.stdout)
+
+    def test_policy_transactions_need_a_worker_pid_from_the_same_server(self):
+        for replacement in (None, 0, True, "123"):
+            with self.subTest(worker_pid=replacement):
+                result = resource_result()
+                block = result["blocks"][0]
+                fresh = [s for s in block["samples"] if s["scenario"] == "fresh_analysis"][-1]
+                probe = next(p for p in fresh["probes"] if p["metric"] == "worker_pid")
+                if replacement is None:
+                    fresh["probes"].remove(probe)
+                else:
+                    probe["value"] = replacement
+                text, _, _ = self.check(result)
+                self.assertIn("Qualification failed", text)
+                self.assertRegex(text, r"reused_analysis iteration 1: .*worker_pid")
+                with self.assertRaisesRegex(ValueError, "worker_pid"):
+                    report.resource_baseline(result, self.policy)
+
     def test_omitted_probe_scenario_or_metadata_fails_qualification(self):
         def omit(result):
             block = next(b for b in result["blocks"] if b["build"] == 1 and b["project"] == "small")
