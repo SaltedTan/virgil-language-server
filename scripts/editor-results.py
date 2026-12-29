@@ -1187,12 +1187,12 @@ def validate_stream(data, manifest, schema):
             raise Invalid(number, "is nested too deeply") from error
         if not isinstance(event, dict):
             raise Invalid(number, "is not a JSON object")
-        for string in strings(event):
-            match = SURROGATE.search(string)
-            if match:
-                raise Invalid(number, f"a string holds the lone surrogate \\u{ord(match.group()):04x}, "
-                                      "which UTF-8 can't encode")
         try:
+            for string in strings(event):
+                match = SURROGATE.search(string)
+                if match:
+                    raise Invalid(number, f"a string holds the lone surrogate \\u{ord(match.group()):04x}, "
+                                          "which UTF-8 can't encode")
             reader.add(number, event)
         except RecursionError as error:
             raise Invalid(number, "is nested too deeply") from error
