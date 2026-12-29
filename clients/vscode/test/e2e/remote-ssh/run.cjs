@@ -829,7 +829,11 @@ for (const pid of fs.readdirSync('/proc').filter((name) => /^[0-9]+$/.test(name)
       continue;
     }
     table.push({ pid: identified.pid, ppid: identified.ppid, start: identified.start, files: identified.files });
-  } catch {}
+  } catch (error) {
+    // As in localhost.cjs, skip vanished or inaccessible processes. Any
+    // other failure invalidates the sample for both shutdown and retry.
+    if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+  }
 }
 const known = kill.map((identity) => {
   const [pid, start] = identity.split('@');
