@@ -6,7 +6,7 @@ import copy
 from pathlib import Path
 import sys
 
-from worker import Session
+from worker import Session, error
 
 CAPS = {'workspace': {'workspaceEdit': {'documentChanges': True}},
         'textDocument': {'codeAction': {'codeActionLiteralSupport': {
@@ -80,6 +80,13 @@ def run(exe):
                 assert publication['diagnostics'] == [DIAGNOSTIC], publication
                 client = dict(DIAGNOSTIC, data={'fromClient': True})
                 assert action(params([client])) == expected(client)
+                # A diagnostic without a source is valid, but cannot identify our error.
+                unsourced = {'range': client['range'], 'message': client['message']}
+                assert action(params([unsourced])) == []
+                assert action(params([unsourced, client])) == expected(client)
+                no_message = {'range': client['range'], 'source': client['source']}
+                for diagnostics in ([no_message, client], [client, no_message]):
+                    error(s, s.send('textDocument/codeAction', params(diagnostics)), -32602)
                 stale = copy.deepcopy(client)
                 stale['range']['start']['line'] += 1
                 assert action(params([stale])) == []
@@ -137,9 +144,9 @@ def run(exe):
                     ('";" expected', LAMBDA_ERROR)], diagnostics
                 assert action(dict(lambda_params, context={'diagnostics': diagnostics})) == []
             for bad in ({}, [], dict(params(), range={'start': ERROR}),
+                        params([dict(DIAGNOSTIC, source=None)]), params([dict(DIAGNOSTIC, message=None)]),
                         dict(params(), context={'only': [1]}), dict(params(), context={'diagnostics': 1})):
-                reply = s.reply(s.send('textDocument/codeAction', bad))
-                assert reply['error']['code'] == -32602, reply
+                error(s, s.send('textDocument/codeAction', bad), -32602)
             s.shutdown()
             print(f'code actions: literal={literal}, documentChanges={versioned}: passed')
         finally:

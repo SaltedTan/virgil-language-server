@@ -74,7 +74,7 @@ class LspCodeActions(store: DocumentStore, projects: WorkspaceProjects) {
 				for (value in clientDiagnostics) {
 					if (!JsonValue.JObject.?(value)) return invalid("codeAction diagnostics must be objects with a range and message");
 					var d = JsonValue.JObject.!(value).v;
-					if (parseRange(objectMember(d, "range")) == null || !JsonValue.String.?(d["message"]) ||
+					if (parseRange(objectMember(d, "range")) == null || !d.has("message") || !JsonValue.String.?(d["message"]) ||
 						(d.has("source") && !JsonValue.String.?(d["source"]))) {
 						return invalid("codeAction diagnostics require a range, message, and optional string source");
 					}
@@ -203,31 +203,23 @@ class LspCodeActions(store: DocumentStore, projects: WorkspaceProjects) {
 		}
 		return true;
 	}
+	// codeAction validates every diagnostic's message and optional source.
+	// A missing map entry can still have the String tag with a null payload.
+	private def fromAeneas(d: HashMap<string, JsonValue>) -> bool {
+		return d.has("source") && Strings.equal(JsonValue.String.!(d["source"]).v, "aeneas");
+	}
 	// The client diagnostic that matches the recomputed first error's range,
 	// message, and source, or null. It is returned as the client sent it.
 	private def matching(diagnostics: Array<JsonValue>, map: PositionMap, parsed: FileParseResult) -> JsonValue {
-		var server = serverDiagnostic(parsed, map);
-		if (server == JsonValue.Null) return JsonValue.Null;
 		for (value in diagnostics) {
-			if (!JsonValue.JObject.?(value)) continue;
 			var d = JsonValue.JObject.!(value).v;
-			if (!sameError(d, server)) continue;
+			if (!fromAeneas(d) || !Strings.equal(JsonValue.String.!(d["message"]).v, parsed.diagnostics[0].message)) continue;
 			if (sameRange(d, parsed, map)) return value;
 		}
 		return JsonValue.Null;
 	}
 	private def serverDiagnostic(parsed: FileParseResult, map: PositionMap) -> JsonValue {
 		return LspDiagnostics.compiler(map, parsed.diagnostics[0]).value;
-	}
-	// A client diagnostic with this server's message and source. Its range is
-	// checked separately against the current overlay.
-	private def sameError(d: HashMap<string, JsonValue>, server: JsonValue) -> bool {
-		var s = JsonValue.JObject.!(server).v;
-		return sameString(d, s, "message") && sameString(d, s, "source");
-	}
-	private def sameString(a: HashMap<string, JsonValue>, b: HashMap<string, JsonValue>, key: string) -> bool {
-		if (!JsonValue.String.?(a[key]) || !JsonValue.String.?(b[key])) return false;
-		return Strings.equal(JsonValue.String.!(a[key]).v, JsonValue.String.!(b[key]).v);
 	}
 	private def sameRange(d: HashMap<string, JsonValue>, parsed: FileParseResult, map: PositionMap) -> bool {
 		var r = parseRange(objectMember(d, "range"));
@@ -237,11 +229,8 @@ class LspCodeActions(store: DocumentStore, projects: WorkspaceProjects) {
 	}
 	private def hasSemicolonDiagnostic(diagnostics: Array<JsonValue>) -> bool {
 		for (value in diagnostics) {
-			if (!JsonValue.JObject.?(value)) continue;
 			var d = JsonValue.JObject.!(value).v;
-			if (!JsonValue.String.?(d["message"]) || !JsonValue.String.?(d["source"])) continue;
-			if (missingSemicolon(JsonValue.String.!(d["message"]).v)
-					&& Strings.equal(JsonValue.String.!(d["source"]).v, "aeneas")) return true;
+			if (fromAeneas(d) && missingSemicolon(JsonValue.String.!(d["message"]).v)) return true;
 		}
 		return false;
 	}
