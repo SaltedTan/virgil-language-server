@@ -77,7 +77,8 @@ worker_heap=${WORKER_HEAP:-$(make -s --no-print-directory print-worker-heap)}
 # Virgil's bin/v3c launcher replaces itself with a symlink to a host compiler
 # the first time it runs. The build doesn't use it (scripts/v3c.sh passes the
 # compiler explicitly), so restore it rather than build a "-dirty" revision.
-if [ "$(git -C "$virgil" status --porcelain -- bin/v3c)" = " T bin/v3c" ]; then
+launcher_status=$(git -C "$virgil" status --porcelain -- bin/v3c)
+if [ "$launcher_status" = " T bin/v3c" ]; then
     echo "note: restoring $virgil/bin/v3c, which Virgil replaced with a symlink" >&2
     git -C "$virgil" checkout -- bin/v3c
 fi
@@ -87,14 +88,16 @@ virgil_revision=$(git -C "$virgil" rev-parse HEAD)
 pinned=$(git rev-parse HEAD:vendor/virgil)
 problems=""
 # Untracked files matter only under src/, which the Makefile compiles whole.
-if [ -n "$(git status --porcelain --untracked-files=no --ignore-submodules=all)" ] ||
-   [ -n "$(git status --porcelain --untracked-files=all -- src)" ]; then
+tracked_status=$(git status --porcelain --untracked-files=no --ignore-submodules=all)
+source_status=$(git status --porcelain --untracked-files=all -- src)
+if [ -n "$tracked_status" ] || [ -n "$source_status" ]; then
     problems="$problems  the checkout has uncommitted changes (git status)\n"
 fi
 if [ "$virgil_revision" != "$pinned" ]; then
     problems="$problems  Virgil is at $virgil_revision, not the pinned $pinned\n"
 fi
-if [ -n "$(git -C "$virgil" status --porcelain)" ]; then
+virgil_status=$(git -C "$virgil" status --porcelain)
+if [ -n "$virgil_status" ]; then
     problems="$problems  the Virgil checkout at $virgil has changes (git -C $virgil status)\n"
 fi
 dirty=false
