@@ -676,11 +676,17 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				if (last.versions[i].identity == null || last.owned == null || !last.owned[i]) return false;
 			}
 		}
-		projects.used(ctx);
+		// Opening an unchanged file can still add its text to a complete
+		// snapshot. Admit only the net growth before changing any stamps.
+		var texts = if(s != null && s.sentTexts != null, sentTexts(inputs));
+		var growth = if(opened && texts != null, s.sentTextChange(texts), 0L);
+		if (growth > 0) {
+			if (!projects.admitKeeping(ctx, supervisor.snapshot, growth)) return false;
+		} else projects.used(ctx);
 		if (BenchProbe.enabled) BenchProbe.server(0, "reused_result", if(s != null, 1, 2));
 		// What a completed analysis leaves, except what the bytes decide.
 		if (s != null) {
-			s.restamp(now, sentTexts(inputs));
+			s.restamp(now, texts);
 			supervisor.reused(s);
 			inputs.cacheCompleted(ctx, projects.parseableText, s);
 			if (!s.complete) awaitIdle(ctx);

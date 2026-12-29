@@ -95,9 +95,16 @@ class AnalysisSnapshot {
 	// partial snapshot can be compared with the context's base and merged into
 	// it (docs/decisions/0022-merge-partial-results.md).
 	def var sentTexts: Array<Array<byte>>;
+	// The net charge of keeping {texts} in place of the current open texts.
+	def sentTextChange(texts: Array<Array<byte>>) -> long {
+		var bytes = 0L;
+		if (sentTexts != null) for (t in sentTexts) if (t != null) bytes -= 64L + t.length;
+		for (t in texts) if (t != null) bytes += 64L + t.length;
+		return bytes;
+	}
 	def recordSentTexts(texts: Array<Array<byte>>) {
+		retainedBytes += sentTextChange(texts);
 		sentTexts = texts;
-		for (t in texts) if (t != null) retainedBytes += 64L + t.length;
 	}
 	// Describes the same bytes with newer provenance: {versions} and {texts}
 	// were captured when every source had the bytes that this snapshot
@@ -105,9 +112,7 @@ class AnalysisSnapshot {
 	// open, and their stamps, can differ.
 	def restamp(versions: Array<AnalysisDocumentVersion>, texts: Array<Array<byte>>) {
 		documentVersions = versions;
-		if (sentTexts == null) return;
-		for (t in sentTexts) if (t != null) retainedBytes -= 64L + t.length;
-		recordSentTexts(texts);
+		if (sentTexts != null) recordSentTexts(texts);
 	}
 	// Its diagnostics alone, to publish them again once admission has freed it
 	// (LspSemanticDiagnostics.reuse).

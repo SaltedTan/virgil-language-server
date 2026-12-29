@@ -8,6 +8,7 @@ def T = UnitShards.register;
 def X = [
 	T("LspResultReuse:same_bytes", test_same_bytes),
 	T("LspResultReuse:open_and_close", test_open_and_close),
+	T("LspResultReuse:restamp_budget", test_restamp_budget),
 	T("LspResultReuse:closed_file_changed", test_closed_changed),
 	T("LspResultReuse:undo_after_failure", test_undo_after_failure),
 	T("LspResultReuse:evicted", test_evicted),
@@ -137,6 +138,36 @@ def test_open_and_close(t: Tester) {
 	// A file that opens with another text than the disk's is analyzed.
 	s.open(t, "C.v3", Strings.format1("%s\n", PARTIAL_C));
 	t.asserti(1, run(s));
+	s.close();
+}
+
+def test_restamp_budget(t: Tester) {
+	var s = session(t);
+	complete(s);
+	var ctx = s.context(), snapshot = ctx.snapshot, versions = snapshot.documentVersions;
+	var before = snapshot.retainedBytes, after = before + 64L + PARTIAL_C.length;
+	t.assert(snapshot.complete && snapshot.sentTexts != null, "complete snapshot with open texts");
+	// Opening C would retain its text. Neither reuse nor a new analysis fits.
+	s.projects.snapshotBudget = int.view(after - 1);
+	s.open(t, "C.v3", PARTIAL_C);
+	t.asserti(0, run(s));
+	t.assertl(before, snapshot.retainedBytes);
+	t.assert(ctx.snapshot == snapshot && snapshot.documentVersions == versions && !current(s), "refusal leaves the previous stamps");
+	// With exactly enough room the original result can serve the new overlay.
+	s.projects.snapshotBudget = int.view(after);
+	t.asserti(0, run(s));
+	t.assert(ctx.snapshot == snapshot && current(s), "reuse after admission");
+	t.assertl(after, snapshot.retainedBytes);
+	// In one capture B replaces C. Only the difference needs space.
+	t.assert(s.store.close(s.uri("C.v3")) == null, "close");
+	s.open(t, "B.v3", PARTIAL_B);
+	s.projects.snapshotBudget = int.view(before + 64L + PARTIAL_B.length);
+	t.asserti(0, run(s));
+	t.assert(ctx.snapshot == snapshot && current(s), "reuse credits the closed file");
+	t.assertl(before + 64L + PARTIAL_B.length, snapshot.retainedBytes);
+	t.assert(s.store.close(s.uri("B.v3")) == null, "close");
+	t.asserti(0, run(s));
+	t.assertl(before, snapshot.retainedBytes);
 	s.close();
 }
 
