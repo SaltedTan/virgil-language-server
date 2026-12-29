@@ -48,28 +48,26 @@ def cleanup(row):
         row.setdefault("cleanup_errors", []).append(repr(cleanup_error))
 
 
-def canonical(feature, value):
-    """Ignore set ordering, preserving every URI, range, text, and diagnostic field."""
-    if feature in ("references", "diagnostics"):
-        if value is None:
-            return None
-        return sorted(value, key=lambda item: json.dumps(item, sort_keys=True))
-    return value
+def json_key(value):
+    """Ignore object key order while keeping JSON booleans distinct from 0 and 1."""
+    return json.dumps(value, sort_keys=True)
 
 
 def score(feature, actual, expected, allow_absent=False):
-    actual, expected = canonical(feature, actual), canonical(feature, expected)
     empty = actual is None or actual == []
-    equal = actual == expected
+    partial = False
+    if feature in ("references", "diagnostics") and actual is not None and expected is not None:
+        # Ignore item order but preserve duplicates. A proper subset is safe
+        # only when every item matches the oracle, including its JSON types.
+        items = collections.Counter(map(json_key, actual))
+        oracle = collections.Counter(map(json_key, expected))
+        equal = items == oracle
+        partial = not empty and len(actual) < len(expected) and not (items - oracle)
+    else:
+        equal = json_key(actual) == json_key(expected)
     # An expected empty result is a legitimate, available answer. Missing a
     # nonempty oracle is unavailable; it must never count as a wrong binding.
     available = not empty or equal
-    partial = False
-    if feature in ("references", "diagnostics") and not empty and not equal and expected:
-        # Compare whole items exactly, retaining duplicate counts as well as
-        # every protocol field. An omitted item is safe; a foreign one is not.
-        items = lambda values: collections.Counter(json.dumps(v, sort_keys=True) for v in values)
-        partial = len(actual) < len(expected) and not (items(actual) - items(expected))
     return {"available": available, "correct": equal or (allow_absent and empty),
             "partial": partial, "missing": not available,
             "wrong": available and not equal and not partial, "matches_oracle": equal}

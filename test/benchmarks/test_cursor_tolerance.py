@@ -297,23 +297,32 @@ class Verdicts(unittest.TestCase):
         facts = probe(HISTORIES["typed-initializer"], "extra", "cursor")["facts"]
         self.assertEqual(facts["active"], 1)
         self.assertEqual(cursor.signature_verdict(help(ADD, ["left: int", "right: int"], 1), facts)[0], "exact")
-        for active in (0, 2):
-            self.assertEqual(cursor.signature_verdict(help(ADD, ["left: int", "right: int"], active), facts)[0], "wrong")
+        for active in (0, 2, True):
+            with self.subTest(active=active):
+                self.assertEqual(cursor.signature_verdict(help(ADD, ["left: int", "right: int"], active), facts)[0], "wrong")
         # A signature's own active parameter takes precedence over the reply's.
         reply = help(ADD, ["left: int", "right: int"], 1)
-        reply["signatures"][0]["activeParameter"] = 0
-        self.assertEqual(cursor.signature_verdict(reply, facts)[0], "wrong")
+        for active in (0, True):
+            with self.subTest(signature_active=active):
+                reply["signatures"][0]["activeParameter"] = active
+                self.assertEqual(cursor.signature_verdict(reply, facts)[0], "wrong")
         self.assertEqual(cursor.signature_verdict(help(ADD, ["left: int"], 1), facts)[0], "partial")
         self.assertEqual(cursor.signature_verdict(None, facts)[0], "missing")
         self.assertEqual(cursor.signature_verdict({"signatures": []}, facts)[0], "missing")
-        out_of_range = help(ADD, ["left: int", "right: int"], 1)
-        out_of_range["activeSignature"] = 1
-        self.assertEqual(cursor.signature_verdict(out_of_range, facts)[0], "wrong")
+        reply = help(ADD, ["left: int", "right: int"], 1)
+        del reply["activeSignature"]
+        self.assertEqual(cursor.signature_verdict(reply, facts)[0], "exact")
+        for index in (1, False):
+            with self.subTest(index=index):
+                self.assertEqual(cursor.signature_verdict({**reply, "activeSignature": index}, facts)[0], "wrong")
 
     def test_observers_need_the_reviewed_binding(self):
         expected = {"uri": "project:///Util.v3", "range": {"start": {"line": 1, "character": 5},
                                                            "end": {"line": 1, "character": 8}}}
         self.assertEqual(cursor.observer_verdict(expected, expected)[0], "exact")
+        malformed = copy.deepcopy(expected)
+        malformed["range"]["start"]["line"] = True
+        self.assertEqual(cursor.observer_verdict(malformed, expected)[0], "wrong")
         self.assertEqual(cursor.observer_verdict([expected], expected)[0], "exact")
         self.assertEqual(cursor.observer_verdict([], expected)[0], "missing")
         self.assertEqual(cursor.observer_verdict(None, expected)[0], "missing")

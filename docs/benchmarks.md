@@ -2563,8 +2563,10 @@ program with the intended semantic edit retained and only the syntax error
 removed. JSON retains these answers, source overlays, configuration, and each
 state's answers and scores. Disposable URI prefixes become `project:///`; target
 paths and every range remain significant. Hover text and ranges compare exactly;
-reference and diagnostic items compare exactly, ignoring set ordering. One
-exception follows the server's rule for [hover documentation](architecture.md#hover):
+reference and diagnostic items compare exactly, ignoring set ordering.
+Both the capture and the release scorecard preserve JSON types, so a boolean
+cannot match an integer coordinate or severity. One exception follows the
+server's rule for [hover documentation](architecture.md#hover):
 when a hover's target declaration is in a file that the measured state's
 snapshot substituted, the expected hover is the oracle's without its
 documentation, the text after the first empty line, because the server shows a
@@ -4398,7 +4400,8 @@ Oracles are reviewed facts about the intended program, not captured replies. A
 completion must offer every required candidate with its reviewed kind and
 detail, such as `add` with `def add(left: int, right: int) -> int`, or `int`
 as a builtin type. A signature must have the reviewed label, parameters, and
-active parameter. A definition must point at the reviewed declaration's name.
+active parameter. Signature and parameter indices must be integers. A
+definition must point at the reviewed declaration's name with exact coordinates.
 Whole completion lists are not compared, and a nonempty reply is not correct by
 itself:
 
