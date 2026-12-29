@@ -27,6 +27,7 @@ def X = [
 	T("WorkspaceProjects:configuration_revision", test_configuration_revision),
 	T("WorkspaceProjects:cached_expansion_preflight", test_cached_expansion_preflight),
 	T("WorkspaceProjects:aggregate_preflight_transfer", test_aggregate_preflight_transfer),
+	T("WorkspaceProjects:expansion_diagnostic_limit", test_expansion_diagnostic_limit),
 	T("WorkspaceProjects:active_precedence", test_active_precedence),
 	T("WorkspaceProjects:membership_over_dependency", test_membership_over_dependency),
 	T("WorkspaceProjects:configuration_uri_tie", test_configuration_uri_tie),
@@ -635,6 +636,29 @@ def test_aggregate_preflight_transfer(t: Tester) {
 		moveFixture(t, to, from);
 		w.forAnalysis(uri);
 		for (c in [first, second]) { for (ctx in c.contexts) t.asserti(FILES, ctx.sources.length); }
+	}
+}
+def test_expansion_diagnostic_limit(t: Tester) {
+	var path = ProjectTestFiles.repository(ProjectFiles.join(FIXTURES, "two-programs/.virgil-lsp.json"));
+	var limit = ProjectConfigParser.MAX_DIAGNOSTICS;
+	// The final project exceeds the workspace budget with either one or no slots left.
+	for (failures in [limit - 1, limit]) {
+		var store = DocumentStore.new(null, DocumentLimits.MAX_BYTES), w = WorkspaceProjects.new(store);
+		w.sourceReferenceLimit = 1;
+		var text = StringBuilder.new().puts("{\"version\":1,\"projects\":[");
+		for (i < failures) {
+			text.put1("{\"name\":\"p%d\",\"sources\":[\"none.v3\"],\"virgilDependencies\":[\"lib.v3\"]},", i);
+		}
+		text.puts("{\"name\":\"last\",\"sources\":[\"*/*.v3\"]}]}");
+		store.open(ProjectFiles.uri(path), "json", 1, text.extract());
+		var c = w.load(path);
+		t.asserti(failures + 1, c.contexts.length);
+		t.asserti(limit, c.diagnostics.length);
+		for (i < c.diagnostics.length) {
+			var expected = if(i < failures, ProjectConfigCode.MISSING_VIRGIL_ROOT, ProjectConfigCode.EXPANSION_LIMIT);
+			t.assert(c.diagnostics[i].code == expected, "keep the first errors in project order");
+		}
+		for (ctx in c.contexts) t.asserti(0, ctx.sources.length);
 	}
 }
 def test_active_precedence(t: Tester) {
