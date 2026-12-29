@@ -369,7 +369,10 @@ class AnalysisSnapshot {
 	}
 	private def occurrence(path: string, file: AnalysisSnapshotFile, i: int) -> AnalysisOccurrence {
 		var range = file.range(path, i), decl = declarations[file.target(i)];
-		var o: AnalysisOccurrence = if(file.isWrite(i), AnalysisWriteOccurrence.new(range, decl), AnalysisOccurrence.new(range, decl));
+		var o: AnalysisOccurrence;
+		if (file.isReceiver(i)) o = AnalysisReceiverOccurrence.new(range, decl);
+		else if (file.isWrite(i)) o = AnalysisWriteOccurrence.new(range, decl);
+		else o = AnalysisOccurrence.new(range, decl);
 		var t = file.useType(i);
 		if (t >= 0) o.useType = strings[t];
 		return o;
@@ -864,7 +867,8 @@ class AnalysisSnapshotFiles {
 // line, begin column, begin offset, and byte length of occurrence i at 4 * i.
 // With compactCoordinates, it instead holds packed 16-bit line/column, begin
 // offset, and byte length at 3 * i. The full-width fallback preserves larger
-// compiler coordinates. The array {targets} holds its declaration index in the low 31 bits and its
+// compiler coordinates. The sign bit of the length marks a receiver. The
+// array {targets} holds its declaration index in the low 31 bits and its
 // assignment flag in the sign bit. This adds no retained allocation. An
 // occurrence is a token span (see AnalysisRange.isTokenSpan): it ends on its
 // begin line, and its length is also its compiler column span. Occurrences
@@ -882,7 +886,9 @@ class AnalysisSnapshotFile(ranges: Array<int>, targets: Array<int>, typed: Array
 		firstSite: int, siteCount: int) {
 	var compactCoordinates: bool;
 	def occurrenceBegin(i: int) -> int { return ranges[if(compactCoordinates, 3 * i + 1, 4 * i + 2)]; }
-	def occurrenceEnd(i: int) -> int { return occurrenceBegin(i) + ranges[if(compactCoordinates, 3 * i + 2, 4 * i + 3)]; }
+	private def packedLength(i: int) -> int { return ranges[if(compactCoordinates, 3 * i + 2, 4 * i + 3)]; }
+	def occurrenceEnd(i: int) -> int { return occurrenceBegin(i) + (packedLength(i) & int.max); }
+	def isReceiver(i: int) -> bool { return packedLength(i) < 0; }
 	private def occurrenceLine(i: int) -> int { return if(compactCoordinates, int.view(u32.view(ranges[3 * i]) >> 16), ranges[4 * i]); }
 	private def occurrenceColumn(i: int) -> int { return if(compactCoordinates, ranges[3 * i] & 65535, ranges[4 * i + 1]); }
 	def siteAt(declarations: Array<AnalysisDeclaration>, offset: int) -> int {

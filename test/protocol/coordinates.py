@@ -91,7 +91,7 @@ class Worker:
         self.hello = dict(protocol=hello.integer(), version=hello.string(),
                           revision=hello.string(), heapBytes=hello.integer())
         hello.finish()
-        assert self.hello["protocol"] == 20, self.hello
+        assert self.hello["protocol"] == 21, self.hello
 
     def frame(self, timeout=5):
         deadline = time.monotonic() + timeout
@@ -180,13 +180,17 @@ class Worker:
                 for _ in range(abs(reader.integer())):
                     # Begin line, column, and offset, and the length of both spans.
                     line, column, offset, length = [reader.integer() for _ in range(4)]
+                    receiver = length < 0
+                    if receiver:
+                        length = ~length
+                        assert length == 4, length
                     target = reader.integer()
                     write = target < 0
                     target = ~target if write else target
                     assert 0 <= target < len(declarations), target
                     uses.append(dict(path=path, range=[line, column, line, column + length],
                                      offsets=[offset, offset + length],
-                                     declaration=declarations[target], write=write, useType=None))
+                                     declaration=declarations[target], write=write, receiver=receiver, useType=None))
                 # Use-site types: occurrence index deltas and string indexes.
                 index = 0
                 for _ in range(reader.integer()):
@@ -365,6 +369,11 @@ def main():
                 assert found[0]['declaration']['offsets'] == [declaration, declaration + 1], found
                 signature = 'def [x: int] -> int' if op == '[]' else 'def [x: int] = y: int'
                 assert found[0]['declaration']['signature'] == signature, found
+            text = 'class this { def f(p: this) { void(this); } }'
+            result = check("receiver and type with the same spelling", text, [], flags=1)
+            uses = result['occurrences']
+            assert [(o['offsets'], o['receiver']) for o in uses] == [([22, 26], False), ([35, 39], True)], uses
+            assert uses[0]['declaration'] == uses[1]['declaration'], uses
             # A builtin use has a type and exact offsets but no declaration.
             text = 'component C {\n/*\t\u00e9*/ def f() -> Array<int> { return Array<int>.new(2); }\n}\n'
             result = check("builtin uses", text, [], flags=1, path='builtin.v3')
