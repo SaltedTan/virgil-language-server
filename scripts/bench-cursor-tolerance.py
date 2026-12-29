@@ -702,17 +702,21 @@ class Process(tolerance.Run):
         the current analysis: a barrier, never a polling loop."""
         snapshot = self.request("virgil-lsp/snapshot")
         check(snapshot is not None, (self.row, "project analysis did not complete"))
-        check(snapshot["projectConfiguration"]["current"], snapshot)
+        check(snapshot["projectConfiguration"]["current"] is True, snapshot)
         base = self.p["base"].as_uri() + "/"
         versions, substitutions = {}, {}
         for v in snapshot["documentVersions"]:
             path = v["uri"].removeprefix(base)
-            check(v["current"], ("stale document in the step's snapshot", v))
-            check(v.get("version") == self.versions.get(path), ("snapshot version differs", path, v, self.versions.get(path)))
-            if v.get("version") is not None:
-                versions[path] = v["version"]
+            check(v["current"] is True, ("stale document in the step's snapshot", v))
+            check(path not in versions, ("duplicate snapshot document", v))
+            version = v.get("version")
+            if version is not None:
+                check(type(version) is int and v["uri"].startswith(base), ("invalid open snapshot document", v))
+            versions[path] = version
             if "substitution" in v:
                 substitutions[path] = v["substitution"]
+        versions = {path: version for path, version in versions.items() if version is not None}
+        check(versions == self.versions, ("snapshot versions differ", versions, self.versions))
         return {"generation": snapshot.get("generation"), "versions": versions, "substitutions": substitutions,
                 "substitution_kinds": tolerance.substitution_kinds(snapshot, self.p["base"]),
                 "excluded_bodies": tolerance.excluded_bodies(snapshot, self.p["base"]),

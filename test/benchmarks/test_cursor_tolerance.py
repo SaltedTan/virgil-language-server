@@ -218,6 +218,28 @@ class Inventory(unittest.TestCase):
             self.assertEqual({p["kind"] for st in history["steps"] for p in st["probes"]}, {"completion"})
 
 
+class Snapshots(unittest.TestCase):
+    def test_every_open_document_must_have_its_current_version_once(self):
+        run = cursor.Process.__new__(cursor.Process)
+        run.p, run.row = {"base": ROOT}, {}
+        run.versions = {"A.v3": 2, "B.v3": 1}
+
+        def inspect(*documents):
+            run.request = mock.Mock(return_value={"projectConfiguration": {"current": True},
+                                                  "documentVersions": documents})
+            return run.inspect()["versions"]
+
+        a = {"uri": (ROOT / "A.v3").as_uri(), "version": 2, "current": True}
+        b = {"uri": (ROOT / "B.v3").as_uri(), "version": 1, "current": True}
+        closed = {"uri": (ROOT / "C.v3").as_uri(), "version": None, "current": True}
+        self.assertEqual(inspect(b, closed, a), run.versions)
+        for documents in ((), (closed,), (a,), (a, a, b), (a, b, {**closed, "version": 1}),
+                          ({**a, "version": 1}, b), (a, {**b, "version": True}),
+                          (a, {**b, "version": None}), (a, {**b, "current": False})):
+            with self.subTest(documents=documents), self.assertRaises(AssertionError):
+                inspect(*documents)
+
+
 class Verdicts(unittest.TestCase):
     def test_completion_outcomes_are_distinct(self):
         facts = probe(HISTORIES["parameter-type"], "removed", "cursor")["facts"]

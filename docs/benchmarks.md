@@ -4429,8 +4429,10 @@ watched-file event. A probe whose overlay is closed would be recorded as
 unsupported; the inventory keeps every probe's file open. Every step waits only
 on replies: the probes' replies, the definitions, which wait for the current
 project analysis, and then one `virgil-lsp/snapshot` inspection. That
-inspection must show a current configuration and current documents at the
-versions sent, and records the substitution and excluded bodies of each file.
+inspection must show a current configuration and current documents. Each
+open document must appear exactly once at the version sent. Closed files
+have no version. The inspection also records the substitution and excluded
+bodies of each file.
 There are no sleeps or polling loops. Latency is from a request to its reply,
 and a step's from its first change to the inspection.
 
