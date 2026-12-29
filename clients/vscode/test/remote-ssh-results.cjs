@@ -784,6 +784,26 @@ test('a launch records its observations, then its leak check, then its verdict',
   assert.doesNotMatch(queued(results, streams.LAUNCH, 'workspace').observation, /retry/);
 });
 
+test('a failed observation read reports an issue and keeps complete checks read before the error', { skip: linuxOnly }, async (t) => {
+  for (const [code, partial] of [[0, false], [1, false], [1, true]]) {
+    const { launch, results, run } = standIn(t);
+    const remote = run.remote;
+    run.remote = async (command, options) => {
+      const reply = await remote(command, options);
+      if (!command.includes('.observations.jsonl')) return reply;
+      const stdout = partial ? reply.stdout.slice(0, reply.stdout.indexOf('\n') + 1) : '';
+      return { code, stdout, data: Buffer.from(stdout), stderr: code ? 'cat: read error\n' : '' };
+    };
+    await launch('1-workspace', 'workspace');
+    const [first, second] = observedChecks(results, 'workspace');
+    assert.equal(results.reported.get(`${first} workspace 1`), partial ? 'pass' : undefined);
+    assert.equal(results.reported.has(`${second} workspace 1`), false);
+    assert.deepEqual(results.issues, code === 0 ? [] : [
+      "the 1-workspace launch's observations could not be read: cat exited with 1: cat: read error",
+    ]);
+  }
+});
+
 test('a retried launch reads its retry\'s own observations file, and only the retry counts', { skip: linuxOnly }, async (t) => {
   const { calls, configs, launch, results } = standIn(t);
   const record = await launch('1-single-file', 'single-file');
