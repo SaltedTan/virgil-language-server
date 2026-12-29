@@ -381,6 +381,8 @@ check_vsix "a file in node_modules outside a package" 1 "holds node_modules/\.pa
     "$package" node_modules/.package-lock.json
 check_vsix "a regular file named node_modules" 0 "" "$package" node_modules/vscode-languageclient/lib/node_modules
 check_vsix "directory entries" 0 "" "$package" raw:extension/ raw:extension/node_modules/ raw:extension/out/
+check_vsix "a regular file at the extension root" 1 "the entry 'extension' is outside extension/$" \
+    "$package" raw:extension
 check_vsix "the files that vsce writes outside extension/" 0 "" "$package" "raw:[Content_Types].xml"
 check_vsix "an entry with a . segment" 1 "the entry 'extension/\./src/secret\.ts' isn't a canonical relative path$" \
     "$package" raw:extension/./src/secret.ts

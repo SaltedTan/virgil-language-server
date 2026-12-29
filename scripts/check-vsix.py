@@ -255,8 +255,7 @@ def entry_problem(entry):
     if (path.startswith("/") or "\\" in path or CONTROL.search(path)
             or any(s in ("", ".", "..") for s in path.split("/"))):
         return "the entry %r isn't a canonical relative path" % entry
-    if path != "extension" and not path.startswith("extension/") and (
-            entry.endswith("/") or path not in VSIX_ROOT_FILES):
+    if not entry.startswith("extension/") and entry not in VSIX_ROOT_FILES:
         return "the entry %r is outside extension/" % entry
     return None
 
