@@ -4415,9 +4415,10 @@ itself:
 Before it measures anything, the driver checks the CLI parser's verdict on
 every text, replays each history's intended texts in an oracle process, and
 requires every fact there to be exact. The stale-answer control replays
-`third-damaged-body` with `add` and `right` kept. Its answers, scored against
-the renamed history's facts, must be wrong at all eight probes that the rename
-affects: signature help at every step, and completion once `Util.` is typed.
+`third-damaged-body` with `add` and `right` kept. The replay must cover all
+five steps in order and match the old program's facts before comparison.
+Against the renamed history, it must give a wrong answer at each of the five
+signature probes and the three completion probes after `Util.` is typed.
 
 ### Modes and barriers
 
