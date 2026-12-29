@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- For contributors, the [VSIX check](docs/releasing.md#how-the-workflow-works) now rejects an extension whose packaged `main` points to a different module, even when the expected file is present.
 - An unsupported [compiler flag](docs/configuration.md#compiler-flags) in a version 2 project file no longer produces an error that refers to version 1.
 - Deleting the last file selected by a project's glob now clears its [diagnostics](docs/architecture.md#semantic-diagnostics) in the editor when the watcher reports the deletion.
 - For contributors, the [LazyVim test](test/e2e/lazyvim/README.md#result-stream) no longer empties the server executable when an option such as `--out` has `--results` as its value. The launcher also refuses to write results over the server, worker or archive.
