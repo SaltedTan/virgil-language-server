@@ -679,9 +679,21 @@ class RefTest(unittest.TestCase):
                                                 "--output-dir", str(output)]), \
                 mock.patch.object(compare, "compare") as benchmark:
             compare.main()
-        benchmark.assert_called_once_with(base, new, work.resolve(), output.resolve(), None)
+        benchmark.assert_called_once_with(base, new, work, output, None)
         with self.assertRaisesRegex(ValueError, "same pinned Virgil"):
             compare.compare(older, new, work, output)
+
+    def test_compare_refuses_output_that_cleanup_would_remove(self):
+        rev = self.commit("2026-10-17T00:00:00Z")
+        work = self.path / "builds"
+        alias = self.path / "alias"
+        alias.symlink_to(self.path, target_is_directory=True)
+        for output in (work, work / "results", alias / "builds" / "results"):
+            with self.subTest(output=output), mock.patch.object(compare, "run") as run:
+                with self.assertRaisesRegex(ValueError, "--output-dir must be outside --work-dir"):
+                    compare.compare(rev, rev, work, output)
+                run.assert_not_called()
+                self.assertFalse(work.exists())
 
     def test_weekly_base_without_tooling_moves_forward_on_first_parent(self):
         requested = self.commit("2026-10-16T00:00:00Z", tooling=False)

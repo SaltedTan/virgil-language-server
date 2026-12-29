@@ -87,6 +87,9 @@ def run(*args, cwd=ROOT):
 
 
 def compare(base, new, work, output, note=None):
+    work, output = work.resolve(), output.resolve()
+    if output.is_relative_to(work):
+        raise ValueError("--output-dir must be outside --work-dir, which is removed after the run")
     work.mkdir(parents=True)  # Refuse to reuse a previous run's builds.
     output.mkdir(parents=True, exist_ok=True)
     paths = [work / "base", work / "next"]
@@ -155,7 +158,7 @@ def main():
         args.output_dir.mkdir(parents=True, exist_ok=True)
         (args.output_dir / "refs.json").write_text(json.dumps({"base": base, "new": new, "note": note}, indent=2) + "\n")
         return
-    compare(base, new, args.work_dir.resolve(), args.output_dir.resolve(), note)
+    compare(base, new, args.work_dir, args.output_dir, note)
 
 
 if __name__ == "__main__":

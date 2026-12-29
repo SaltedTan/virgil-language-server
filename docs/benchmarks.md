@@ -2107,7 +2107,8 @@ python3 scripts/bench-report.py build/bench-results/comparison.json --baseline >
 python3 scripts/bench-report.py build/bench-results/comparison.json --resources test/benchmarks/resource-policy.json > build/bench-results/resources.md
 ```
 
-The work directory must not exist; it is removed after the run. The output
+Choose a new work directory. The comparison removes it after the run, so
+`--output-dir` must resolve to a path outside `--work-dir`. The output
 directory remains. `test/benchmarks/test_report.py`, included in `make test`,
 checks flag boundaries, warmup exclusion, server/worker GC accounting, ref
 selection, baseline rendering, and the resource checks. Its `linux-reference.json` fixture retains
