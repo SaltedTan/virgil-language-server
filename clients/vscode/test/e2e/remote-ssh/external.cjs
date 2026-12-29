@@ -85,7 +85,6 @@ function create({ file, work, sockets, app, workDir }) {
     alias: descriptor.alias,
     root: descriptor.root,
     node: descriptor.node,
-    marker: descriptor.marker,
     sshConfig: path.join(ssh, 'config'),
     details: {
       host: descriptor.hostName, address: descriptor.address ?? null, port: descriptor.port, user: descriptor.user,

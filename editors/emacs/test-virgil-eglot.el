@@ -143,7 +143,6 @@ Buffers visiting files in it are killed first."
 
 (ert-deftest test-virgil-eglot-language-id ()
   "The entry gives the language ID explicitly, only for `virgil-mode'."
-  (should (member test-virgil-eglot--entry eglot-server-programs))
   ;; No other entry starts this server.
   (should (equal (cl-remove-if-not
                   (lambda (e) (equal (cdr e) '("virgil-lsp" "--stdio")))

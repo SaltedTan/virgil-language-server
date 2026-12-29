@@ -1799,7 +1799,6 @@ test('the Extension Host test has the keeper signal its group, and waits for the
     // VS Code ignores SIGTERM, and a process that it started just before it
     // exits outlives it.
     const table = new Map([[50, { start, group: 50 }], [51, { start, group: 50 }]]);
-    table.get(51).on = () => {};
     const run = localRunGroup(table, { platform });
     run.keeper.command(51);
     run.interrupt();
@@ -2014,7 +2013,6 @@ test('once its keeper has gone, the Extension Host test never signals the group\
   // While a process that it saw is still in the group, it is waited for, and
   // the processes that it saw are stopped one by one.
   const table = new Map([[50, { start: '90', group: 50 }], [51, { start: '100', group: 50 }]]);
-  table.get(51).on = () => {};
   const run = localRunGroup(table);
   run.keeper.command(51);
   table.delete(50);

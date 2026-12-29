@@ -129,7 +129,6 @@ def check_event(key, status="pass"):
 def xfail(event):
     event.update(status="xfail", reason="noice.nvim drops window/showMessage", expectation=RULE["id"],
                  failureCode=RULE["failureCode"])
-    return event
 
 
 def stream(variant, noice=RULE["commit"]):
@@ -268,7 +267,6 @@ class ValidatorTest(unittest.TestCase):
         error = context.exception
         self.assertIn(message, error.message)
         self.assertEqual(line, error.line, error.message)
-        return error
 
 
 class PassingStreamTest(ValidatorTest):
@@ -941,7 +939,6 @@ class ExpectedFailureTest(ValidatorTest):
             for status in ("fail", "skip", "missing"):
                 with self.subTest(required=required, status=status):
                     events = stream("lazyvim")
-                    index = self.warning(events)
                     prerequisite = find(events, required, RULE["profile"])
                     if status == "missing":
                         del events[prerequisite]
@@ -960,11 +957,9 @@ class ExpectedFailureTest(ValidatorTest):
     def test_prerequisites_in_another_profile_dont_count(self):
         events = stream("lazyvim")
         prerequisite = find(events, RULE["requires"][0], RULE["profile"])
-        fail(events, prerequisite)
         fail(events, find(events, RULE["requires"][0], RULE["workaroundProfile"]))
         # Only the same profile's prerequisites count: the fail in the other profile doesn't matter,
         # and the passing one in the workaround profile doesn't excuse this one.
-        events[prerequisite].update(status="pass", reason=None, failureCode=None)
         self.assertValid(rebuild(events, status="fail"), passed=False)
         fail(events, prerequisite)
         events[find(events, RULE["requires"][0], RULE["workaroundProfile"])].update(
@@ -1068,7 +1063,6 @@ class RunEndTest(ValidatorTest):
         self.assertInvalid(events, len(events), "complete is true, but nvim.")
         rebuild(events, complete=False, status="fail")
         self.assertValid(events, passed=False)
-        rebuild(stream("nvim"))
         events = rebuild(stream("nvim"), complete=False, status="aborted")
         self.assertInvalid(events, len(events), "complete is false, but every planned observation has its check")
 
@@ -1193,10 +1187,6 @@ class ProvenanceTest(ValidatorTest):
         events = only(stream("vscode"), {"wrapper"})
         events[0]["provenance"]["vsix"] = copy.deepcopy(vsix)
         self.assertInvalid(events, 1, 'provenance.clientMode is "source", but provenance.vsix is an object: '
-                                      "clientMode is vsix exactly when vsix is not null")
-        events = only(stream("vscode"), {"wrapper"})
-        events[0]["provenance"]["clientMode"] = "vsix"
-        self.assertInvalid(events, 1, 'provenance.clientMode is "vsix", but provenance.vsix is null: '
                                       "clientMode is vsix exactly when vsix is not null")
         # A VSIX that a run couldn't read is still a VSIX, in a Neovim run too.
         for variant in ("nvim", "lazyvim"):

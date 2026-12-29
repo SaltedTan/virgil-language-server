@@ -40,7 +40,6 @@ ARCHIVE = re.compile(rf"virgil-lsp-({VERSION})-x86-64-linux\.tar\.gz")
 VSIX = re.compile(r"virgil-lsp-vscode-([0-9]+\.[0-9]+\.[0-9]+)-linux-x64\.vsix")
 SUMS = "SHA256SUMS"
 REVISION = re.compile(r"[0-9a-f]{40}")
-EXTENSION = "virgil-language-server.virgil-lsp-vscode"
 VSIX_NAMESPACE = "{http://schemas.microsoft.com/developer/vsx-schema/2011}"
 # The old release, the new one, then the old one again, in the same
 # installation; the rollback VSIX needs --force.

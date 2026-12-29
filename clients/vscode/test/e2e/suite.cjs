@@ -439,7 +439,6 @@ async function workspace(extension, workspacePart) {
   checks.passed();
 
   checks.begin('vscode.diagnostics.semicolon-fix');
-  // vscode.diagnostics.semicolon-fix: use the real provider and editor edit.
   const semicolon = await open('semicolon.v3');
   const [semicolonDiagnostic] = await waitForDiagnostics('missing semicolon', semicolon);
   assert.equal(semicolonDiagnostic.message, '";" expected');
