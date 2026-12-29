@@ -31,7 +31,7 @@ Each archive holds one directory, `virgil-lsp-<version>-<target>/`, with:
 | `name`, `version`, `target` | `virgil-lsp`, the contents of `VERSION`, and the Virgil target, such as `x86-64-linux` |
 | `tag` | The tag passed with `--tag`, or `null` when omitted, as in a branch [dry run](#dry-runs) |
 | `sourceRevision` | The full commit SHA of the server source |
-| `dirty` | `true` only for local builds with `--allow-dirty`; releases are always `false` |
+| `dirty` | `true` only for local builds with `--allow-dirty`. Releases are always `false`. If Git cannot determine the checkout status, packaging fails even with `--allow-dirty` |
 | `virgilRevision` | The full commit SHA of the Virgil checkout compiled into the server |
 | `library` | `revision`, `files` (SHA-256s keyed by path relative to `virgil/`, of the library and runtime sources, `LICENSE`, and `REVISION`), and `treeSha256` |
 | `workerHeap` | The analysis worker's heap size, `WORKER_HEAP` in the `Makefile`: `384m` by default, and `256m` for a JVM archive |

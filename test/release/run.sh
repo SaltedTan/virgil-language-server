@@ -136,6 +136,36 @@ done
 expect_run "check-release.sh --is-prerelease: invalid version" 1 - "not a semantic version" \
     "$CHECK" --is-prerelease "0.1"
 
+# Each status probe must succeed before the build can start, even for a
+# local package. A failed probe writes nothing to stdout, just like a clean one.
+package_status() (
+    local broken=$1
+    shift
+    local repo=$TMP/checkout
+    mkdir -p "$repo/scripts"
+    cp "$ROOT/scripts/package-release.sh" "$repo/scripts/"
+    echo 1.0.0 > "$repo/VERSION"
+    printf '#!/bin/sh\necho fixture\n' > "$repo/scripts/v3c.sh"
+    chmod +x "$repo/scripts/v3c.sh"
+    git() {
+        if [[ $* == "$broken" ]]; then
+            echo "git status failed" >&2
+            return 23
+        fi
+        if [[ $* == *rev-parse* ]]; then echo revision; fi
+    }
+    make() { echo "unexpected build" >&2; return 42; }
+    VIRGIL=vendor/virgil WORKER_HEAP=384m source "$repo/scripts/package-release.sh" "$@" "$repo/out"
+)
+for probe in "-C vendor/virgil status --porcelain -- bin/v3c" \
+             "status --porcelain --untracked-files=no --ignore-submodules=all" \
+             "status --porcelain --untracked-files=all -- src" \
+             "-C vendor/virgil status --porcelain"; do
+    expect_run "package-release.sh: failed git $probe" 23 - "^git status failed$" package_status "$probe"
+done
+expect_run "package-release.sh: --allow-dirty requires a known status" 23 - "^git status failed$" \
+    package_status "-C vendor/virgil status --porcelain" --allow-dirty
+
 # vsix <path> <package.json|@<file>|-> [<file>...]: writes a zip file like a
 # VSIX, with <package.json>, or the bytes of <file> for @<file>, as
 # extension/package.json, or none for "-", and an empty extension/<file> for
