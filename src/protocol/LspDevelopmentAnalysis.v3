@@ -12,7 +12,8 @@ class LspDevelopmentAnalysis(store: DocumentStore, supervisor: AnalysisSuperviso
 	private var pendingVersions: Array<AnalysisDocumentVersion>;
 	private var pendingInputs: LspAnalysisInputs;
 	private var projects: WorkspaceProjects;
-	private var pendingProject: ProjectContext;
+	// Only a project request accepted by the supervisor holds a context.
+	def var pendingProject: ProjectContext;
 	def withProjects(projects: WorkspaceProjects) -> this { this.projects = projects; }
 
 	def register(dispatcher: JsonRpcDispatcher) {
@@ -31,15 +32,15 @@ class LspDevelopmentAnalysis(store: DocumentStore, supervisor: AnalysisSuperviso
 		var params = if(JsonRpcParams.ByName.?(request.params), JsonRpcParams.ByName.!(request.params).v);
 		if (pending) return invalid("an analysis is already running");
 		if (params == null) return invalid("analyze params require a nonempty uris array");
-		pendingProject = null;
+		var project: ProjectContext;
 		var uris: Array<JsonValue>;
 		if (params.has("uri") && projects != null) {
 			if (!JsonValue.String.?(params["uri"]) || params.has("uris")) return invalid("provide either uri or uris");
 			var mapping = projects.forAnalysis(JsonValue.String.!(params["uri"]).v);
-			pendingProject = mapping.active;
-			if (pendingProject == null) return invalid("document has no matching project; single-file features remain available");
-			uris = Array<JsonValue>.new(pendingProject.sources.length);
-			for (i < uris.length) uris[i] = JsonValue.String(ProjectFiles.uri(pendingProject.sources[i].path));
+			project = mapping.active;
+			if (project == null) return invalid("document has no matching project; single-file features remain available");
+			uris = Array<JsonValue>.new(project.sources.length);
+			for (i < uris.length) uris[i] = JsonValue.String(ProjectFiles.uri(project.sources[i].path));
 		} else {
 			if (!JsonValue.JArray.?(params["uris"])) return invalid("analyze params require a nonempty uris array");
 			uris = JsonValue.JArray.!(params["uris"]).v;
@@ -56,28 +57,29 @@ class LspDevelopmentAnalysis(store: DocumentStore, supervisor: AnalysisSuperviso
 			keys[i] = key;
 		}
 		var prepareStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
-		var captured = LspAnalysisCapture.capture(store, keys, pendingProject != null);
+		var captured = LspAnalysisCapture.capture(store, keys, project != null);
 		if (captured.1 != null) return invalid(captured.1);
 		var inputs = captured.0;
-		if (pendingProject != null && parser != null) {
-			var reason = inputs.substitute(store, pendingProject, projects.parseableText, parser);
+		if (project != null && parser != null) {
+			var reason = inputs.substitute(store, project, projects.parseableText, parser);
 			if (reason != null) return invalid(reason);
 		}
 		// A busy worker would refuse the analysis after admission had freed
 		// other projects' snapshots for it. Admission keeps the project's own
 		// snapshot, since requests don't wait for this analysis.
 		if (supervisor.busy()) return workerError("an analysis is already running");
-		if (projects != null && !projects.admitKeeping(pendingProject, supervisor.snapshot,
+		if (projects != null && !projects.admitKeeping(project, supervisor.snapshot,
 			long.view(AnalysisWire.MAX_RESULT_ALLOCATION) + inputs.snapshotBytes)) return invalid("retained analysis snapshots exceed the workspace budget");
 		// Explicit URIs form no project, so they use the default language
 		// options and no target.
-		var options: Array<string> = if(pendingProject != null, pendingProject.definition.compilerArgs, []);
-		var target = if(pendingProject != null, pendingProject.definition.target);
+		var options: Array<string> = if(project != null, project.definition.compilerArgs, []);
+		var target = if(project != null, project.definition.target);
 		if (BenchProbe.enabled) BenchProbe.server(0, "prepare_us", long.view(BenchProbe.now() - prepareStart));
 		var outcome = supervisor.begin(inputs.sources, options, target, AnalysisWire.WANT_OCCURRENCES, null);
 		match (outcome) {
 			Failed(failure, reason) => return workerError(reason);
 			_ => {
+				pendingProject = project;
 				pendingVersions = inputs.versions;
 				pendingInputs = inputs;
 				return null;
