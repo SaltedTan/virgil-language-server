@@ -295,6 +295,31 @@ class Scoring(unittest.TestCase):
         changed = {**location, "uri": "project:///wrong.v3"}
         self.assertTrue(tolerance.score("definition", changed, location)["wrong"])
 
+    def test_booleans_cannot_score_as_numbers_in_live_or_recorded_answers(self):
+        oracle = CONTROLS["changed-signature"]["oracle"]
+        for key in ("0:definition", "0:hover", "0:references", "diagnostics"):
+            feature = key.split(":")[-1]
+            expected = oracle[key]
+            reply = copy.deepcopy(expected)
+            if feature == "diagnostics":
+                reply[0]["diagnostic"]["severity"] = True
+            else:
+                location = reply[0] if feature == "references" else reply
+                location["range"]["start"]["line"] = False
+            exact = tolerance.score(feature, expected, expected)
+            for source in ("live", "scorecard"):
+                with self.subTest(key=key, source=source):
+                    if source == "live":
+                        verdict = tolerance.score(feature, reply, expected)
+                    else:
+                        errors = []
+                        verdict = checker._rescore(errors, "capture", key, reply, exact, oracle, False)
+                        self.assertIn("differs from rescoring", " ".join(errors))
+                    self.assertTrue(verdict["wrong"])
+                    self.assertFalse(verdict["matches_oracle"])
+            if feature in ("references", "diagnostics"):
+                self.assertTrue(tolerance.score(feature, reply[:1], expected)["wrong"])
+
     def test_hover_requires_text_kind_and_range(self):
         hover = CONTROLS["changed-signature"]["oracle"]["0:hover"]
         for change in ("value", "kind", "range"):

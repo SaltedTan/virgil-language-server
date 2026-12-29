@@ -595,14 +595,14 @@ def signature_verdict(reply, facts):
     signatures = reply.get("signatures") if isinstance(reply, dict) else None
     if not signatures:
         return "missing", "no signature"
-    index = reply.get("activeSignature") or 0
-    if not isinstance(index, int) or not 0 <= index < len(signatures):
+    index = reply.get("activeSignature", 0)
+    if type(index) is not int or not 0 <= index < len(signatures):
         return "wrong", "active signature %r out of range" % (index,)
     sig = signatures[index]
     if sig.get("label") != facts["label"]:
         return "wrong", "another signature: %r" % sig.get("label")
     active = sig.get("activeParameter", reply.get("activeParameter", 0))
-    if active != facts["active"]:
+    if type(active) is not int or active != facts["active"]:
         return "wrong", "active parameter %r, expected %r" % (active, facts["active"])
     parameters = [p.get("label") for p in sig.get("parameters", [])]
     if parameters == facts["parameters"]:
@@ -622,7 +622,7 @@ def observer_verdict(reply, expected):
     found = locations(reply)
     if not found:
         return "missing", "no definition"
-    if found == [expected]:
+    if tolerance.json_key(found) == tolerance.json_key([expected]):
         return "exact", None
     return "wrong", "bound to %r" % found
 
