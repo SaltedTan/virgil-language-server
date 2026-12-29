@@ -47,7 +47,8 @@ for cache in "$@"; do
   case $cache in
     node-modules)
       node=$(node -p 'process.versions.node.split(".")[0]') || fail "cannot run node"
-      echo "node-modules=node-modules-$platform-node$node-$(digest clients/vscode/package.json clients/vscode/package-lock.json)"
+      inputs=$(digest clients/vscode/package.json clients/vscode/package-lock.json)
+      echo "node-modules=node-modules-$platform-node$node-$inputs"
       ;;
     vscode)
       version=$(sed -n "s/^const VSCODE_VERSION = '\([^']*\)';\$/\1/p" clients/vscode/test/e2e/run.cjs)
