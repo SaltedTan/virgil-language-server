@@ -154,6 +154,18 @@ class ComputationTest(unittest.TestCase):
         self.assertEqual(table["Extension Host jobs"], "1")
         self.assertEqual(table["Relaunch annotations"], "1")
 
+    def test_packaged_vsix_relaunch_can_cross_the_threshold(self):
+        clean = [record(job("Extension Host", id=i)) for i in range(49)]
+        for target in ("linux-x64", "universal"):
+            with self.subTest(target=target):
+                retry = record(job(f"vsix / Package and check ({target})"), [relaunch()])
+                code, output = run(clean[:-1] + [retry])
+                self.assertEqual(code, 1)
+                self.assertEqual(metrics(output)["Relaunch rate"], "2.04%")
+                code, output = run(clean + [retry])
+                self.assertEqual(code, 0)
+                self.assertEqual(metrics(output)["Relaunch rate"], "2.00%")
+
     def test_remote_ssh_jobs_count(self):
         records = [record(job("Editor tests / VS Code Remote-SSH test (bundled VSIX, linux)"),
                           [relaunch()]),
@@ -228,6 +240,16 @@ class ComputationTest(unittest.TestCase):
 
 
 class IoAndFormatTest(unittest.TestCase):
+    def test_only_vsix_legs_with_host_tests_need_annotations(self):
+        targets = ["linux-x64", "darwin-arm64", "darwin-x64", "darwin-arm64-jvm", "universal"]
+        jobs = [job(f"vsix / Package and check ({target})", id=i)
+                for i, target in enumerate(targets)]
+        jobs.append(job("vsix / Package and check (universal)", conclusion="skipped"))
+        result = subprocess.run([sys.executable, str(SCRIPT), "--select-jobs", "--input", "-"],
+                                input="\n".join(map(json.dumps, jobs)), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], [jobs[0], jobs[4]])
+
     def test_markdown_output_lists_per_job_breakdown_when_relaunches_happened(self):
         records = [
             record(job("Extension Host (linux)", id=5, run_id=99),

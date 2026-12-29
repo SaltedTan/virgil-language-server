@@ -9,6 +9,10 @@
 # clients/vscode/README.md#extension-host-test.
 #
 #   check-vscode-relaunch-rate.py --input FILE [--max-rate 0.02]
+#   check-vscode-relaunch-rate.py --select-jobs --input FILE
+#
+# With --select-jobs, read plain job objects and print one matching job per
+# line for the nightly workflow to fetch annotations for.
 #
 # Reads FILE, or - for standard input, as a list (or concatenated JSON
 # objects / arrays, in the shape of check-ci-budgets.py's read_jobs) of
@@ -18,8 +22,9 @@
 #
 # Completed jobs (conclusion success, failure, or timed_out; cancelled and
 # skipped are excluded) whose name contains "Extension Host", "JVM archive
-# and VSIX", or "Remote-SSH test" are counted. A #205 relaunch is any annotation whose annotation_level is
-# "warning" and whose title is exactly "Extension Host relaunch (#205)".
+# and VSIX", or "Remote-SSH test" are counted, as are the two package-vsix
+# legs that launch VS Code. A #205 relaunch is a "warning" annotation
+# whose title is exactly "Extension Host relaunch (#205)".
 # Jobs with the same id, or the same (run_id, name, started_at,
 # completed_at), are counted once; when a job appears more than once (the
 # GitHub Actions API returns reruns with new attempt numbers), the record
@@ -39,7 +44,8 @@ from pathlib import Path
 
 RELAUNCH_TITLE = "Extension Host relaunch (#205)"
 COUNTED_CONCLUSIONS = {"success", "failure", "timed_out"}
-JOB_NAME_MARKERS = ("Extension Host", "JVM archive and VSIX", "Remote-SSH test")
+JOB_NAME_MARKERS = ("Extension Host", "JVM archive and VSIX", "Remote-SSH test",
+                    "Package and check (linux-x64)", "Package and check (universal)")
 
 
 class Usage(Exception):
@@ -47,7 +53,7 @@ class Usage(Exception):
 
 
 def extension_host_job(job):
-    """Whether job is a completed Extension Host, JVM archive, or Remote-SSH job."""
+    """Whether this completed job runs a test that can relaunch VS Code."""
     status = job.get("status")
     if status not in (None, "completed"):
         return False
@@ -205,6 +211,8 @@ def main(argv=None, environment=None, out=None):
         description="Count VS Code Extension Host #205 relaunches and gate on the rate.")
     parser.add_argument("--input", required=True,
                         help="a file of job records, or - for standard input")
+    parser.add_argument("--select-jobs", action="store_true",
+                        help="print jobs to fetch annotations for, one JSON object per line")
     parser.add_argument("--max-rate", default="0.02",
                         help="relaunch rate ceiling, between 0 and 1 (default: 0.02, i.e. 2%%)")
     arguments = parser.parse_args(argv)
@@ -212,6 +220,13 @@ def main(argv=None, environment=None, out=None):
         max_rate = parse_rate(arguments.max_rate)
         text = read_input(arguments.input)
         records = read_records(text)
+        if arguments.select_jobs:
+            for job in records:
+                if not isinstance(job, dict) or not isinstance(job.get("name"), str):
+                    raise Usage("expected a job object with a name")
+                if extension_host_job(job):
+                    print(json.dumps(job), file=out)
+            return 0
         pairs = deduplicate(records)
         summary = compute(pairs, max_rate)
     except Usage as error:
