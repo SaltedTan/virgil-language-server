@@ -1497,6 +1497,31 @@ test('the leak check reports a live process that no thread\'s files describe', (
   assert.deepEqual(listing.unidentified, [100]);
 });
 
+test('the leak check cannot report a known host gone after a process read error', () => {
+  const host = { pid: 20, start: '500', exe: '/work/agent/node' };
+  const options = { root: '/work', agent: '/work/agent', host };
+  const processes = new Map([[host.pid, host]]);
+  const files = fakeProc(processes);
+  for (const [method, name] of [['readlinkSync', 'exe'], ['readFileSync', 'stat'], ['readdirSync', 'task']]) {
+    const error = Object.assign(new Error(`EIO reading ${name}`), { code: 'EIO' });
+    const proc = { ...files, [method]: (file, ...args) => {
+      if (file === `/proc/20/${name}`) throw error;
+      return files[method](file, ...args);
+    } };
+    assert.throws(() => remoteProcesses(processes, options, { proc }), (caught) => caught === error);
+  }
+  // An unrelated process disappearing or denying access to its stat
+  // must not prevent the probe from finding the host.
+  processes.set(30, { start: '600' });
+  for (const code of ['ENOENT', 'ESRCH', 'EACCES', 'EPERM']) {
+    const proc = { ...files, readFileSync: (file, ...args) => {
+      if (file === '/proc/30/stat') throw Object.assign(new Error(code), { code });
+      return files.readFileSync(file, ...args);
+    } };
+    assert.equal(remoteProcesses(processes, options, { proc }).listing.host, true);
+  }
+});
+
 test('the leak check cannot pass on a sample that could not identify a live process', async () => {
   let now = 0;
   const runner = load('run.cjs', { '../run.cjs': require('./e2e/run.cjs') }, {}, {
