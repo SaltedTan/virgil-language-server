@@ -843,6 +843,39 @@ class SummaryTest(unittest.TestCase):
             with self.subTest(warmup=warmup), self.assertRaisesRegex(AssertionError, "no completion requests"):
                 bench.summaries([{"build": 0, "project": "small", "samples": [valid, invalid]}])
 
+    def test_typing_burst_requires_both_transactions_after_the_last_edit(self):
+        pinned = json.loads(bench.corpus.MANIFEST.read_text())
+        argv = ["bench-lsp.py", "--smoke", "--typing-burst", "--require-probes", "--cpu", "none"]
+
+        def capture(trace):
+            sample = {"scenario": "typing_burst", "warmup": False, "latency_ms": 5, "probes": bench.probes(trace)}
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "binary_info", return_value={}), \
+                    mock.patch.object(bench.corpus, "validate", return_value=(pinned, pinned["projects"])), \
+                    mock.patch.object(bench.corpus, "generate", return_value=pinned), \
+                    mock.patch.object(bench.Block, "run", lambda block: block.row["samples"].append(sample)), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
+                bench.main()
+            return json.loads(stdout.getvalue())["blocks"][0]["samples"][0]["probes"]
+
+        edit = "BENCH server 0 parser_diagnostics_us 1\n"
+
+        def transaction(n, during=""):
+            return (f"BENCH server {n} request_encode_us 2\n"
+                    f"{during}"
+                    f"BENCH worker {n - 30} result_encode_us 3\n"
+                    f"BENCH server {n} roundtrip_us 4\n")
+
+        # The third completion finishes after the fourth edit, before the final request starts.
+        early = edit + transaction(31) + edit + transaction(32) + edit + transaction(33, during=edit)
+        final = transaction(34) + transaction(35) + "BENCH server 28 snapshot_bytes 100\n"
+        self.assertEqual(capture(early + final), bench.probes(early + final))
+        self.assertEqual(capture(edit * 4 + final), bench.probes(edit * 4 + final))
+        for bad in (early, early + final.replace("server 34 roundtrip", "server 33 roundtrip"),
+                    early + final.replace("server 34", "server 35"), edit * 3 + final,
+                    *(early + final.replace(line, "") for line in final.splitlines(keepends=True))):
+            with self.subTest(trace=bad), self.assertRaisesRegex(AssertionError, "missing useful transactions"):
+                capture(bad)
+
     def test_editor_capture_requires_final_analysis_and_keeps_probes_in_json(self):
         pinned = json.loads(bench.corpus.MANIFEST.read_text())
         earlier = ("BENCH server 0 parser_diagnostics_us 100\n"

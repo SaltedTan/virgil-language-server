@@ -692,6 +692,32 @@ def editor_session_input(name, project, text, oracle="end"):
             "expected": expected, "line": site["range"]["start"]["line"]}
 
 
+def typing_burst_probed(sample):
+    trace = [(p["process"], p["metric"], p["analysis_id"]) for p in sample["probes"]]
+    edits = [i for i, event in enumerate(trace) if event == ("server", "parser_diagnostics_us", 0)]
+    if len(edits) != 4:
+        return False
+    # A cancelled query can finish after the fourth edit. Only count requests
+    # that started after it. The supervisor runs one transaction at a time,
+    # and worker counters and snapshot generations have their own numbering.
+    starts = [i for i, event in enumerate(trace) if i > edits[-1] and event[:2] == ("server", "request_encode_us")]
+    if len(starts) != 2:
+        return False
+    query, automatic = starts
+    if trace[query][2] == trace[automatic][2]:
+        return False
+    for start, end in ((query, automatic), (automatic, len(trace))):
+        transaction = iter(trace[start + 1:end])
+        if not any(event[:2] == ("worker", "result_encode_us") for event in transaction):
+            return False
+        if ("server", "roundtrip_us", trace[start][2]) not in transaction:
+            return False
+        installed = any(event[:2] == ("server", "snapshot_bytes") for event in transaction)
+        if installed != (start == automatic):
+            return False
+    return True
+
+
 def editor_final_analysis_probed(sample):
     trace = [(probe["process"], probe["metric"], probe["analysis_id"]) for probe in sample["probes"]]
     edits = [index for index, event in enumerate(trace) if event == ("server", "parser_diagnostics_us", 0)]
@@ -1753,12 +1779,7 @@ def main():
                         measured[probe["process"]].append(probe["metric"])
                     scenario = sample["scenario"]
                     if scenario == "typing_burst":
-                        # Cancelled transactions need not finish or emit a full probe set.
-                        # The last useful completion and semantic publication must finish.
-                        check(measured["server"].count("roundtrip_us") >= 2,
-                              (scenario, "missing useful transactions"))
-                        check(measured["worker"].count("result_encode_us") >= 2,
-                              (scenario, "missing worker results"))
+                        check(typing_burst_probed(sample), (scenario, "missing useful transactions"))
                     elif scenario == "editor_session":
                         check(editor_final_analysis_probed(sample),
                               (scenario, "missing completed automatic analysis"))
