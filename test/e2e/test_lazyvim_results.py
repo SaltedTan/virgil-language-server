@@ -571,6 +571,28 @@ class RunTest(StandIns):
             self.assertIn("usage:", result.stderr)
 
 
+class ProcessTest(unittest.TestCase):
+    def test_work_directory_does_not_turn_helpers_into_servers(self):
+        work = "/tmp/virgil-lsp [test]/virgil-lazyvim.123456/"
+        records = "main 100 nvim 101\nmain 104 virgil-lsp-worker"
+        table = (f"101 100 S {work}main.anchor 86400\n"
+                 f"102 102 S tmux -S {work}main.sock /bin/sh {work}pane.sh\n"
+                 f"103 100 S {work}no-bundle/virgil-lsp\n"
+                 "104 104 S /bin/virgil-lsp-worker\n"
+                 "105 100 S parser-build\n"
+                 "106 106 S /bin/virgil-lsp\n")
+
+        def processes(mode):
+            result = subprocess.run(["awk", "-f", RUN.with_name("processes.awk")], input=table,
+                                    env=dict(os.environ, W=work, P=records, C="", M=mode),
+                                    capture_output=True, text=True, check=True, timeout=10)
+            return result.stdout.splitlines()
+
+        self.assertEqual(processes("groups"), ["+ main 101"])
+        self.assertEqual([line.split()[0] for line in processes("")], ["101", "102", "103", "104", "105"])
+        self.assertEqual(processes("servers"), [f"103 {work}no-bundle/virgil-lsp", "104 /bin/virgil-lsp-worker"])
+
+
 class CacheTest(StandIns):
     """run.sh --cache and --seed-cache, with the stand-ins."""
 
