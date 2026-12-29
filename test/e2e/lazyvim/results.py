@@ -186,12 +186,6 @@ def command_of(argv):
     return words
 
 
-def seconds(text):
-    """A time from bash's EPOCHREALTIME, whose decimal point follows the
-    locale, or from date +%s."""
-    return float(text.replace(",", "."))
-
-
 def record_check(args):
     entry = {"kind": "check", "by": "launcher", "id": args.id, "profile": args.profile, "status": args.status,
              "startedAt": args.started * 1000, "endedAt": now() * 1000, "observation": args.observation,
@@ -513,7 +507,7 @@ def main(argv=None):
     step.add_argument("--id", required=True)
     step.add_argument("--profile", required=True)
     step.add_argument("--status", choices=("pass", "fail"), required=True)
-    step.add_argument("--started", type=seconds, required=True)
+    step.add_argument("--started", type=nvim.seconds, required=True)
     step.add_argument("--observation", required=True)
     step.add_argument("--reason")
     step.add_argument("--failure-code")
@@ -534,7 +528,7 @@ def main(argv=None):
     step.add_argument("--purpose", choices=nvim.PURPOSES, default="development")
     step.add_argument("--nvim-version", default="")
     step.add_argument("--starter-commit")
-    step.add_argument("--launched-at", type=seconds)
+    step.add_argument("--launched-at", type=nvim.seconds)
     step.add_argument("--runtime", action="append", default=[])
     step.add_argument("--work")
     step.add_argument("--out")

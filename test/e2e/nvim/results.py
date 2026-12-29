@@ -60,6 +60,12 @@ def now():
     return time.time()
 
 
+def seconds(text):
+    """A time from Bash's EPOCHREALTIME, whose decimal point follows the
+    locale, or from date +%s."""
+    return float(text.replace(",", "."))
+
+
 def utc(seconds):
     moment = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
@@ -729,7 +735,7 @@ def main(argv=None):
         step.add_argument("--release")
         step.add_argument("--purpose", choices=PURPOSES, default="development")
         step.add_argument("--nvim-version", default="")
-        step.add_argument("--launched-at", type=float)
+        step.add_argument("--launched-at", type=seconds)
         step.add_argument("--runtime", action="append", default=[])
         step.add_argument("command", nargs="+")
         if name == "start":
