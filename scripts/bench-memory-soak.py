@@ -387,20 +387,32 @@ def admission_findings(admission, budget=SNAPSHOT_BUDGET):
     return found
 
 
+CACHE_FIELDS = {"offered_bytes", "evicted_bytes", "bytes"}
+
+
 def text_cache(text):
     """Each completed analysis's parseable-text cache charges, in order."""
     records = []
     for metric, value in server_probes(text):
-        if metric == "text_cache_offered_bytes":
-            records.append({"offered_bytes": value})
-        elif metric in ("text_cache_evicted_bytes", "text_cache_bytes") and records:
-            records[-1][metric.removeprefix("text_cache_")] = value
+        if not metric.startswith("text_cache_"):
+            continue
+        key = metric.removeprefix("text_cache_")
+        if key not in CACHE_FIELDS:
+            continue
+        # The server reports the offer, eviction and total in that order.
+        # Keep an orphaned field so a missing offer is a finding too.
+        if not records or key == "offered_bytes" or "bytes" in records[-1] or key in records[-1]:
+            records.append({})
+        records[-1][key] = value
     return records
 
 
 def text_cache_findings(record, limit=TEXT_CACHE_BYTES):
+    missing = CACHE_FIELDS - record.keys()
+    if missing:
+        return ["incomplete text cache record: missing " + ", ".join(sorted(missing))]
     found = []
-    if record.get("bytes", 0) > limit:
+    if record["bytes"] > limit:
         found.append("parseable-text charge exceeds its cap")
     if record["offered_bytes"] > limit:
         found.append("one context's parseable inputs exceed the cap")
@@ -899,22 +911,22 @@ def bounds(result, smoke):
     """Every checked bound, how many observations it covered, and its findings."""
     transitions = result["transitions"]
     admitted = [a for t in transitions for a in t["admissions"]]
-    cached = [c for t in transitions for c in t["text_cache"]]
+    cached = [c for t in transitions for c in t["text_cache"] if CACHE_FIELDS <= c.keys()]
     found = collections.Counter(f["bound"] for f in result["findings"])
     measured = [t for t in transitions if t["action"] == "analyze" and not t["warmup"]]
     offered = {}
     for t in transitions:
-        if t["action"] == "analyze" and t["text_cache"]:
+        if t["action"] == "analyze" and t["text_cache"] and CACHE_FIELDS <= t["text_cache"][-1].keys():
             offered[t["context"]] = t["text_cache"][-1]["offered_bytes"]
     evicting = [a for a in admitted if a["evicted_bytes"]]
     return {
-        "text_cache_cap": {"checked": len(cached), "max_bytes": max((c.get("bytes", 0) for c in cached), default=None),
+        "text_cache_cap": {"checked": len(cached), "max_bytes": max((c["bytes"] for c in cached), default=None),
                            "limit_bytes": TEXT_CACHE_BYTES, "violations": found["text_cache"]},
         "text_cache_pressure": {"offered_bytes_per_context": offered, "sum_bytes": sum(offered.values()),
-                                "completions_with_evictions": sum(c.get("evicted_bytes", 0) > 0 for c in cached),
+                                "completions_with_evictions": sum(c["evicted_bytes"] > 0 for c in cached),
                                 "ok": sum(offered.values()) > TEXT_CACHE_BYTES and all(
                                     v < TEXT_CACHE_BYTES for v in offered.values()) and any(
-                                    c.get("evicted_bytes", 0) > 0 for c in cached)},
+                                    c["evicted_bytes"] > 0 for c in cached)},
         "snapshot_budget": {"checked": len(admitted), "budget_bytes": SNAPSHOT_BUDGET,
                             "max_retained_bytes": max((a["retained_bytes"] for a in admitted), default=None),
                             "max_admitted_bytes": max((a.get("after_bytes", a["retained_bytes"]) + a["incoming_bytes"]

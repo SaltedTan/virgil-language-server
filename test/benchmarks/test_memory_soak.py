@@ -290,6 +290,24 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(soak.text_cache_findings({**record, "bytes": soak.TEXT_CACHE_BYTES + 1}),
                          ["parseable-text charge exceeds its cap"])
 
+    def test_incomplete_cache_charges_are_not_measured_zeroes(self):
+        fields = ["offered_bytes", "evicted_bytes", "bytes"]
+        for missing in [*fields, None]:
+            with self.subTest(missing=missing):
+                trace = "".join(f"BENCH server 0 text_cache_{k} 0\n" for k in fields if k != missing)
+                run = soak.Soak.__new__(soak.Soak)
+                run.trace, run.resources = Mock(return_value=trace), Mock(return_value={})
+                run.workers, run.findings, run.where = soak.Workers(LIMIT), [], {}
+                run.step_start = run.cycle_findings = 0
+                run.result = {"transitions": [], "workers": run.workers.summary(), "expected_counts": {},
+                              "findings": run.findings}
+                run.transition(1, False, "analyze", "first", time.perf_counter_ns())
+                cap = soak.bounds(run.result, True)["text_cache_cap"]
+                self.assertEqual((cap["checked"], cap["max_bytes"], cap["violations"]),
+                                 (0, None, 1) if missing else (1, 0, 0))
+                if missing:
+                    self.assertIn(missing, run.findings[0]["detail"])
+
 
 class ObservationTest(unittest.TestCase):
     def test_stale_and_future_versions(self):

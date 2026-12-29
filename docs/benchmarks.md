@@ -5085,6 +5085,10 @@ measure one long-lived healthy worker without reaching count retirement.
 [soak classifier tests](../test/benchmarks/test_memory_soak.py) exercise count
 retirement.
 
+The soak requires all three parseable-text cache charges together. A missing
+offer, eviction or total fails the run. Only complete records count toward
+the cache cap and pressure checks. With none, the peak is `null`.
+
 At every step the driver records the server's and worker's current RSS and
 high-water mark, the worker's PID, each admission's charges and outcome, each
 completed analysis's snapshot charge and parseable-text charge, the worker's
