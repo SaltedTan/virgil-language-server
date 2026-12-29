@@ -479,6 +479,34 @@ class Scorecard(unittest.TestCase):
         self.assertIn("Tolerance release scorecard: PASS",
                       checker.format_scorecard(report, capture))
 
+    def test_matching_empty_answers_cannot_earn_full_credit(self):
+        inventory = scorecard_inventory("first")
+        floors = {"primary": {"all_features": (1, 1)},
+                  "exact": {feature: (1, 1) for feature in checker.FEATURES}}
+        for key, missing in MISSING_ANSWERS.items():
+            with self.subTest(key=key):
+                answers = {**SCORECARD_ANSWERS, key: missing}
+                capture = scorecard_capture([
+                    scorecard_state("first", mode, answers, expected=answers) for mode in checker.MODES],
+                    oracles=[scorecard_oracle(0, answers)])
+                report = checker.evaluate(capture, inventory, floors)
+                self.assertFalse(report["ok"])
+                self.assertIn("oracle 0 for state first: empty " + key + " answer", report["failures"])
+
+    def test_only_negative_controls_allow_empty_state_oracle_answers(self):
+        answers = {**SCORECARD_ANSWERS, "0:definition": None}
+        capture, inventory = negative_capture(stale_control())
+        capture["oracles"][0]["answers"] = answers
+        for row in capture["states"]:
+            row["answers"] = answers
+        self.assertEqual(checker.validate(capture, inventory), [])
+        # Even if a negative control used the same oracle first, a repair site must bind.
+        inventory = scorecard_inventory("first", negative=["control"], oracles={"control": 0})
+        capture["states"].extend(scorecard_state("first", mode, answers, expected=answers)
+                                 for mode in checker.MODES)
+        self.assertIn("oracle 0 for state first: empty 0:definition answer",
+                      checker.validate(capture, inventory))
+
     def test_refuses_an_oracle_reused_by_two_intended_texts(self):
         inventory = scorecard_inventory("first", "second")
         capture = scorecard_capture([

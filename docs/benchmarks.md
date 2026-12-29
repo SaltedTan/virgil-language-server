@@ -3859,8 +3859,10 @@ state, suite, group, warm/cold, intended-text oracle group, and session-step
 inventory in
 [`test/benchmarks/tolerance-inventory.json`](../test/benchmarks/tolerance-inventory.json)
 before it trusts an aggregate. An oracle must answer exactly the owning state's
-queries, and recorded measurements must be finite, nonnegative numbers, never
-booleans. Each state's snapshot must hold one current document for each
+queries. Except for negative controls, every state oracle must have a nonempty
+answer for each query feature and for diagnostics, as the capture driver requires.
+Recorded measurements must be finite, nonnegative numbers, never booleans.
+Each state's snapshot must hold one current document for each
 configured source, as the driver checks before it scores. State and session
 snapshots, including session-oracle steps, must have a current project
 configuration and current documents with an explicit null or non-boolean integer
