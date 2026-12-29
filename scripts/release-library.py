@@ -322,7 +322,7 @@ def check_archive(archive, revision):
                 raise ValueError(f"unsafe archive member: {entry.name}")
             if entry.name.rstrip('/') in entries or entry.name.rstrip('/') in directories:
                 raise ValueError(f"duplicate archive member: {entry.name}")
-            mode = entry.mode & 0o777
+            mode = stat.S_IMODE(entry.mode)
             if entry.isdir():
                 directories[entry.name.rstrip('/')] = mode
             elif entry.isfile():

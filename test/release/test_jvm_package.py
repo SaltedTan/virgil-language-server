@@ -299,6 +299,27 @@ class JvmArchiveTest(unittest.TestCase):
                 self.modes = {name: mode}
                 self.rejects(f'{name} has mode')
 
+    def test_runtime_special_bits_in_the_archive(self):
+        archive = self.pack()
+        original = archive.read_bytes()
+        for mode in (0o4755, 0o2755, 0o1755):
+            with self.subTest(mode=oct(mode)):
+                with tarfile.open(fileobj=io.BytesIO(original), mode='r:gz') as before, \
+                        tarfile.open(archive, 'w:gz') as after:
+                    for member in before:
+                        if member.name == f'{self.stage.name}/runtime/bin/java':
+                            member.mode = mode
+                        after.addfile(member, before.extractfile(member) if member.isfile() else None)
+                with self.assertRaisesRegex(ValueError, f'runtime file bin/java has mode {mode:o}'):
+                    lib.check_archive(archive, self.revision)
+
+    def test_runtime_special_bits_on_disk(self):
+        self.pack()
+        directory = self.stage / 'runtime'
+        (directory / 'bin/java').chmod(0o4755)
+        with self.assertRaisesRegex(ValueError, 'runtime file bin/java has mode 4755'):
+            runtime.check_files('arm64-darwin', runtime.runtime_files(directory))
+
     def test_changed_runtime_file(self):
         # Bytes that the pin allows, but the manifest doesn't record.
         archive = self.pack()

@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - For contributors, the [editor results renderer](test/e2e/RESULTS.md#markers) can now check and rewrite a report when a note, command or link contains `editor-results:`.
+- For contributors, the [JVM release checks](docs/releasing.md#the-jvm-build-for-apple-silicon) now reject setuid, setgid and sticky bits in the runtime on disk, in the release archive and in the VSIX.
 - For contributors, the [VSIX check](docs/releasing.md#how-the-workflow-works) now rejects a file named `extension` at the archive root. It would prevent extraction of `extension/package.json`.
 - For contributors, the [VSIX check](docs/releasing.md#how-the-workflow-works) now rejects an extension whose packaged `main` points to a different module, even when the expected file is present.
 - An unsupported [compiler flag](docs/configuration.md#compiler-flags) in a version 2 project file no longer produces an error that refers to version 1.
