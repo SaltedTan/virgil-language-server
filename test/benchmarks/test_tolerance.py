@@ -679,9 +679,13 @@ class Scorecard(unittest.TestCase):
              lambda row: row["snapshot"]["documentVersions"][0].update(current=False)),
             ("other source", "is not the configured source",
              lambda row: row["snapshot"]["documentVersions"][0].update(uri="file:///project/Other.v3")),
+            ("other directory", "is not the configured source",
+             lambda row: row["snapshot"]["documentVersions"][0].update(uri="file:///elsewhere/A.v3")),
+            ("missing project URI", "no project file URI",
+             lambda row: row["snapshot"]["projectConfiguration"].pop("uri")),
             ("no configuration", "no current configured sources",
              lambda row: row.update(configuration={})),
-            ("two directories", "not in one project directory",
+            ("two directories", "is not the configured source",
              lambda row: (row.update(configuration=two), row["snapshot"]["documentVersions"].append(
                  {"uri": "file:///elsewhere/B.v3", "version": 1, "current": True}))))
         for name, message, mutate in cases:
@@ -690,6 +694,17 @@ class Scorecard(unittest.TestCase):
                 mutate(capture["states"][1])
                 failures = checker.validate(capture, inventory)
                 self.assertTrue(any(message in failure for failure in failures), failures)
+
+    def test_state_sources_are_relative_to_the_escaped_project_uri(self):
+        records = [scorecard_state("first", "warm"), scorecard_state("first", "cold")]
+        for row in records:
+            row["configuration"]["current"]["projects"][0]["sources"].append("sub/More #1.v3")
+            snapshot = row["snapshot"]
+            snapshot["projectConfiguration"]["uri"] = "file:///my%20project/.virgil-lsp.json"
+            snapshot["documentVersions"][0]["uri"] = "file:///my%20project/A.v3"
+            snapshot["documentVersions"].append(
+                {"uri": "file:///my%20project/sub/More%20%231.v3", "current": True, "version": 1})
+        self.assertEqual(checker.validate(scorecard_capture(records), scorecard_inventory("first")), [])
 
     def test_refuses_missing_or_invalid_snapshot_versions(self):
         inventory = scorecard_inventory("first")

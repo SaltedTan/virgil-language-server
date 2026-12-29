@@ -657,6 +657,15 @@ def _check_states(capture, states_inventory, oracles, problems):
     return records
 
 
+def _snapshot_base(problems, where, snapshot):
+    configuration = snapshot.get("projectConfiguration")
+    uri = configuration.get("uri") if isinstance(configuration, dict) else None
+    if not isinstance(uri, str) or not uri.startswith("file:///") or not uri.endswith("/.virgil-lsp.json"):
+        _fail(problems, where + " snapshot has no project file URI")
+        return None
+    return uri.rsplit("/", 1)[0] + "/"
+
+
 def _check_snapshot(problems, where, snapshot, queries=None):
     before = len(problems)
     if not isinstance(snapshot, dict):
@@ -683,11 +692,9 @@ def _check_snapshot(problems, where, snapshot, queries=None):
                   + " version is not null or a non-boolean integer: " + repr(entry["version"]))
     if not isinstance(queries, list):
         return len(problems) == before
-    configuration_uri = configuration.get("uri") if isinstance(configuration, dict) else None
-    if not isinstance(configuration_uri, str):
-        _fail(problems, where + " snapshot projectConfiguration has no string uri")
+    base = _snapshot_base(problems, where, snapshot)
+    if base is None:
         return False
-    base = configuration_uri.rsplit("/", 1)[0] + "/"
     for query in queries:
         path = query.get("path") if isinstance(query, dict) else None
         if not isinstance(path, str) or base + quote(path) not in uris:
@@ -698,7 +705,7 @@ def _check_snapshot(problems, where, snapshot, queries=None):
 def _check_snapshot_sources(problems, where, row):
     """bench-tolerance.py checks, before it scores a record, that the snapshot
     has one entry for each source of the current configuration, in order, in
-    one project directory; each entry must also describe the current text."""
+    the directory of the snapshot's project file."""
     try:
         sources = row["configuration"]["current"]["projects"][0]["sources"]
     except (KeyError, IndexError, TypeError):
@@ -710,17 +717,16 @@ def _check_snapshot_sources(problems, where, row):
     if not isinstance(versions, list) or len(versions) != len(sources):
         _fail(problems, where + " snapshot does not have one document for each configured source")
         return False
-    bases = set()
+    base = _snapshot_base(problems, where, row["snapshot"])
+    if base is None:
+        return False
     for entry, source in zip(versions, sources):
         uri = entry.get("uri") if isinstance(entry, dict) else None
-        if not isinstance(uri, str) or not uri.endswith("/" + source):
+        expected = base + quote(source)
+        if uri != expected:
             _fail(problems, where + " snapshot document " + repr(uri) + " is not the configured source "
-                  + repr(source))
+                  + repr(expected))
             return False
-        bases.add(uri[:-len(source)])
-    if len(bases) != 1:
-        _fail(problems, where + " snapshot documents are not in one project directory")
-        return False
     return True
 
 
