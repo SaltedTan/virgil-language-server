@@ -38,6 +38,7 @@ import json
 import math
 import os
 import re
+import shlex
 import sys
 import time
 from datetime import datetime
@@ -182,12 +183,15 @@ def elapsed_seconds(started, now):
 
 
 def check(arguments, environment, out):
+    if len(arguments.jobs) != 1:
+        raise Usage("check requires exactly one --job")
+    key = arguments.jobs[0]
     budgets = load_budgets(arguments.budgets)
-    entry = budgets["jobs"].get(arguments.job)
+    entry = budgets["jobs"].get(key)
     if entry is None:
-        raise Usage(f'{shown(arguments.budgets)}: no budget "{arguments.job}"')
+        raise Usage(f'{shown(arguments.budgets)}: no budget "{key}"')
     elapsed = elapsed_seconds(arguments.started, time.time())
-    budget, mode, key = entry["budgetSeconds"], entry["mode"], arguments.job
+    budget, mode = entry["budgetSeconds"], entry["mode"]
     over = elapsed > budget
     if over:
         print(f"budget OVER ({mode}): {key} ran {elapsed} s > budget {budget} s", file=out)
@@ -362,9 +366,23 @@ def expand(text, legs):
     return values
 
 
-# A call's arguments run to the end of its line and of each line it continues with a backslash.
-CALL = re.compile(r"check-ci-budgets\.py\s+check\b((?:[^\n]*\\\n)*[^\n]*)")
-JOB_ARGUMENT = re.compile(r"--job[ =](\"[^\"]*\"|'[^']*'|\S+)")
+def budget_arguments(step):
+    """Recognize the workflow's direct check command, without executing shell code."""
+    lines = step.run().replace("\\\n", "").splitlines()
+    commands = [line for line in lines if significant(line)]
+    if len(commands) != 1 or "check-ci-budgets.py" not in commands[0]:
+        return None
+    # Actions substitutes expressions before the shell splits arguments.
+    command = TEMPLATE.sub(lambda m: "${{" + m.group(1) + "}}", commands[0])
+    try:
+        words = shlex.split(command, comments=True)
+    except ValueError:
+        return None
+    if words[:1] == ["python3"]:
+        words = words[1:]
+    if len(words) < 2 or words[0].removeprefix("./") != "scripts/check-ci-budgets.py" or words[1] != "check":
+        return None
+    return [part for word in words[2:] for part in word.split("=", 1)]
 
 
 def validate(budgets_path, workflow_path):
@@ -408,14 +426,13 @@ def validate(budgets_path, workflow_path):
                             f'"{job.id}" is named "{job.name}"')
     checked = {}
     for job in jobs:
-        calls = [(step, match) for step in job.steps for match in CALL.finditer(step.run())]
+        calls = [(step, args) for step in job.steps if (args := budget_arguments(step)) is not None]
         if not calls:
             continue
         if len(calls) > 1:
             problems.append(f'{where}:{calls[1][0].line}: job "{job.id}" checks a budget more than once')
-        step, match = calls[0]
+        step, args = calls[0]
         timers = [index for index, other in enumerate(job.steps) if other.id == "budget"]
-        argument = JOB_ARGUMENT.search(match.group(1))
         if step.name != CHECK_STEP:
             problems.append(f'{where}:{step.line}: the budget check step is not named "{CHECK_STEP}"')
         if step.condition is not None:
@@ -425,7 +442,11 @@ def validate(budgets_path, workflow_path):
             problems.append(f'{where}:{step.line}: job "{job.id}" sets default working-directory '
                             f'"{job.default_working_directory}", so the budget check step needs '
                             "working-directory: .")
-        if "steps.budget.outputs.started" not in match.group(1) or "--started" not in match.group(1):
+        if len(args) != 4 or set(args[::2]) != {"--job", "--started"}:
+            problems.append(f"{where}:{step.line}: expected exactly one --job and one --started")
+            continue
+        options = dict(zip(args[::2], args[1::2]))
+        if options["--started"] != "${{steps.budget.outputs.started}}":
             problems.append(f"{where}:{step.line}: the budget check doesn't pass "
                             '--started "${{ steps.budget.outputs.started }}"')
         if not timers:
@@ -433,12 +454,10 @@ def validate(budgets_path, workflow_path):
         elif job.steps[timers[0]].name != TIMER_STEP or job.steps.index(step) < timers[0]:
             problems.append(f'{where}:{job.steps[timers[0]].line}: the step with id: budget is not named '
                             f'"{TIMER_STEP}" or doesn\'t come before the check')
-        if argument is None:
-            problems.append(f"{where}:{step.line}: the budget check has no --job")
-            continue
-        keys = expand(unquote(argument.group(1)), job.matrix)
+        argument = options["--job"]
+        keys = expand(argument, job.matrix)
         if keys is None:
-            problems.append(f"{where}:{step.line}: --job {argument.group(1)} uses something other than "
+            problems.append(f"{where}:{step.line}: --job {argument} uses something other than "
                             f'the matrix values of job "{job.id}"')
             continue
         for key in keys:
@@ -619,7 +638,7 @@ def main(argv=None, environment=None, out=None):
     parser = argparse.ArgumentParser(description="Check CI jobs' running times against scripts/ci-budgets.json.")
     commands = parser.add_subparsers(dest="command", required=True)
     checker = commands.add_parser("check", help="check one job's running time")
-    checker.add_argument("--job", required=True, help="the budget's key")
+    checker.add_argument("--job", dest="jobs", action="append", required=True, help="the budget's key")
     checker.add_argument("--started", required=True, help="the Unix time when the running time began")
     checker.add_argument("--budgets", default=str(BUDGETS))
     validator = commands.add_parser("validate", help="check the budgets file against the workflow")

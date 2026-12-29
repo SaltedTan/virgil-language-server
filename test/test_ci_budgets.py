@@ -160,6 +160,11 @@ class CheckTest(Fixture):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("budget PASS: build ran 60 s", result.stdout)
 
+    def test_a_second_job_option_cannot_replace_the_first(self):
+        result = self.check("--job", "build", "--job=legs-a", "--started", ago(75))
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("exactly one --job", result.stderr)
+
     def test_over_an_advisory_budget_warns_and_passes(self):
         result = self.check("--job", "build", "--started", ago(82), env=environment(GITHUB_ACTIONS="true"))
         self.assertEqual(0, result.returncode, result.stderr)
@@ -337,6 +342,28 @@ class ValidateTest(Fixture):
 
     def test_a_typo_in_a_check_job(self):
         self.assert_problem('--job "biuld" has no budget', workflow=WORKFLOW.replace("--job build", "--job biuld"))
+
+    def test_only_a_direct_budget_command_counts(self):
+        command = 'python3 scripts/check-ci-budgets.py check --job build --started "${{ steps.budget.outputs.started }}"'
+        for text in ("|\n          true\n          # " + command,
+                     "|\n          true # " + command,
+                     "echo " + command, "exit 0 && " + command):
+            with self.subTest(text=text):
+                self.assert_problem('budget "build" is not checked',
+                                    workflow=WORKFLOW.replace(command, text))
+        continued = command.replace(" --started", " \\\n          --started")
+        for text in ("|\n          # note\n          " + continued,
+                     command.replace("--job build", "--job=build") + " # --job legs-a"):
+            with self.subTest(text=text):
+                self.write(BUDGETS, WORKFLOW.replace(command, text))
+                result = self.validate()
+                self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_a_check_cannot_pass_two_job_keys(self):
+        for extra in ("--job legs-a", "--job=build"):
+            with self.subTest(extra=extra):
+                self.assert_problem("exactly one --job",
+                                    workflow=WORKFLOW.replace("--job build", "--job build " + extra))
 
     def test_a_check_of_another_jobs_budget(self):
         self.assert_problem('--job "legs-a" is the budget of job "legs", not "build"',
