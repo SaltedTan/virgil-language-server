@@ -19,7 +19,7 @@ The first installs a release archive as its README says: extracted into its one 
 - `--out DIR`: where the results go, a new or empty directory. By default, a new directory under `$TMPDIR` (or `/tmp`), printed at the start and the end.
 - `--keep-work`: keep the work directory, for debugging.
 - `--update-lock`: install the latest plugins and write the lock; see [Pins](#pins).
-- `--results FILE`: also write the run's [result stream](#result-stream) to `FILE`. `--release VERSION` and `--purpose PURPOSE` set the stream's `release` and `purpose`, which are otherwise none and `development`, and need `--results`.
+- `--results FILE`: also write the run's [result stream](#result-stream) to `FILE`. The launcher clears this file even on an argument error. It refuses to use the archive, server or worker as the result file. `--release VERSION` and `--purpose PURPOSE` set the stream's `release` and `purpose`, which are otherwise none and `development`, and need `--results`.
 - `--cache CACHE`: restore the starter, plugins, and parsers from a [cache](#cache) instead of installing them, if `CACHE` holds one; otherwise install them as without the option and leave `CACHE` alone. Not with `--update-lock`.
 
 The exit status is 0 only when all three runs give the [expected results](#expected-results).

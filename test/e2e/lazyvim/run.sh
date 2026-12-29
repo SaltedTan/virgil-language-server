@@ -102,20 +102,20 @@ results_end() {
 
 command=("$0" "$@")
 launched_at=$(clock) launch_dir=$PWD
-# An earlier run's stream must not outlive a run that stops at its
-# arguments, so --results FILE is emptied before they are checked.
-previous=''
-for argument in "$@"; do
-  [[ $previous != --results || -z $argument ]] || { : > "$argument"; } 2>/dev/null || true
-  previous=$argument
-done
+# Finish parsing even after a bad argument so we can clear a stale stream.
+# A value such as the directory in "--out --results" is never an option.
+bad_args=0 inputs=()
 out='' keep_work=0 update_lock=0 archive='' server='' cache='' seed=''
 while (( $# > 0 )); do
   case $1 in
-    --out) (( $# > 1 )) || usage; out=$2; shift 2 ;;
-    --results|--release|--purpose|--cache|--seed-cache)
-      (( $# > 1 )) && [[ -n $2 ]] || usage
+    --out|--archive|--results|--release|--purpose|--cache|--seed-cache)
+      (( $# > 1 )) || { bad_args=1; break; }
+      if [[ -z $2 && $1 != --out && $1 != --archive ]]; then
+        bad_args=1; shift 2; continue
+      fi
       case $1 in
+        --out) out=$2 ;;
+        --archive) archive=$2; inputs+=("$archive") ;;
         --results) results=$2 ;;
         --release) release=$2 ;;
         --purpose) purpose=$2 ;;
@@ -126,11 +126,24 @@ while (( $# > 0 )); do
       ;;
     --keep-work) keep_work=1; shift ;;
     --update-lock) update_lock=1; shift ;;
-    --archive) (( $# > 1 )) || usage; archive=$2; shift 2 ;;
-    -*) usage ;;
-    *) [[ -z $server ]] || usage; server=$1; shift ;;
+    -*) bad_args=1; shift ;;
+    *)
+      [[ -z $server ]] || bad_args=1
+      server=$1
+      dir=${server%/*}
+      [[ $dir != "$server" ]] || dir=.
+      inputs+=("$server" "$dir/virgil-lsp" "$dir/virgil-lsp-worker")
+      shift
+      ;;
   esac
 done
+if [[ -n $results ]]; then
+  for input in ${inputs[@]+"${inputs[@]}"}; do
+    [[ $results != "$input" && ! $results -ef $input ]] || usage "the results file is also an input"
+  done
+  { : > "$results"; } 2>/dev/null || { echo "$0: cannot write $results" >&2; usage; }
+fi
+(( ! bad_args )) || usage
 [[ -n $results || -z $release$purpose ]] || usage
 # A seed installs and runs nothing else, so it takes no server and writes no
 # stream; a restored install has no lock to update.
@@ -143,11 +156,8 @@ esac
 # Every input path is resolved before the script changes directory.
 here=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$here/../../.." && pwd -P)
-# The stream is emptied before any other command, so that an earlier run's
-# stream can't outlive a run that stops early. Until the teardown's trap is
-# set, this one writes it.
+# Until the teardown's trap is set, this one writes the stream.
 if [[ -n $results ]]; then
-  { : > "$results"; } 2>/dev/null || { echo "$0: cannot write $results" >&2; usage; }
   results=$(cd "$(dirname "$results")" && pwd -P)/$(basename "$results")
   observations=$(mktemp "${TMPDIR:-/tmp}/virgil-lazyvim-observations.XXXXXX") || { echo "$0: cannot create a temporary file" >&2; usage; }
   trap 'rc=$?; stop_check "run.sh exited with status $rc" exit-status; results_end "$rc"' EXIT
