@@ -34,8 +34,10 @@ def started(pid, heap=HEAP):
 
 
 def analysis(analyses, uid=20000, live=177088, limit=HEAP // 8):
-    return (f"BENCH server 1 worker_analyses {analyses}\nBENCH server 1 worker_uid_next {uid}\n"
-            f"BENCH server 1 worker_live_bytes {live}\nBENCH server 1 worker_live_limit_bytes {limit}\n")
+    prefix = f"BENCH server {analyses}"
+    return (f"{prefix} roundtrip_us 123\n"
+            f"{prefix} worker_analyses {analyses}\n{prefix} worker_uid_next {uid}\n"
+            f"{prefix} worker_live_bytes {live}\n{prefix} worker_live_limit_bytes {limit}\n")
 
 
 def analyses(first, last, **state):
@@ -146,6 +148,35 @@ class RetirementTest(unittest.TestCase):
         self.assertEqual(len(workers.findings), 3)
         workers = self.classify(started(10) + analyses(1, LIMIT) + started(11))
         self.assertIn("a limit was reached without retirement", [f["detail"] for f in workers.findings])
+
+    def test_each_round_trip_requires_its_own_state(self):
+        first = analysis(1).splitlines(keepends=True)
+        for i, field in enumerate(soak.STATE, 1):
+            with self.subTest(missing=field):
+                workers = self.classify(started(10) + "".join(first[:i] + first[i + 1:]) + analysis(2))
+                workers.end()
+                self.assertEqual(workers.workers[0]["analyses"], 1)
+                self.assertEqual(workers.workers[0]["last_state"]["worker_analyses"], 2)
+                self.assertEqual([(f["bound"], f.get("transaction"), f.get("missing")) for f in workers.findings],
+                                 [("retirement", 1, [field])])
+        workers = self.classify(started(10) + first[0])
+        self.assertEqual(workers.findings, [])
+        workers.end()
+        self.assertEqual(len(workers.findings), 1)
+        self.assertEqual(workers.findings[0]["missing"], list(soak.STATE))
+
+    def test_state_fields_must_match_the_transaction(self):
+        lines = analysis(1).splitlines(keepends=True)
+        workers = self.classify(started(10) + "".join(lines[:-1]) + lines[-1].replace("server 1", "server 2"))
+        workers.end()
+        self.assertEqual(workers.workers[0]["analyses"], 0)
+        self.assertEqual(workers.findings[-1]["missing"], ["worker_live_limit_bytes"])
+        # Even the last field can arrive in a separate read of the same trace.
+        workers = self.classify(started(10) + "".join(lines[:-1]))
+        workers.feed(lines[-1])
+        workers.end()
+        self.assertEqual(workers.findings, [])
+        self.assertEqual(workers.workers[0]["analyses"], 1)
 
     def test_counter_must_match_observed_completions(self):
         # 101 completions whose reported counter stays at 1 never reach the count limit.

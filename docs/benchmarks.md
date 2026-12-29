@@ -5126,6 +5126,11 @@ run, with its transcript, in `<output>.failure.json`. The soak doesn't rename,
 so pinned admission is covered by `WorkspaceProjects:rename_snapshot_budget`,
 which injects the state, and by the helper test of refusal causes.
 
+Each server `roundtrip_us` must have all four worker state fields for that
+transaction before another analysis completes or the worker ends. A missing
+field at the end of the trace also fails the retirement check. The counter
+check counts round trips even when their state is incomplete.
+
 Analyses are attributed to the step in whose window the server decoded them,
 so a cancelled completion's analysis, which the worker still finishes, counts
 in the next step. The 50 ms sampler reads `/proc` from the driver, which shares
