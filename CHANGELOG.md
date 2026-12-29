@@ -65,6 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - For contributors, the [Remote-SSH test](clients/vscode/README.md#remote-ssh-test) now fails a process scan on unexpected read errors. It could report a clean shutdown or retry a launch while a previous server was still running.
 - [Signature help](docs/architecture.md#incomplete-calls) no longer infers a missing argument's type from a variable or inherited field named `virgilLspCursor`.
 - The `else` after a `match` no longer appears as a local variable in hover, semantic highlighting, document highlights or rename. Named patterns such as `rest: _` still declare a local.
+- For contributors, the [CI budget validator](docs/development.md#ci-running-time-budgets) now catches a matrix job whose display name sends its running time to a different budget from the one it checks.
 - For contributors, the [memory soak](docs/benchmarks.md#memory-soak) now checks worker state for every completed analysis. Missing fields could skip retirement checks or mix measurements from different analyses.
 - The [analysis scheduler](docs/architecture.md#semantic-diagnostics) now releases queued jobs when they start or are withdrawn. Previously an unused queue slot could keep a request and its snapshot in memory until the slot was reused.
 - A rejected [development analysis](docs/development.md#development-stdio-requests) no longer keeps the project and its snapshot in memory after the configuration changes.
