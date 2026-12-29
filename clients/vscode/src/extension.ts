@@ -67,8 +67,7 @@ class QueuedLanguageClient extends LanguageClient {
   // The client stops listening to its file watchers but doesn't dispose them.
   watchers: vscode.Disposable[] = [];
   notificationDrainTimeout = NOTIFICATION_DRAIN_TIMEOUT_MS;
-  // The `semanticTokens` option this client started with, so that an
-  // extension change can tell whether the answer differs.
+  // The option sent in the most recent initialize, including recovery.
   semanticTokens = true;
   private readonly pendingNotifications = new Set<Promise<void>>();
   private readonly pendingRequests = new Set<(error: ResponseError<void>) => void>();
@@ -276,9 +275,8 @@ export function activate(context: vscode.ExtensionContext): Promise<void> {
       }
     }),
     // `auto` defers to titzer.virgil, so a change in the installed extensions
-    // can change the answer. The queued task decides, when it runs: a start
-    // queued or in progress has already chosen its options, and several
-    // events can arrive before the task runs.
+    // can change the answer. Several events can arrive before the queued
+    // task compares the current answer with the running server's.
     vscode.extensions.onDidChange(() => {
       if (!deactivating) void enqueue(restartForSemanticTokens);
     }),
@@ -369,8 +367,10 @@ async function start(): Promise<void> {
   };
   const virgilRoot = resolveVirgilRoot();
   const watchers = WATCHED_FILES.map((pattern) => vscode.workspace.createFileSystemWatcher(pattern));
-  const semanticTokens = decideSemanticTokens();
-  if (semanticTokens.reason !== undefined) output.info(semanticTokens.reason);
+  const inlayHints = {
+    types: vscode.workspace.getConfiguration().get<boolean>('virgil.inlayHints.types', true),
+    parameterNames: vscode.workspace.getConfiguration().get<boolean>('virgil.inlayHints.parameterNames', true),
+  };
   const clientOptions: LanguageClientOptions = {
     documentSelector: [
       { scheme: 'file', language: 'virgil' },
@@ -378,13 +378,14 @@ async function start(): Promise<void> {
       // Project files, so that configuration diagnostics follow unsaved edits.
       { scheme: 'file', pattern: '**/.virgil-lsp.json' },
     ],
-    initializationOptions: {
-      ...(virgilRoot === undefined ? {} : { virgilRoot }),
-      inlayHints: {
-        types: vscode.workspace.getConfiguration().get<boolean>('virgil.inlayHints.types', true),
-        parameterNames: vscode.workspace.getConfiguration().get<boolean>('virgil.inlayHints.parameterNames', true),
-      },
-      semanticTokens: semanticTokens.enabled,
+    // Recovery reuses the client. If it disconnects again, the queued
+    // extension change can run with no server to restart. Decide on each
+    // initialize so the retry picks up the change itself.
+    initializationOptions: () => {
+      const { enabled, reason } = decideSemanticTokens();
+      started.semanticTokens = enabled;
+      if (reason !== undefined) output.info(reason);
+      return { ...(virgilRoot === undefined ? {} : { virgilRoot }), inlayHints, semanticTokens: enabled };
     },
     // Changes made outside the editor, such as a checkout, refresh projects.
     // The client batches these events with those of the server's own
@@ -399,7 +400,6 @@ async function start(): Promise<void> {
   // The client ID `virgil` makes the client read `virgil.trace.server`.
   const started = new QueuedLanguageClient('virgil', CHANNEL_NAME, serverOptions, clientOptions);
   started.watchers = watchers;
-  started.semanticTokens = semanticTokens.enabled;
   client = started;
   output.info(`Starting ${executable} --stdio`);
   try {

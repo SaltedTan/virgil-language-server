@@ -50,7 +50,7 @@ function extensionHost({ settings = {}, env = {}, documents = [], diffEditors = 
   const watchers = [];
   class LanguageClient {
     constructor(id, name, serverOptions, clientOptions) {
-      this.options = clientOptions;
+      this.clientOptions = clientOptions;
       this.serverOptions = serverOptions;
       this.id = clients.length;
       this.$state = 'initial';
@@ -66,10 +66,13 @@ function extensionHost({ settings = {}, env = {}, documents = [], diffEditors = 
       if (this.starting) return this.starting;
       this.visibleDocuments;
       this.$state = 'starting';
+      // The library evaluates the options again for every initialize.
+      const init = this.clientOptions.initializationOptions;
+      this.options = { ...this.clientOptions, initializationOptions: typeof init === 'function' ? init() : init };
       events.push(`start:${this.id}`);
       const gate = nextStart;
       nextStart = undefined;
-      this.starting = (gate?.promise ?? Promise.resolve()).then(() => {
+      const starting = (gate?.promise ?? Promise.resolve()).then(() => {
         this.$state = 'running';
         this.connection = { closed: false };
         // Document sync opens each open document before the start resolves.
@@ -81,10 +84,12 @@ function extensionHost({ settings = {}, env = {}, documents = [], diffEditors = 
           }
         }
       }, (error) => {
-        this.$state = 'startFailed';
+        // A close during initialize may already have queued another start.
+        if (this.starting === starting) this.$state = 'startFailed';
         throw error;
       });
-      return this.starting;
+      this.starting = starting;
+      return starting;
     }
     // Like each request and notification, this calls start first.
     async sendNotification(method) {
@@ -895,6 +900,33 @@ for (const phase of ['first start', 'restart', 'recovery']) {
     assert.equal(host.clients.at(-1).state, State.Running);
     assert.equal(host.clients.at(-1).options.initializationOptions.semanticTokens, false);
     assert.equal(host.messages.filter((message) => message === VIRGIL_ENABLED_LINE).length, 1);
+    await host.extension.deactivate();
+  });
+}
+
+for (const appearing of [true, false]) {
+  test(`auto follows titzer.virgil ${appearing ? 'appearing' : 'going away'} during an interrupted recovery`, async () => {
+    const after = appearing ? ['titzer.virgil'] : [];
+    const host = extensionHost({ extensions: appearing ? [] : ['titzer.virgil'] });
+    await host.activate();
+    const client = host.clients[0];
+    const gate = host.pauseStart();
+    const recovering = client.connectionClosed();
+    await settle();
+    assert.equal(client.state, State.Starting);
+    assert.equal(client.options.initializationOptions.semanticTokens, appearing);
+    host.changeExtensions(...after);
+    // The extension event runs between the failed initialize and its retry.
+    const retry = client.connectionClosed();
+    gate.reject(new Error('connection closed'));
+    await assert.rejects(recovering, /connection closed/);
+    await retry;
+    assert.equal(client.state, State.Running);
+    assert.equal(client.options.initializationOptions.semanticTokens, !appearing);
+    // An unrelated event must agree with the options sent on the retry.
+    host.changeExtensions(...after, 'other.extension');
+    await settle();
+    assert.deepEqual(host.events, ['start:0', 'start:0', 'start:0']);
     await host.extension.deactivate();
   });
 }
