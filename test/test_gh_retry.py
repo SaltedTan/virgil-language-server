@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 The Virgil Language Server Authors.
 # SPDX-License-Identifier: Apache-2.0
-"""Check scripts/gh-retry.sh with a stand-in gh first on PATH.
+"""Check GitHub scripts with a stand-in gh first on PATH.
 
 The stand-in gh counts its calls and answers the Nth one from files in a state
 directory: status-N, stdout-N, and stderr-N. It records the arguments of each
@@ -11,6 +11,7 @@ empty directory so a temporary file left behind is visible.
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -186,6 +187,73 @@ class GhRetryTests(unittest.TestCase):
         result = self.run_script("api", "x")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([], list(self.tmpdir.iterdir()))
+
+
+class GitHubSetupTests(unittest.TestCase):
+    def setup_repo(self, fail="", branches="main", existing="", issues=True):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            # Keep the real gh off PATH even if the stand-in breaks.
+            for tool in ("bash", "grep"):
+                (root / tool).symlink_to(shutil.which(tool))
+            gh = root / "gh"
+            gh.write_text(textwrap.dedent("""\
+                #!/bin/bash
+                case "$1 $2" in
+                    'api repos/o/r/milestones?'*) read_kind=milestones ;;
+                    'issue list'|'api repos/o/r/issues?'*) read_kind=issues ;;
+                    'api repos/o/r/branches'*) read_kind=branches ;;
+                    'api repos/o/r/milestones'|'issue create'|'api -X')
+                        echo "$1 $2 $3 $4" >> "$WRITES"
+                        exit 0 ;;
+                    *) exit 0 ;;
+                esac
+                if [ "$read_kind" = branches ]; then
+                    echo "$BRANCHES"
+                else
+                    echo "$EXISTING"
+                fi
+                if [ "$read_kind" = "$FAIL" ]; then exit 55; fi
+                """))
+            gh.chmod(0o755)
+            writes = root / "writes"
+            writes.touch()
+            result = subprocess.run(
+                [str(ROOT / "scripts/github-setup.sh"), "o/r"] + (["--issues"] if issues else []),
+                env=dict(PATH=temp, FAIL=fail, BRANCHES=branches, EXISTING=existing,
+                         WRITES=str(writes)), text=True, capture_output=True)
+            return result, writes.read_text()
+
+    def test_failed_reads_stop_setup_even_after_partial_output(self):
+        for kind in ("milestones", "issues", "branches"):
+            with self.subTest(kind=kind):
+                result, writes = self.setup_repo(fail=kind, existing="protocol-foundation")
+                self.assertEqual(55, result.returncode, result.stderr)
+                self.assertNotIn("milestones -f", writes)
+                self.assertNotIn("issue create", writes)
+                self.assertNotIn("branches/main/protection", writes)
+                self.assertNotIn("main does not exist", result.stderr)
+
+    def test_successful_lookups_create_only_missing_items(self):
+        result, writes = self.setup_repo(existing="protocol-foundation\nVersioned full-text document synchronization")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(5, writes.count("milestones -f"))
+        self.assertEqual(7, writes.count("issue create"))
+        self.assertIn("branches/main/protection", writes)
+
+    def test_issues_are_only_queried_when_requested(self):
+        result, writes = self.setup_repo(fail="issues", issues=False)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("issue create", writes)
+        self.assertIn("branches/main/protection", writes)
+
+    def test_absent_main_skips_only_protection(self):
+        result, writes = self.setup_repo(branches="")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(6, writes.count("milestones -f"))
+        self.assertEqual(8, writes.count("issue create"))
+        self.assertNotIn("branches/main/protection", writes)
+        self.assertIn("main does not exist", result.stderr)
 
 
 if __name__ == "__main__":
