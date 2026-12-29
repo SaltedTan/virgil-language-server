@@ -582,7 +582,13 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// start, or null.
 	private def start(ctx: ProjectContext, complete: bool, unmerged: bool) -> string {
 		// A replaced configuration's context has a current successor.
-		if (!ctx.config.current || ctx.sources.length == 0) return null;
+		if (!ctx.config.current) return null;
+		// A glob can lose its last match without replacing the configuration.
+		// No analysis will run to clear this project's previous diagnostics.
+		if (ctx.sources.length == 0) {
+			lists.clearOwned(ctx, null);
+			return null;
+		}
 		var keys = Array<string>.new(ctx.sources.length);
 		for (i < keys.length) {
 			keys[i] = ctx.sources[i].uri;

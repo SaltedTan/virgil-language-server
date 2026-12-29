@@ -11,6 +11,7 @@ def X = [
 	T("LspSemanticDiagnostics:file_diagnostic_cap", test_file_diagnostic_cap),
 	T("LspSemanticDiagnostics:development_request_rejected_when_busy", test_development_request_rejected_when_busy),
 	T("LspSemanticDiagnostics:closed_shared_owner", test_closed_shared_owner),
+	T("LspSemanticDiagnostics:deleted_last_source", test_deleted_last_source),
 	T("LspSemanticDiagnostics:configuration_reassigns_closed_file", test_configuration_reassigns_closed_file),
 	T("LspSemanticDiagnostics:configuration_transfers_between_projects", test_configuration_transfers_between_projects),
 	T("LspSemanticDiagnostics:configuration_events_schedule_loaded_projects", ResultReuse.off(_, test_configuration_events_schedule_loaded_projects)),
@@ -598,6 +599,28 @@ class OwnershipTestSession extends LspTestSession {
 			t.assert(owner.snapshot != null, "the owner was analyzed");
 		}
 	}
+}
+def test_deleted_last_source(t: Tester) {
+	var s = OwnershipTestSession.new("ownership-project-transfer");
+	var last = s.uri("Last.v3"), other = s.uri("shared/Greeting.v3");
+	s.write(t, "Last.v3", "def last = missing;\n");
+	s.open(".virgil-lsp.json", 1, "{\"version\":1,\"projects\":[{\"name\":\"one\",\"sources\":[\"Last*.v3\"]},{\"name\":\"other\",\"sources\":[\"shared/Greeting.v3\"]}]}");
+	s.settle();
+	var before = s.messages.extract();
+	for (uri in [last, other]) {
+		var errors = published(before, uri);
+		t.assert(errors != null && errors.length == 1, "each project reports its closed file's error");
+	}
+	var owner = s.server.projects.forDocument(last).active;
+	s.remove(t, "Last.v3");
+	LspTestMessages.watched(s.server, last, 3);
+	s.server.rename.scheduler.advance(s.server.rename.scheduler.DEBOUNCE_MS);
+	s.settle();
+	t.assert(owner != null && owner.config.current && owner.sources.length == 0, "the same project is now empty");
+	var after = s.messages.extract(), cleared = published(after, last);
+	t.assert(cleared != null && cleared.length == 0, "the deleted file's diagnostics were cleared");
+	t.assert(published(after, other) == null, "the other project's error was left alone");
+	s.server.close();
 }
 def test_configuration_reassigns_closed_file(t: Tester) {
 	for (fixture in ["ownership-reassignment", "ownership-removal"]) {
