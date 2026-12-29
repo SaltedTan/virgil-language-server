@@ -46,15 +46,15 @@ LIMIT = 4000
 NAME = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
 
 
-def load_nvim_writer():
-    """The headless Neovim writer, whose provenance helpers this one shares."""
-    spec = importlib.util.spec_from_file_location("nvim_results", HERE.parent / "nvim" / "results.py")
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-nvim = load_nvim_writer()
+nvim = load("nvim_results", HERE.parent / "nvim" / "results.py")
+validator = load("editor_results", REPO / "scripts" / "editor-results.py")
 utc, sha256, tree_sha256, unavailable, is_unavailable = (
     nvim.utc, nvim.sha256, nvim.tree_sha256, nvim.unavailable, nvim.is_unavailable)
 
@@ -222,6 +222,7 @@ class Observations:
 
     def __init__(self, path, manifest, paths, launched):
         self.manifest = manifest
+        self.schema = validator.Schema.load()
         self.paths = paths
         self.issues = []
         self.checks = []           # in the order observed
@@ -232,10 +233,13 @@ class Observations:
         self.digests = {}
         self.errors = {}           # profile -> driver.lua's first error outside a check
         self.done = set()          # profiles whose driver.lua reported its DONE line
+        self.read_ok = False
         try:
             data = Path(path).read_bytes()
-        except OSError:
-            data = b""
+        except OSError as error:
+            self.issues.append(f"could not read the observations: {error.strerror}")
+            return
+        self.read_ok = True
         lines = data.split(b"\n")
         if lines[-1].strip():
             self.issues.append("the last observation is incomplete: " + paths(lines[-1][:200].decode("utf-8", "replace")))
@@ -248,7 +252,9 @@ class Observations:
 
     def take(self, line, launched):
         try:
-            entry = json.loads(line)
+            entry = validator.parse_json(line)
+            if any(validator.SURROGATE.search(text) for text in validator.strings(entry)):
+                raise ValueError("invalid Unicode")
             kind = entry["kind"]
             if kind == "check":
                 self.take_check(entry, launched)
@@ -270,7 +276,13 @@ class Observations:
                     raise ValueError("invalid profile")
                 self.done.add(entry["profile"])
             elif kind == "server":
-                self.server, self.archive = entry["server"], entry["archive"]
+                for field in ("server", "archive"):
+                    if self.schema.errors(entry[field], pointer=f"/$defs/provenance/properties/{field}"):
+                        raise ValueError(f"invalid {field}")
+                if self.server is not None:
+                    self.issues.append("the server was reported again")
+                else:
+                    self.server, self.archive = entry["server"], entry["archive"]
             elif kind == "digest":
                 name, digest = entry["name"], entry["sha256"]
                 if not (isinstance(name, str) and isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)):
@@ -278,7 +290,7 @@ class Observations:
                 self.digests[name] = digest
             else:
                 raise ValueError("unknown kind")
-        except (ValueError, KeyError, TypeError, OverflowError):
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
             self.malformed(line)
 
     def take_check(self, entry, launched):
@@ -344,10 +356,6 @@ def end(args):
     manifest = Manifest()
     paths = Paths(args.work, args.out)
     seen = Observations(args.observations, manifest, paths, launched)
-    try:
-        os.remove(args.observations)
-    except OSError:
-        pass
     issues = list(seen.issues)
 
     facts = {}
@@ -417,8 +425,7 @@ def end(args):
 
     server = seen.server
     if server is None:
-        reason = "the launcher stopped before it installed the server"
-        missing_value = unavailable(reason)
+        missing_value = unavailable("no usable server observation was recorded")
         server = {"versionText": missing_value, "version": None, "sourceRevision": None, "virgilRevision": None,
                   "target": missing_value, "sha256": missing_value, "workerSha256": missing_value}
     host = nvim.machine(None if is_unavailable(server["target"]) else server["target"])
@@ -496,6 +503,11 @@ def end(args):
     with open(args.stream, "w", encoding="utf-8", newline="\n") as file:
         for entry in events:
             file.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n")
+    if seen.read_ok:
+        try:
+            os.remove(args.observations)
+        except OSError:
+            pass
     if args.interrupted:
         print(f"results.py: the run was interrupted, so {args.stream} has no run-end", file=sys.stderr)
         return code or 1

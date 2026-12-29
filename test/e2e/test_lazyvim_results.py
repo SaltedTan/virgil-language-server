@@ -23,6 +23,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -148,7 +149,7 @@ class WriterTest(unittest.TestCase):
         self.stream = self.dir / "lazyvim.jsonl"
         self.obs = Observations(self.dir / "observations")
 
-    def end(self, code=0, *extra, work=True):
+    def end(self, code=0, *extra, work=True, keep_observations=False):
         """Runs results.py end, as run.sh does once it removed its work
         directory, or before it created one."""
         self.obs.write()
@@ -158,7 +159,7 @@ class WriterTest(unittest.TestCase):
                 *extra, "--", "test/e2e/lazyvim/run.sh", "build/virgil-lsp"]
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             status = results.main(args)
-        self.assertFalse(Path(self.obs.path).exists(), "the observations file remains")
+        self.assertEqual(self.obs.path.exists(), keep_observations)
         return status
 
     def validate(self):
@@ -340,6 +341,50 @@ class WriterTest(unittest.TestCase):
         self.assertIn("lazyvim.configuration.disk-watch (main) was reported, but the plan doesn't have it", issues)
         self.assertEqual(issues.count("a malformed observation"), 3, issues)
         self.assertIn("the last observation is incomplete", issues)
+
+    def test_malformed_server_observation(self):
+        self.passing()
+        index = next(i for i, line in enumerate(self.obs.lines) if json.loads(line)["kind"] == "server")
+        for server, archive in [({}, None), (dict(SERVER, target="bogus"), None),
+                                (dict(SERVER, sha256="bad"), None), (dict(SERVER, version="\ud800"), None),
+                                (SERVER, {})]:
+            with self.subTest(server=server, archive=archive):
+                self.obs.lines[index] = json.dumps(dict(kind="server", server=server, archive=archive))
+                self.assertEqual(self.end(), 1)
+                run = self.validate()
+                self.assertEqual(run.end["status"], "unavailable")
+                self.assertIn("a malformed observation", run.end["issues"][0])
+                self.assertEqual(run.end["checkCount"], run.end["expectedCount"])
+
+    def test_repeated_server_does_not_replace_the_original(self):
+        self.passing()
+        self.obs.add(kind="server", server=dict(SERVER, version="other"), archive=None)
+        self.assertEqual(self.end(), 1)
+        run = self.validate()
+        self.assertEqual(run.start["provenance"]["server"], SERVER)
+        self.assertEqual(run.end["status"], "fail")
+        self.assertIn("the server was reported again", run.end["issues"])
+
+    def test_failed_stream_write_keeps_the_observations(self):
+        self.passing()
+        self.stream.mkdir()
+        with self.assertRaises(IsADirectoryError):
+            self.end()
+        self.assertEqual(self.obs.path.read_text().splitlines(), self.obs.lines)
+
+    def test_failed_read_keeps_the_observations(self):
+        self.passing()
+        read = Path.read_bytes
+
+        def read_bytes(path):
+            if path == self.obs.path:
+                raise PermissionError(13, "Permission denied")
+            return read(path)
+
+        with patch.object(Path, "read_bytes", read_bytes):
+            self.assertEqual(self.end(keep_observations=True), 1)
+        self.assertEqual(self.obs.path.read_text().splitlines(), self.obs.lines)
+        self.assertIn("could not read the observations", self.validate().end["issues"][0])
 
     def test_work_directory_left(self):
         self.passing()
