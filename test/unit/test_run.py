@@ -920,6 +920,35 @@ class ShardTest(_Fixture):
                 self.assertIn("unit tests: 3 passed, 0 failed, in 2 groups", result.stdout)
                 self.assert_restored()
 
+    def test_cleanup_failure_fails_the_run_and_preserves_earlier_errors(self):
+        self.prepare_py.rename(self.prepare_py.with_name("real_prepare.py"))
+        for slot, patterns, prior in (("build", (), 0), ("1", (), 0), ("build", ("Alpha:*", "Gamma:*"), 0),
+                                      ("build", ("Alpha:*", "Gamma:*"), 7)):
+            with self.subTest(slot=slot, patterns=patterns, prior=prior):
+                # Fail after restoring permissions so removal of the slot can still succeed.
+                self.prepare_py.write_text(
+                    "import runpy, sys\n"
+                    "from pathlib import Path\n"
+                    "try:\n"
+                    "    runpy.run_path(str(Path(__file__).with_name('real_prepare.py')), run_name='__main__')\n"
+                    "except SystemExit as error:\n"
+                    "    if sys.argv[2:] == ['--cleanup'] and error.code == 0:\n"
+                    "        print('restored', Path(sys.argv[1]).name)\n"
+                    f"        if Path(sys.argv[1]).name == {slot!r}: sys.exit(23)\n"
+                    "    raise\n", encoding="utf-8")
+                self.shard_stand_ins()
+                if prior:
+                    with self.shards[0].open("a") as script:
+                        script.write(f"exit {prior}\n")
+                result = self.run_shards(*patterns, jobs=2)
+                self.assertEqual(prior or 1, result.returncode, result.stdout + result.stderr)
+                self.assertIn("fixture cleanup failed", result.stderr)
+                self.assertIn(f"{slot} (exit status 23)", result.stderr)
+                self.assertIn("restored build", result.stdout)
+                if not patterns:
+                    self.assertIn("restored 1", result.stdout)
+                self.assert_restored()
+
     def test_patterns_in_one_shard_run_once(self):
         result = self.run_shards("Alpha:one", "Al?ha:t*")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
