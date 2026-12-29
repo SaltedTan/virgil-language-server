@@ -22,6 +22,7 @@ def X = [
 	T("AnalysisScope:type_parameters", test_type_parameters),
 	T("AnalysisScope:inheritance_and_privacy", test_inheritance_and_privacy),
 	T("AnalysisScope:inheritance_cycles", test_inheritance_cycles),
+	T("AnalysisScope:deep_inheritance", test_deep_inheritance),
 	T("AnalysisScope:components", test_components),
 	T("AnalysisScope:field_initializers", test_field_initializers),
 	T("AnalysisScope:variants_and_enums", test_variants_and_enums),
@@ -611,6 +612,22 @@ def test_inheritance_and_privacy(t: Tester) {
 	// Two levels up, through a generic class.
 	check(t, "class A<T> {\n\tvar a: T;\n}\nclass B extends A<int> {\n\tvar b: int;\n}\nclass C extends B {\n\tdef m() { $b = a; }\n}\n", V,
 		"this=1 m/2 b/3 a/4 A/8 B/8 C/8");
+}
+
+def test_deep_inheritance(t: Tester) {
+	var text = StringBuilder.new().puts("class C0 { var ancestor: int; }\n");
+	for (i = 1; i < 256; i++) text.put2("class C%d extends C%d { }\n", i, i - 1);
+	text.puts("class C256 extends C255 { def run() { $ancestor = 1; } }\n");
+	var m = unmark(text.extract());
+	var a = AeneasAdapter.analyzeForScope([AnalysisSource.new(MAIN, m.0)], [], null, false);
+	t.assert(a.verified, "the inheritance chain verifies");
+	var s = a.scopeAt(MAIN, m.1, V, "");
+	if (s == null || s.truncated) return t.fail("missing or incomplete scope");
+	var inherited = -1;
+	for (i < s.declarations.length) {
+		if (Strings.equal(s.declarations[i].name, "ancestor")) inherited = s.levels[i];
+	}
+	t.asserti(258, inherited); // Two local scopes, then 256 superclass edges.
 }
 
 def test_inheritance_cycles(t: Tester) {
