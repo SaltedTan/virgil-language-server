@@ -61,25 +61,13 @@ def USES_DOCS = "// Counts.\ncomponent Counter {\n\t// How many.\n\tdef count = 
 def THING_DOC = "The thing, which \\<b>matters\\</b>.";
 def GRID_DOC = "Reads cell i.\n\n\\- one";
 
-class HoverTestSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def store = server.documents;
-	var base: string;
-	// The responses received, in order.
-	def replies = Vector<HashMap<string, JsonValue>>.new();
-	var nextId = 100;
-	// What handle() returned for the last request; replies use the sink.
-	var handled: Array<byte>;
+def MAIN = "Hover.v3";
+class HoverTestSession extends LspRequestSession {
 	// {contentFormat}, if not null, is the client's hover.contentFormat.
-	new(t: Tester, contentFormat: Array<string>) {
-		base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", "hover"));
-		write(t, "Hover.v3", SOURCE);
+	new(t: Tester, contentFormat: Array<string>) super("hover") {
+		write(t, MAIN, SOURCE);
 		write(t, "Decl.v3", DECL);
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
-		var params = Strings.newMap<JsonValue>();
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
+		var capabilities: JsonValue = JsonValue.Null;
 		if (contentFormat != null) {
 			var formats = Array<JsonValue>.new(contentFormat.length);
 			for (i < formats.length) formats[i] = JsonValue.String(contentFormat[i]);
@@ -87,97 +75,20 @@ class HoverTestSession {
 			hover["contentFormat"] = JsonValue.JArray(formats);
 			doc["hover"] = JsonValue.JObject(hover);
 			caps["textDocument"] = JsonValue.JObject(doc);
-			params["capabilities"] = JsonValue.JObject(caps);
+			capabilities = JsonValue.JObject(caps);
 		}
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
-	}
-	def receive(bytes: Array<byte>) {
-		var parsed = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
-		if (parsed.has("id")) replies.put(parsed);
-	}
-	def path() -> string { return ProjectFiles.join(base, "Hover.v3"); }
-	def uri() -> string { return ProjectFiles.uri(path()); }
-	def fileUri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
-	def write(t: Tester, name: string, text: string) {
-		var fd = System.fileOpen(ProjectFiles.join(base, name), false);
-		t.assert(fd >= 0, "fixture source written");
-		if (fd < 0) return;
-		System.fileWriteK(fd, text, 0, text.length);
-		System.fileClose(fd);
-	}
-	def reportChanged(name: string) {
-		var change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		change["uri"] = JsonValue.String(fileUri(name));
-		change["type"] = JsonValue.Int(2);
-		params["changes"] = JsonValue.JArray([JsonValue.JObject(change)]);
-		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
-	}
-	def open(version: int, text: string) {
-		openFile("Hover.v3", version, text);
-	}
-	def openFile(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(fileUri(name));
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(version: int, text: string) {
-		changeFile("Hover.v3", version, text);
-	}
-	def changeFile(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(fileUri(name));
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
+		initialize(receive, capabilities);
 	}
 	// Sends a {method} request for {line}:{character} and returns its id.
 	def request(method: string, line: int, character: int) -> int {
-		return requestIn(uri(), method, line, character);
+		return requestIn(uri(MAIN), method, line, character);
 	}
 	// Sends a {method} request for {line}:{character} in {fileUri} and returns its id.
 	def requestIn(fileUri: string, method: string, line: int, character: int) -> int {
-		var doc = Strings.newMap<JsonValue>(), position = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(fileUri);
-		position["line"] = JsonValue.Int(line);
-		position["character"] = JsonValue.Int(character);
-		params["textDocument"] = JsonValue.JObject(doc);
-		params["position"] = JsonValue.JObject(position);
+		var params = LspTestMessages.position(fileUri, line, character);
 		var id = nextId++;
 		handled = server.handle(JsonRpcMessage.Request(JsonRpcId.Int(id), method, JsonRpcParams.ByName(params)).encode());
 		return id;
-	}
-	// The response to {id}, or null if none has arrived.
-	def reply(id: int) -> HashMap<string, JsonValue> {
-		for (i < replies.length) {
-			if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
-		}
-		return null;
-	}
-	// The result of the response to {id}, which must have arrived.
-	def result(t: Tester, id: int) -> JsonValue {
-		var r = reply(id);
-		t.assert(r != null, "the request was answered");
-		if (r == null) return JsonValue.Null;
-		t.assert(r.has("result"), "the request succeeded");
-		return r["result"];
 	}
 	// Requests and returns the hover, which must be answered at once.
 	def hover(t: Tester, line: int, character: int) -> JsonValue {
@@ -186,7 +97,7 @@ class HoverTestSession {
 		return result(t, id);
 	}
 	def context() -> ProjectContext {
-		return server.projects.forDocument(uri()).active;
+		return server.projects.forDocument(uri(MAIN)).active;
 	}
 }
 // The LSP position of byte {skip} past the first {needle} in ASCII lines of {text}.
@@ -251,7 +162,7 @@ def expectNull(t: Tester, v: JsonValue, what: string) {
 }
 def session(t: Tester) -> HoverTestSession {
 	var s = HoverTestSession.new(t, null);
-	s.open(1, SOURCE);
+	s.open(MAIN, 1, SOURCE);
 	s.settle();
 	return s;
 }
@@ -377,7 +288,7 @@ def test_tabs_and_non_ascii(t: Tester) {
 def test_target_changed_on_disk(t: Tester) {
 	var s = HoverTestSession.new(t, null);
 	var text = Strings.format2("%s%s", SOURCE, USES_DECL);
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	var thing = at(text, "Decl.thing", 5), bracket = at(text, "g[0]", 1);
 	expectHover(t, s.hover(t, thing.0, thing.1), "markdown", markdown(["def thing: int"]), thing.0, thing.1, thing.1 + 5);
@@ -405,17 +316,17 @@ def test_target_changed_on_disk(t: Tester) {
 def test_open_target_changed(t: Tester) {
 	var s = HoverTestSession.new(t, null);
 	var text = Strings.format2("%s%s", SOURCE, USES_DECL);
-	s.open(1, text);
-	s.openFile("Decl.v3", 1, DECL);
+	s.open(MAIN, 1, text);
+	s.open("Decl.v3", 1, DECL);
 	s.settle();
 	var thing = at(text, "Decl.thing", 5);
 	expectHover(t, s.hover(t, thing.0, thing.1), "markdown", markdown(["def thing: int"]), thing.0, thing.1, thing.1 + 5);
 	// An edit that schedules no analysis.
-	t.assert(s.store.change(s.fileUri("Decl.v3"), 2, DECL_BOOL) == null, "edit");
+	t.assert(s.store.change(s.uri("Decl.v3"), 2, DECL_BOOL) == null, "edit");
 	t.assertz(false, s.server.analyzing());
 	expectNull(t, s.hover(t, thing.0, thing.1), "the target's overlay changed");
 	// An edit the client sends schedules one, which the request waits for.
-	s.changeFile("Decl.v3", 3, DECL_BOOL);
+	s.change("Decl.v3", 3, DECL_BOOL);
 	var id = s.request("textDocument/hover", thing.0, thing.1);
 	t.assert(s.reply(id) == null, "the reply waits");
 	s.settle();
@@ -428,7 +339,7 @@ def test_stale_waits_for_analysis(t: Tester) {
 	// An unsaved edit adds a line, so the position now names another
 	// identifier. The change waits for the debounce interval, which the
 	// requests skip.
-	s.change(2, Strings.format1("\n%s", SOURCE));
+	s.change(MAIN, 2, Strings.format1("\n%s", SOURCE));
 	t.assertz(false, s.supervisor.busy());
 	var p = at(SOURCE, "return next", 7);
 	var hover = s.request("textDocument/hover", p.0 + 1, p.1), definition = s.request("textDocument/definition", p.0 + 1, p.1);
@@ -448,7 +359,7 @@ def test_stale_without_analysis(t: Tester) {
 	var p = at(SOURCE, "return next", 7);
 	expectAt(t, s, "return next", 7, ["var next: int"], 7, 4);
 	// An edit that schedules no analysis leaves the snapshot stale.
-	t.assert(s.store.change(s.uri(), 2, Strings.format1("%s\n", SOURCE)) == null, "edit");
+	t.assert(s.store.change(s.uri(MAIN), 2, Strings.format1("%s\n", SOURCE)) == null, "edit");
 	t.assertz(false, s.server.analyzing());
 	expectNull(t, s.hover(t, p.0, p.1), "a stale snapshot");
 	t.assertz(false, s.server.analyzing());
@@ -459,7 +370,7 @@ def test_stale_without_analysis(t: Tester) {
 // method.
 def test_shared_waiting_bound(t: Tester) {
 	var s = session(t);
-	s.change(2, Strings.format1("%s\n", SOURCE));
+	s.change(MAIN, 2, Strings.format1("%s\n", SOURCE));
 	var max = LspSnapshotRequests.new(null, null, null).MAX_WAITING;
 	var p = at(SOURCE, "return next", 7), ids = Array<int>.new(max + 2);
 	for (i < ids.length) {
@@ -504,7 +415,7 @@ def test_plaintext(t: Tester) {
 	var formats = [["plaintext"], Array<string>.new(0), ["markdown", "plaintext"], ["plaintext", "markdown"]];
 	for (i < formats.length) {
 		var s = HoverTestSession.new(t, formats[i]);
-		s.open(1, SOURCE);
+		s.open(MAIN, 1, SOURCE);
 		s.settle();
 		var plain = i < 2, texts = ["def id<T>(p: T) -> T", "Box -> Box"];
 		expectHover(t, s.hover(t, p.0, p.1), if(plain, "plaintext", "markdown"),
@@ -551,7 +462,7 @@ def test_documentation(t: Tester) {
 	var s = HoverTestSession.new(t, null);
 	s.write(t, "Decl.v3", DOCS);
 	var text = Strings.format2("%s%s", SOURCE, USES_DOCS);
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	expectIn(t, s, text, "Decl.thing", 5, 5, documented(["def thing: int"], THING_DOC), false);
 	expectIn(t, s, text, "Decl.thing", 0, 4, documented(["component Decl"], "Things."), false);
@@ -571,11 +482,11 @@ def test_documentation(t: Tester) {
 def test_documentation_unsaved(t: Tester) {
 	var s = HoverTestSession.new(t, null);
 	var text = Strings.format2("%s%s", SOURCE, USES_DOCS);
-	s.open(1, text);
-	s.openFile("Decl.v3", 1, DOCS);
+	s.open(MAIN, 1, text);
+	s.open("Decl.v3", 1, DOCS);
 	s.settle();
 	expectIn(t, s, text, "Decl.thing", 5, 5, documented(["def thing: int"], THING_DOC), false);
-	s.changeFile("Decl.v3", 2, DOCS_EDITED);
+	s.change("Decl.v3", 2, DOCS_EDITED);
 	s.settle();
 	expectIn(t, s, text, "Decl.thing", 5, 5, documented(["def thing: int"], "The thing, edited."), false);
 	s.server.close();
@@ -586,7 +497,7 @@ def test_documentation_stale(t: Tester) {
 	var s = HoverTestSession.new(t, null);
 	s.write(t, "Decl.v3", DOCS);
 	var text = Strings.format2("%s%s", SOURCE, USES_DOCS);
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	var thing = at(text, "Decl.thing", 5);
 	expectIn(t, s, text, "Decl.thing", 5, 5, documented(["def thing: int"], THING_DOC), false);
@@ -594,10 +505,10 @@ def test_documentation_stale(t: Tester) {
 	expectNull(t, s.hover(t, thing.0, thing.1), "the target changed on disk");
 	s.write(t, "Decl.v3", DOCS);
 	expectIn(t, s, text, "Decl.thing", 5, 5, documented(["def thing: int"], THING_DOC), false);
-	s.openFile("Decl.v3", 1, DOCS);
+	s.open("Decl.v3", 1, DOCS);
 	s.settle();
 	expectIn(t, s, text, "Decl.thing", 5, 5, documented(["def thing: int"], THING_DOC), false);
-	t.assert(s.store.change(s.fileUri("Decl.v3"), 2, DOCS_EDITED) == null, "edit");
+	t.assert(s.store.change(s.uri("Decl.v3"), 2, DOCS_EDITED) == null, "edit");
 	t.assertz(false, s.server.analyzing());
 	expectNull(t, s.hover(t, thing.0, thing.1), "the target's overlay changed");
 	s.write(t, "Decl.v3", DECL);
@@ -609,19 +520,19 @@ def test_documentation_stale(t: Tester) {
 def test_documentation_substituted(t: Tester) {
 	var s = HoverTestSession.new(t, null);
 	var text = Strings.format2("%s%s", SOURCE, USES_DOCS);
-	s.open(1, text);
-	s.openFile("Decl.v3", 1, DOCS);
+	s.open(MAIN, 1, text);
+	s.open("Decl.v3", 1, DOCS);
 	s.settle();
 	expectIn(t, s, text, "Decl.thing", 5, 5, documented(["def thing: int"], THING_DOC), false);
-	s.changeFile("Decl.v3", 2, DOCS_BROKEN);
+	s.change("Decl.v3", 2, DOCS_BROKEN);
 	s.settle();
-	var snapshot = s.context().snapshot, j = snapshot.documentIndex(s.fileUri("Decl.v3"));
+	var snapshot = s.context().snapshot, j = snapshot.documentIndex(s.uri("Decl.v3"));
 	t.assert(snapshot.parsed && j >= 0 && snapshot.documentVersions[j].substitution != null, "Decl.v3 substituted");
 	expectIn(t, s, text, "Decl.thing", 5, 5, markdown(["def thing: int"]), false);
 	expectIn(t, s, text, "g[0]", 1, 1, markdown(["def [i: int] -> int"]), false);
 	expectIn(t, s, text, "def count", 4, 5, documented(["def count: int"], "How many."), false);
 	var p = at(DOCS_BROKEN, "def thing", 4);
-	var id = s.requestIn(s.fileUri("Decl.v3"), "textDocument/hover", p.0, p.1);
+	var id = s.requestIn(s.uri("Decl.v3"), "textDocument/hover", p.0, p.1);
 	expectHover(t, s.result(t, id), "markdown", markdown(["def thing: int"]), p.0, p.1, p.1 + 5);
 	s.server.close();
 }
@@ -630,7 +541,7 @@ def test_documentation_plaintext(t: Tester) {
 	var s = HoverTestSession.new(t, ["plaintext"]);
 	s.write(t, "Decl.v3", DOCS);
 	var text = Strings.format2("%s%s", SOURCE, USES_DOCS);
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	expectIn(t, s, text, "Decl.thing", 5, 5, "def thing: int\n\nThe thing, which <b>matters</b>.", true);
 	expectIn(t, s, text, "Decl.id(t)", 5, 2, "def id<T>(x: T) -> T\nint -> int\n\nReturns {x}.", true);
@@ -657,7 +568,7 @@ def test_documentation_escaping(t: Tester) {
 def test_documentation_data_type(t: Tester) {
 	var s = HoverTestSession.new(t, null);
 	var text = Strings.format2("%s%s", SOURCE, "// A row.\ntype Row(x: int);\ncomponent M { def f() { var a = Row(1); } }\n");
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	expectIn(t, s, text, "type Row", 5, 3, documented(["type Row(x: int)"], "A row."), false);
 	expectIn(t, s, text, "Row(1)", 0, 3, documented(["type Row(x: int)", "int -> Row"], "A row."), false);
@@ -672,7 +583,7 @@ def test_documentation_invalid_utf8(t: Tester) {
 	for (i < DeclarationComments.MAX_BYTES) buf.putc(0xFF);
 	s.write(t, "Decl.v3", buf.putc('\n').puts(DECL).toString());
 	var text = Strings.format2("%s%s", SOURCE, USES_DECL);
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	buf = StringBuilder.new();
 	for (i < (DeclarationComments.MAX_BYTES - 3) / 3) buf.puts("\xEF\xBF\xBD");

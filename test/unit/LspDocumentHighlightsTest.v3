@@ -55,40 +55,12 @@ def TWICE_SECOND = 45;
 // A change of the same length, which only the bytes reveal.
 def DECL_CHANGED = "// Declares Decl.thing!\ncomponent Decl {\n\tdef thing = 1;\n\tdef twice() -> int { /*\xC3\xA9\xF0\x9D\x84\x9E*/ return thing + thing; }\n}\n";
 
-// The project-fixtures/references directory, which prepare.py makes and each
-// session rewrites.
-def highlightsBase() -> string {
-	return ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", "references"));
-}
-// Writes {text} to {name} in the project fixture {base}.
-def writeFixture(t: Tester, base: string, name: string, text: string) {
-	var fd = System.fileOpen(ProjectFiles.join(base, name), false);
-	t.assert(fd >= 0, "fixture file written");
-	if (fd < 0) return;
-	System.fileWriteK(fd, text, 0, text.length);
-	System.fileClose(fd);
-}
-
-class HighlightsTestSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def store = server.documents;
-	var base: string;
-	// The responses received, in order.
-	def replies = Vector<HashMap<string, JsonValue>>.new();
-	var nextId = 100;
-	// What handle() returned for the last request; replies use the sink.
-	var handled: Array<byte>;
+class HighlightsTestSession extends LspRequestSession {
 	var onReply: JsonValue -> void;
-	new(t: Tester, source: string) {
-		base = highlightsBase();
+	new(t: Tester, source: string) super("references") {
 		write(t, "Refs.v3", source);
 		write(t, "Decl.v3", DECL);
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
-		var params = Strings.newMap<JsonValue>();
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+		initialize(receive, JsonValue.Null);
 	}
 	def receive(bytes: Array<byte>) {
 		var parser = JsonRpcJsonParser.new(bytes);
@@ -98,40 +70,6 @@ class HighlightsTestSession {
 		if (!parsed.has("id")) return;
 		replies.put(parsed);
 		if (onReply != null) onReply(parsed["id"]);
-	}
-	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
-	def write(t: Tester, name: string, text: string) {
-		writeFixture(t, base, name, text);
-	}
-	def open(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
 	}
 	def request(method: string, name: string, line: int, character: int) -> int {
 		var id = nextId++;
@@ -146,15 +84,6 @@ class HighlightsTestSession {
 			JsonRpcParams.ByName.!(params).v["context"] = JsonValue.JObject(context);
 		}
 		handled = server.handle(JsonRpcMessage.Request(id, method, params).encode());
-	}
-	def positionParams(name: string, line: int, character: int) -> JsonRpcParams {
-		var doc = Strings.newMap<JsonValue>(), position = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		position["line"] = JsonValue.Int(line);
-		position["character"] = JsonValue.Int(character);
-		params["textDocument"] = JsonValue.JObject(doc);
-		params["position"] = JsonValue.JObject(position);
-		return JsonRpcParams.ByName(params);
 	}
 	def cancel(id: JsonValue) {
 		var params = Strings.newMap<JsonValue>();
@@ -173,14 +102,6 @@ class HighlightsTestSession {
 				&& Strings.equal(JsonValue.String.!(got).v, JsonValue.String.!(id).v))) return replies[i];
 		}
 		return null;
-	}
-	// The result of the response to {id}, which must have arrived.
-	def result(t: Tester, id: int) -> JsonValue {
-		var r = reply(id);
-		t.assert(r != null, "the request was answered");
-		if (r == null) return JsonValue.Null;
-		t.assert(r.has("result"), "the request succeeded");
-		return r["result"];
 	}
 	// Requests and returns the highlights, which must be answered at once.
 	def answer(t: Tester, name: string, line: int, character: int) -> JsonValue {

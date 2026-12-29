@@ -58,20 +58,10 @@ def OWNED_USE = "component Use { def get() -> int { return Thing.value; } }\n";
 def OLD = "component Thing {\n\tdef value = 1;\n}\n";
 def NEW = "\ncomponent Thing {\n\tdef value = 2;\n}\n";
 
-class DefinitionTestSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def store = server.documents;
-	var base: string;
-	// The responses received, in order.
-	def replies = Vector<HashMap<string, JsonValue>>.new();
-	var nextId = 100;
-	// What handle() returned for the last request; replies use the sink.
-	var handled: Array<byte>;
+class DefinitionTestSession extends LspRequestSession {
 	// Called with the id of each response, after it is recorded.
 	var onReply: int -> void;
-	new(fixture: string, t: Tester) {
-		base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", fixture));
+	new(fixture: string, t: Tester) super(fixture) {
 		if (Strings.equal(fixture, "definition")) {
 			write(t, "Kinds.v3", KINDS);
 			write(t, "Use.v3", USE);
@@ -81,11 +71,7 @@ class DefinitionTestSession {
 			write(t, "sub/Use.v3", OWNED_USE);
 			write(t, "sub/New.v3", NEW);
 		}
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
-		var params = Strings.newMap<JsonValue>();
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+		initialize(receive, JsonValue.Null);
 	}
 	def receive(bytes: Array<byte>) {
 		var parsed = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
@@ -93,91 +79,22 @@ class DefinitionTestSession {
 		replies.put(parsed);
 		if (onReply != null && JsonValue.Int.?(parsed["id"])) onReply(JsonValue.Int.!(parsed["id"]).v);
 	}
-	def path(name: string) -> string { return ProjectFiles.join(base, name); }
-	def uri(name: string) -> string { return ProjectFiles.uri(path(name)); }
-	def write(t: Tester, name: string, text: string) {
-		var fd = System.fileOpen(path(name), false);
-		t.assert(fd >= 0, "fixture source written");
-		if (fd < 0) return;
-		System.fileWriteK(fd, text, 0, text.length);
-		System.fileClose(fd);
-	}
 	// Writes {text} as {name}, or removes the file if {text} is null.
 	def replace(t: Tester, name: string, text: string) {
 		if (text != null) return write(t, name, text);
 		t.asserti(0, HostOs.unlink(path(name)));
 	}
-	def open(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
-	}
 	def save(name: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		notify("textDocument/didSave", doc, null);
-	}
-	def reportChanged(name: string) {
-		var change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		change["uri"] = JsonValue.String(uri(name));
-		change["type"] = JsonValue.Int(2);
-		params["changes"] = JsonValue.JArray([JsonValue.JObject(change)]);
-		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
+		LspTestMessages.notifyDocument(server, "textDocument/didSave", uri(name));
 	}
 	// Sends a definition request for {line}:{character} in {name} and returns its id.
 	def request(name: string, line: int, character: int) -> int {
-		var doc = Strings.newMap<JsonValue>(), position = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		position["line"] = JsonValue.Int(line);
-		position["character"] = JsonValue.Int(character);
-		params["textDocument"] = JsonValue.JObject(doc);
-		params["position"] = JsonValue.JObject(position);
-		return send(JsonRpcParams.ByName(params));
+		return send(positionParams(name, line, character));
 	}
 	def send(params: JsonRpcParams) -> int {
 		var id = nextId++;
 		handled = server.handle(JsonRpcMessage.Request(JsonRpcId.Int(id), "textDocument/definition", params).encode());
 		return id;
-	}
-	// The response to {id}, or null if none has arrived.
-	def reply(id: int) -> HashMap<string, JsonValue> {
-		for (i < replies.length) {
-			if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
-		}
-		return null;
-	}
-	// The result of the response to {id}, which must have arrived.
-	def result(t: Tester, id: int) -> JsonValue {
-		var r = reply(id);
-		t.assert(r != null, "the request was answered");
-		if (r == null) return JsonValue.Null;
-		t.assert(r.has("result"), "the request succeeded");
-		return r["result"];
 	}
 	// Requests and returns the definition, which must be answered at once.
 	def definition(t: Tester, name: string, line: int, character: int) -> JsonValue {

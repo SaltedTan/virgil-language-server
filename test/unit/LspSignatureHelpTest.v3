@@ -63,26 +63,14 @@ def TRAILING = "component Trailing {\n\tdef run() {\n\t\tM.add(1,);\n\t\tM.add(1
 def ADD = "def add(a: int, b: int) -> int";
 def ADD_PARAMS = ["a: int", "b: int"];
 
-class SignatureHelpTestSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def store = server.documents;
-	var base: string;
-	// The responses received, in order.
-	def replies = Vector<HashMap<string, JsonValue>>.new();
-	var nextId = 100;
-	// What handle() returned for the last request; replies use the sink.
-	var handled: Array<byte>;
+def MAIN = "Sig.v3";
+class SignatureHelpTestSession extends LspRequestSession {
 	// {labelOffsetSupport}, unless JsonValue.Null, is the client's
 	// signatureHelp.signatureInformation.parameterInformation.labelOffsetSupport.
-	new(t: Tester, labelOffsetSupport: JsonValue) {
-		base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", "signature-help"));
-		write(t, "Sig.v3", SOURCE);
+	new(t: Tester, labelOffsetSupport: JsonValue) super("signature-help") {
+		write(t, MAIN, SOURCE);
 		write(t, "Decl.v3", DECL);
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
-		var params = Strings.newMap<JsonValue>();
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
+		var capabilities: JsonValue = JsonValue.Null;
 		if (labelOffsetSupport != JsonValue.Null) {
 			var parameter = Strings.newMap<JsonValue>(), signature = Strings.newMap<JsonValue>();
 			var help = Strings.newMap<JsonValue>(), doc = Strings.newMap<JsonValue>(), caps = Strings.newMap<JsonValue>();
@@ -91,97 +79,21 @@ class SignatureHelpTestSession {
 			help["signatureInformation"] = JsonValue.JObject(signature);
 			doc["signatureHelp"] = JsonValue.JObject(help);
 			caps["textDocument"] = JsonValue.JObject(doc);
-			params["capabilities"] = JsonValue.JObject(caps);
+			capabilities = JsonValue.JObject(caps);
 		}
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
-	}
-	def receive(bytes: Array<byte>) {
-		var parsed = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
-		if (parsed.has("id")) replies.put(parsed);
-	}
-	def uri() -> string { return fileUri("Sig.v3"); }
-	def fileUri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
-	def write(t: Tester, name: string, text: string) {
-		var fd = System.fileOpen(ProjectFiles.join(base, name), false);
-		t.assert(fd >= 0, "fixture source written");
-		if (fd < 0) return;
-		System.fileWriteK(fd, text, 0, text.length);
-		System.fileClose(fd);
-	}
-	def reportChanged(name: string) {
-		var change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		change["uri"] = JsonValue.String(fileUri(name));
-		change["type"] = JsonValue.Int(2);
-		params["changes"] = JsonValue.JArray([JsonValue.JObject(change)]);
-		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
-	}
-	def open(version: int, text: string) {
-		openUri(uri(), version, text);
-	}
-	def openUri(uri: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri);
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(version: int, text: string) {
-		changeIn(uri(), version, text);
-	}
-	def changeIn(uri: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri);
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
+		initialize(receive, capabilities);
 	}
 	// Sends a {method} request in {uri} for {p}, with {context} unless it is
 	// JsonValue.Null, and returns its id.
 	def requestIn(method: string, uri: string, p: (int, int), context: JsonValue) -> int {
-		var doc = Strings.newMap<JsonValue>(), position = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri);
-		position["line"] = JsonValue.Int(p.0);
-		position["character"] = JsonValue.Int(p.1);
-		params["textDocument"] = JsonValue.JObject(doc);
-		params["position"] = JsonValue.JObject(position);
+		var params = LspTestMessages.position(uri, p.0, p.1);
 		if (context != JsonValue.Null) params["context"] = context;
 		var id = nextId++;
 		handled = server.handle(JsonRpcMessage.Request(JsonRpcId.Int(id), method, JsonRpcParams.ByName(params)).encode());
 		return id;
 	}
 	def request(method: string, p: (int, int)) -> int {
-		return requestIn(method, uri(), p, JsonValue.Null);
-	}
-	// The response to {id}, or null if none has arrived.
-	def reply(id: int) -> HashMap<string, JsonValue> {
-		for (i < replies.length) {
-			if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
-		}
-		return null;
-	}
-	// The result of the response to {id}, which must have arrived.
-	def result(t: Tester, id: int) -> JsonValue {
-		var r = reply(id);
-		t.assert(r != null, "the request was answered");
-		if (r == null) return JsonValue.Null;
-		t.assert(r.has("result"), "the request succeeded");
-		return r["result"];
+		return requestIn(method, uri(MAIN), p, JsonValue.Null);
 	}
 	// Requests and returns the signature help at {p}, which must be
 	// answered at once.
@@ -191,7 +103,7 @@ class SignatureHelpTestSession {
 		return result(t, id);
 	}
 	def context() -> ProjectContext {
-		return server.projects.forDocument(uri()).active;
+		return server.projects.forDocument(uri(MAIN)).active;
 	}
 }
 // The LSP position, in UTF-16, of byte {skip} past the first {needle} in {text}.
@@ -247,7 +159,7 @@ def expectNull(t: Tester, s: SignatureHelpTestSession, needle: string, skip: int
 }
 def session(t: Tester) -> SignatureHelpTestSession {
 	var s = SignatureHelpTestSession.new(t, JsonValue.Null);
-	s.open(1, SOURCE);
+	s.open(MAIN, 1, SOURCE);
 	s.settle();
 	return s;
 }
@@ -305,7 +217,7 @@ def test_comments_between_arguments(t: Tester) {
 def test_trailing_comma(t: Tester) {
 	var s = SignatureHelpTestSession.new(t, JsonValue.Null);
 	var text = Strings.format2("%s%s", SOURCE, TRAILING);
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	var one = "M.add(1,);";
 	expectIn(t, s, text, one, 7, strings(ADD, ADD_PARAMS, 0));		// before the trailing comma
@@ -356,7 +268,7 @@ def test_zero_arguments(t: Tester) {
 	// semantic error, which still has a signature.
 	s = SignatureHelpTestSession.new(t, JsonValue.Null);
 	var text = Strings.format2("%s%s", SOURCE, ERRORS);
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	expectIn(t, s, text, "M.add();", 6, strings(ADD, ADD_PARAMS, 0));
 	s.server.close();
@@ -395,7 +307,7 @@ def test_signature_kinds(t: Tester) {
 def test_semantic_errors(t: Tester) {
 	var s = SignatureHelpTestSession.new(t, JsonValue.Null);
 	var text = Strings.format2("%s%s", SOURCE, ERRORS);
-	s.open(1, text);
+	s.open(MAIN, 1, text);
 	s.settle();
 	expectIn(t, s, text, "M.add(1, 2, 3)", 13, strings(ADD, ADD_PARAMS, 2));
 	expectNullIn(t, s, text, "missing(1,", 9, "an unresolved callee");
@@ -424,7 +336,7 @@ def test_cut_label(t: Tester) {
 	s.server.close();
 	// With label offsets, the held parameters' offsets precede the ellipsis.
 	s = SignatureHelpTestSession.new(t, JsonValue.Bool(true));
-	s.open(1, SOURCE);
+	s.open(MAIN, 1, SOURCE);
 	s.settle();
 	var offsets = Array<string>.new(6);
 	for (i < offsets.length) offsets[i] = Strings.format2("[%d,%d]", 9 + 37 * i, 9 + 37 * i + 35);
@@ -437,7 +349,7 @@ def test_label_offsets(t: Tester) {
 	var caps = [JsonValue.Bool(true), JsonValue.Bool(false), JsonValue.Int(1), JsonValue.Null];
 	for (i < caps.length) {
 		var s = SignatureHelpTestSession.new(t, caps[i]);
-		s.open(1, SOURCE);
+		s.open(MAIN, 1, SOURCE);
 		s.settle();
 		var offsets = i == 0;
 		expectIn(t, s, SOURCE, "add(10, 20)", 8, if(offsets,
@@ -519,7 +431,7 @@ def test_stale_waits_for_analysis(t: Tester) {
 	var generation = s.context().snapshot.generation;
 	// An unsaved edit adds a line, so the position is now in another call.
 	// The change waits for the debounce interval, which the requests skip.
-	s.change(2, Strings.format1("\n%s", SOURCE));
+	s.change(MAIN, 2, Strings.format1("\n%s", SOURCE));
 	t.assertz(false, s.supervisor.busy());
 	var p = at(SOURCE, "add(10, 20)", 8);
 	var help = s.request("textDocument/signatureHelp", (p.0 + 1, p.1));
@@ -540,7 +452,7 @@ def test_stale_without_analysis(t: Tester) {
 	expectAt(t, s, "add(10, 20)", 8, ADD, ADD_PARAMS, 1);
 	// An edit that schedules no analysis leaves the snapshot stale: the reply
 	// is null at once, never from the old snapshot at the new text's offsets.
-	t.assert(s.store.change(s.uri(), 2, Strings.format1("%s\n", SOURCE)) == null, "edit");
+	t.assert(s.store.change(s.uri(MAIN), 2, Strings.format1("%s\n", SOURCE)) == null, "edit");
 	t.assertz(false, s.server.analyzing());
 	expectNull(t, s, "add(10, 20)", 8, "a stale snapshot");
 	t.assertz(false, s.server.analyzing());
@@ -555,13 +467,13 @@ def test_stale_without_analysis(t: Tester) {
 def test_parse_failure(t: Tester) {
 	var s = session(t);
 	var broken = Strings.format1("%s\ncomponent Broken { def f() { M.add(1, } }\n", SOURCE);
-	s.change(2, broken);
+	s.change(MAIN, 2, broken);
 	var id = s.request("textDocument/signatureHelp", at(broken, "M.add(1, }", 9));
 	t.assert(s.reply(id) == null, "the reply waits");
 	s.settle();
 	t.assert_string(strings(ADD, ADD_PARAMS, 1), render(s.result(t, id)));
 	expectNullIn(t, s, broken, "add(10, 20)", 8, "nor any other call while it fails to parse");
-	s.change(3, SOURCE);
+	s.change(MAIN, 3, SOURCE);
 	id = s.request("textDocument/signatureHelp", at(SOURCE, "add(10, 20)", 8));
 	t.assert(s.reply(id) == null, "the reply waits");
 	s.settle();
@@ -583,7 +495,7 @@ def incompleteCall(callee: string) -> string {
 // only the request's own analysis runs, and returns its rendered reply. That
 // analysis replaces neither the project's snapshot nor the supervisor's.
 def incompleteHelp(t: Tester, s: SignatureHelpTestSession, version: int, text: string, callee: string) -> string {
-	s.change(version, text);
+	s.change(MAIN, version, text);
 	s.settle();
 	var ctx = s.context(), snapshot = ctx.snapshot, latest = s.supervisor.snapshot;
 	var analyses = s.server.signatureHelp.analyses;
@@ -598,7 +510,7 @@ def incompleteHelp(t: Tester, s: SignatureHelpTestSession, version: int, text: s
 // Whether the parseable text cached for Decl.v3 is {text}, or none if {text}
 // is null.
 def declCached(s: SignatureHelpTestSession, text: string) -> bool {
-	var cached = s.server.projects.parseableText.get(s.context(), s.fileUri("Decl.v3"));
+	var cached = s.server.projects.parseableText.get(s.context(), s.uri("Decl.v3"));
 	if (text == null || cached == null) return text == cached;
 	return Strings.equal(text, cached);
 }
@@ -611,7 +523,7 @@ def declCached(s: SignatureHelpTestSession, text: string) -> bool {
 // text stands in for it, and stays cached as it was.
 def test_broken_sibling(t: Tester) {
 	var s = session(t);
-	s.openUri(s.fileUri("Decl.v3"), 1, DECL_BROKEN_BODY);
+	s.open("Decl.v3", 1, DECL_BROKEN_BODY);
 	s.settle();
 	t.assert(declCached(s, DECL), "warm: Decl.v3's parseable text is cached");
 	t.assert_string(strings(ADD, ADD_PARAMS, 1), incompleteHelp(t, s, 2, incompleteCall("M.add"), "M.add"));
@@ -625,10 +537,10 @@ def test_broken_sibling(t: Tester) {
 def test_broken_sibling_cold(t: Tester) {
 	var s = SignatureHelpTestSession.new(t, JsonValue.Null);
 	s.write(t, "Decl.v3", DECL_BROKEN_BODY);
-	s.open(1, SOURCE);
+	s.open(MAIN, 1, SOURCE);
 	s.settle();
 	t.assert_string("null", incompleteHelp(t, s, 2, incompleteCall("Decl.pick"), "Decl.pick"));
-	s.openUri(s.fileUri("Decl.v3"), 1, DECL_BROKEN_BODY);
+	s.open("Decl.v3", 1, DECL_BROKEN_BODY);
 	s.settle();
 	t.assert(declCached(s, null), "cold: no parseable text of Decl.v3");
 	t.assert_string(strings(PICK, PICK_PARAMS, 1), incompleteHelp(t, s, 3, incompleteCall("Decl.pick"), "Decl.pick"));
@@ -644,26 +556,26 @@ def test_broken_sibling_cold(t: Tester) {
 // analysis, beside a Decl.v3 that is recovered.
 def test_broken_sibling_refused(t: Tester) {
 	var s = session(t);
-	var decl = s.fileUri("Decl.v3"), version = 1, sig = 1;
-	s.openUri(decl, version, DECL);
+	var version = 1, sig = 1;
+	s.open("Decl.v3", version, DECL);
 	for (text in ["component Decl {\n\tdef pick(x: int, y: int -> int { return x; }\n}\n",
 			"component Decl {\n\tvar field = ;\n\tdef pick(x: int, y: int) -> int { return x; }\n}\n",
 			"component Decl {\n\tdef pick(x: int, y: int) -> int { var s = \"open; return x; }\n}\n",
 			"component Decl {\n\tdef pick(x: int, y: int) -> int { /* open return x; }\n}\n",
 			"component Decl {\n\tdef pick(x: int, y: int) -> int { if (true) { if (true) { return x;\n}\n"]) {
-		s.changeIn(decl, ++version, DECL);
+		s.change("Decl.v3", ++version, DECL);
 		s.settle();
-		s.changeIn(decl, ++version, text);
+		s.change("Decl.v3", ++version, text);
 		s.settle();
 		t.assert(declCached(s, DECL), "warm");
 		t.assert_string("null", incompleteHelp(t, s, ++sig, incompleteCall("M.add"), "M.add"));
 		s.server.projects.parseableText.removeContext(s.context());
 		t.assert_string("null", incompleteHelp(t, s, ++sig, incompleteCall("Decl.pick"), "Decl.pick"));
 	}
-	s.changeIn(decl, ++version, DECL_BROKEN_BODY);
+	s.change("Decl.v3", ++version, DECL_BROKEN_BODY);
 	s.settle();
 	var text = Strings.format1("%sdef broken( {\n", incompleteCall("M.add"));
-	s.change(++sig, text);
+	s.change(MAIN, ++sig, text);
 	var analyses = s.server.signatureHelp.analyses;
 	t.assert(s.help(t, at(text, "M.add(1, }", 9)) == JsonValue.Null, "null at once");
 	t.asserti(analyses, s.server.signatureHelp.analyses);
@@ -676,15 +588,14 @@ def DECL_RENAMED_BROKEN = "component Decl {\n\tdef pick(first: int, y: int) -> i
 // and kept.
 def test_broken_sibling_edited_while_running(t: Tester) {
 	var s = session(t);
-	var decl = s.fileUri("Decl.v3");
-	s.openUri(decl, 1, DECL_BROKEN_BODY);
+	s.open("Decl.v3", 1, DECL_BROKEN_BODY);
 	var text = incompleteCall("Decl.pick"), p = at(text, "Decl.pick(1, }", 13);
-	s.change(2, text);
+	s.change(MAIN, 2, text);
 	s.settle();
 	var analyses = s.server.signatureHelp.analyses;
 	var id = s.request("textDocument/signatureHelp", p);
 	t.assert(s.reply(id) == null, "the request runs");
-	s.changeIn(decl, 2, DECL_RENAMED_BROKEN);
+	s.change("Decl.v3", 2, DECL_RENAMED_BROKEN);
 	s.settle();
 	var renamed = strings("def pick(first: int, y: int) -> int", ["first: int", "y: int"], 1);
 	t.assert_string(renamed, render(s.result(t, id)));
@@ -702,9 +613,9 @@ def SIG_CONFIG_OPTIONS = "{\"version\":1,\"projects\":[{\"name\":\"g\",\"sources
 // the project as it now is.
 def test_broken_sibling_options_while_running(t: Tester) {
 	var s = session(t);
-	s.openUri(s.fileUri("Decl.v3"), 1, DECL_BROKEN_BODY);
+	s.open("Decl.v3", 1, DECL_BROKEN_BODY);
 	var text = incompleteCall("Decl.pick"), p = at(text, "Decl.pick(1, }", 13);
-	s.change(2, text);
+	s.change(MAIN, 2, text);
 	s.settle();
 	var previous = s.context();
 	var id = s.request("textDocument/signatureHelp", p);
@@ -728,7 +639,7 @@ def test_broken_sibling_options_while_running(t: Tester) {
 // whatever its method.
 def test_shared_waiting_bound(t: Tester) {
 	var s = session(t);
-	s.change(2, Strings.format1("%s\n", SOURCE));
+	s.change(MAIN, 2, Strings.format1("%s\n", SOURCE));
 	var max = LspSnapshotRequests.new(null, null, null).MAX_WAITING;
 	var p = at(SOURCE, "add(10, 20)", 8), ids = Array<int>.new(max + 2);
 	for (i < ids.length) {
@@ -773,7 +684,7 @@ def test_context_ignored(t: Tester) {
 	var p = at(SOURCE, "add(10, 20)", 7), expected = strings(ADD, ADD_PARAMS, 1);
 	var contexts = [JsonValue.JObject(context), JsonValue.Int(1), JsonValue.String(",")];
 	for (c in contexts) {
-		var id = s.requestIn("textDocument/signatureHelp", s.uri(), p, c);
+		var id = s.requestIn("textDocument/signatureHelp", s.uri(MAIN), p, c);
 		t.assert_string(expected, render(s.result(t, id)));
 	}
 	s.server.close();

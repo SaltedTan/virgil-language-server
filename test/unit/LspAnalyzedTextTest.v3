@@ -17,24 +17,16 @@ def A = "component A { def a() -> int { return B.b(); } }\n";
 def B = "component B { def b() -> int { return missing; } }\n";
 def C = "def c = 1;\n";
 
-class AnalyzedTextSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def store = server.documents;
-	def base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "project-fixtures/analyzed-text");
+class AnalyzedTextSession extends LspTestSession {
 	def infos = Vector<string>.new();
 	def published = Vector<int>.new();
 	var reply: Array<byte>;
-	new(t: Tester) {
+	new(t: Tester) super(ProjectTestFiles.fixture("analyzed-text")) {
 		write(t, "A.v3", A);
 		write(t, "B.v3", B);
 		write(t, "C.v3", C);
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
 		server.infoAnalysis = info;
-		var params = Strings.newMap<JsonValue>();
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+		initialize(receive, JsonValue.Null);
 	}
 	def receive(bytes: Array<byte>) {
 		var parsed = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
@@ -45,48 +37,6 @@ class AnalyzedTextSession {
 		}
 	}
 	def info(msg: string) { infos.put(msg); }
-	def path(name: string) -> string { return ProjectFiles.join(base, name); }
-	def uri(name: string) -> string { return ProjectFiles.uri(path(name)); }
-	def write(t: Tester, name: string, text: string) {
-		var fd = System.fileOpen(path(name), false);
-		t.assert(fd >= 0, "fixture source written");
-		if (fd < 0) return;
-		System.fileWriteK(fd, text, 0, text.length);
-		System.fileClose(fd);
-	}
-	def remove(t: Tester, name: string) {
-		var pid = HostOs.spawn(["/bin/rm\x00", "-f\x00", Arrays.concat(path(name), "\x00")], [0, 1, 2]);
-		t.assert(pid > 0, "fixture removal started");
-		if (pid <= 0) return;
-		var status = Array<int>.new(1);
-		t.asserti(pid, HostOs.wait(pid, status));
-		t.asserti(0, status[0]);
-	}
-	def open(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		params["textDocument"] = JsonValue.JObject(doc);
-		server.handle(JsonRpcMessage.Notification("textDocument/didOpen", JsonRpcParams.ByName(params)).encode());
-	}
-	def reportChanged(name: string) {
-		var change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		change["uri"] = JsonValue.String(uri(name));
-		change["type"] = JsonValue.Int(2);
-		params["changes"] = JsonValue.JArray([JsonValue.JObject(change)]);
-		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
-	}
 	// Runs the development request for the project and returns its context's
 	// retained snapshot.
 	def analyze(t: Tester) -> AnalysisSnapshot {

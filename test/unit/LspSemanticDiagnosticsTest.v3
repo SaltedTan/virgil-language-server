@@ -80,68 +80,29 @@ def X = [
 	T("LspSemanticDiagnostics:partial_idle_workspace_symbols", test_partial_idle_workspace_symbols),
 	()
 ];
-class SemanticTestSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def base = ProjectTestFiles.repository("test/fixtures/projects/two-file");
-	def main = System.fileLoad(ProjectFiles.join(base, "main.v3"));
-	def shapes = System.fileLoad(ProjectFiles.join(base, "shapes.v3"));
+class SemanticTestSession extends LspTestSession {
+	var main: string;
+	var shapes: string;
 	def messages = Vector<HashMap<string, JsonValue>>.new();
 	def warnings = Vector<string>.new();
-	new() {
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
+	new() super(ProjectTestFiles.repository("test/fixtures/projects/two-file")) {
+		main = System.fileLoad(path("main.v3"));
+		shapes = System.fileLoad(path("shapes.v3"));
 		server.warnProject = warn;
-		var params = Strings.newMap<JsonValue>();
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+		initialize(receive, JsonValue.Null);
 	}
 	def receive(bytes: Array<byte>) {
 		messages.put(JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v);
 	}
 	def warn(msg: string) { warnings.put(msg); }
-	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
-	def open(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
-	}
 	def versionOnly(name: string, version: int) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		notify("textDocument/didChange", doc, []);
+		LspTestMessages.change(server, uri(name), version, []);
 	}
 	// Reports files changed on disk, as the client's watcher does.
 	def watched(changes: Array<JsonValue>) {
 		var params = Strings.newMap<JsonValue>();
 		params["changes"] = JsonValue.JArray(changes);
 		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
 	}
 	// Removes and returns the messages received so far.
 	def take() -> Array<HashMap<string, JsonValue>> {
@@ -608,55 +569,20 @@ def test_closed_shared_owner(t: Tester) {
 	t.assert(owner.snapshot != null, "the selected owner was analyzed");
 	server.close();
 }
-class OwnershipTestSession(fixture: string) {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", fixture));
+class OwnershipTestSession extends LspTestSession {
 	def messages = Vector<HashMap<string, JsonValue>>.new();
-	new() {
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
-		var initialize = Strings.newMap<JsonValue>();
-		initialize["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(initialize)).encode());
+	new(fixture: string) super(ProjectTestFiles.fixture(fixture)) {
+		initialize(receive, JsonValue.Null);
 	}
 	def receive(bytes: Array<byte>) {
 		messages.put(JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v);
 	}
-	def uri(name: string) -> string { return ProjectFiles.uri(ProjectFiles.join(base, name)); }
 	def open(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["languageId"] = JsonValue.String(if(Strings.endsWith(name, ".json"), "json", "virgil"));
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
+		var language = if(Strings.endsWith(name, ".json"), "json", "virgil");
+		LspTestMessages.open(server, uri(name), language, version, text);
 	}
 	def closeDocument(name: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		notify("textDocument/didClose", doc, null);
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
-	}
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
+		LspTestMessages.notifyDocument(server, "textDocument/didClose", uri(name));
 	}
 	def expectOwner(t: Tester, name: string) {
 		var received = Array<HashMap<string, JsonValue>>.new(messages.length);

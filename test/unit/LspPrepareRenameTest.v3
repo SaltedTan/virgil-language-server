@@ -123,147 +123,40 @@ def stringAt(v: JsonValue, key: string) -> string {
 	var m = member(v, key);
 	return if(JsonValue.String.?(m), JsonValue.String.!(m).v, "<none>");
 }
-def writeFixture(t: Tester, base: string, name: string, text: string) {
-	var fd = System.fileOpen(ProjectFiles.join(base, name), false);
-	t.assert(fd >= 0, "fixture file written");
-	if (fd < 0) return;
-	System.fileWriteK(fd, text, 0, text.length);
-	System.fileClose(fd);
-}
-def fixtureDirectory(fixture: string) -> string {
-	return ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", fixture));
-}
 // Removes {name} from the {fixture} project-fixtures directory, before a
 // session loads it or after a test that created it.
 def removeFixture(t: Tester, fixture: string, name: string) {
-	removeFile(t, fixtureDirectory(fixture), name);
+	ProjectTestFiles.remove(t, ProjectFiles.join(ProjectTestFiles.fixture(fixture), name));
 }
-def removeFile(t: Tester, base: string, name: string) {
-	var path = ProjectFiles.join(base, name);
-	var pid = HostOs.spawn(["/bin/rm\x00", "-f\x00", Arrays.concat(path, "\x00")], [0, 1, 2]);
-	t.assert(pid > 0, "fixture removal started");
-	if (pid <= 0) return;
-	var status = Array<int>.new(1);
-	t.asserti(pid, HostOs.wait(pid, status));
-	t.asserti(0, status[0]);
-}
-class PrepareRenameTestSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def store = server.documents;
-	var base: string;
-	// The responses received, in order.
-	def replies = Vector<HashMap<string, JsonValue>>.new();
-	var nextId = 100;
-	// What handle() returned for the last request; replies use the sink.
-	var handled: Array<byte>;
+class PrepareRenameTestSession extends LspRequestSession {
 	// The initialize response, which handle() returns rather than the sink.
 	var initializeReply: Array<byte>;
-	new(fixture: string, sources: Array<(string, string)>, t: Tester) {
-		base = fixtureDirectory(fixture);
+	new(fixture: string, sources: Array<(string, string)>, t: Tester) super(fixture) {
 		for (source in sources) write(t, source.0, source.1);
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
-		var params = Strings.newMap<JsonValue>(), rename = Strings.newMap<JsonValue>();
+		var rename = Strings.newMap<JsonValue>();
 		var textDocument = Strings.newMap<JsonValue>(), capabilities = Strings.newMap<JsonValue>();
 		rename["prepareSupport"] = JsonValue.Bool(true);
 		textDocument["rename"] = JsonValue.JObject(rename);
 		capabilities["textDocument"] = JsonValue.JObject(textDocument);
-		params["capabilities"] = JsonValue.JObject(capabilities);
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-		initializeReply = server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+		initializeReply = initialize(receive, JsonValue.JObject(capabilities));
 	}
-	def receive(bytes: Array<byte>) {
-		var parsed = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
-		if (parsed.has("id")) replies.put(parsed);
-	}
-	def path(name: string) -> string { return ProjectFiles.join(base, name); }
-	def uri(name: string) -> string { return ProjectFiles.uri(path(name)); }
-	def write(t: Tester, name: string, text: string) {
-		writeFixture(t, base, name, text);
-	}
-	// Removes {name} from disk, for a later reportRemoved.
-	def remove(t: Tester, name: string) {
-		removeFile(t, base, name);
-	}
-	// Reports {name} changed, created, or deleted on disk, without writing or
-	// removing its bytes here. FileChangeType values: 1 created, 2 changed,
-	// 3 deleted.
-	def reportChanged(name: string) {
-		report(name, 2);
-	}
+	// Simulate the watcher's report after the file is created or removed.
 	def reportCreated(name: string) {
-		report(name, 1);
+		LspTestMessages.watched(server, uri(name), 1);
 	}
 	def reportRemoved(name: string) {
-		report(name, 3);
-	}
-	private def report(name: string, kind: int) {
-		var change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		change["uri"] = JsonValue.String(uri(name));
-		change["type"] = JsonValue.Int(kind);
-		params["changes"] = JsonValue.JArray([JsonValue.JObject(change)]);
-		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
-	}
-	def open(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
+		LspTestMessages.watched(server, uri(name), 3);
 	}
 	private def payload(name: string, line: int, character: int) -> Array<byte> {
-		var doc = Strings.newMap<JsonValue>(), position = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		position["line"] = JsonValue.Int(line);
-		position["character"] = JsonValue.Int(character);
-		params["textDocument"] = JsonValue.JObject(doc);
-		params["position"] = JsonValue.JObject(position);
+		var params = positionParams(name, line, character);
 		var id = nextId++;
-		return JsonRpcMessage.Request(JsonRpcId.Int(id), "textDocument/prepareRename", JsonRpcParams.ByName(params)).encode();
+		return JsonRpcMessage.Request(JsonRpcId.Int(id), "textDocument/prepareRename", params).encode();
 	}
 	// Sends a prepareRename request and returns its id.
 	def request(name: string, line: int, character: int) -> int {
 		var id = nextId;
 		handled = server.handle(payload(name, line, character));
 		return id;
-	}
-	// The response to {id}, or null if none has arrived.
-	def reply(id: int) -> HashMap<string, JsonValue> {
-		for (i < replies.length) {
-			if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
-		}
-		return null;
-	}
-	def result(t: Tester, id: int) -> JsonValue {
-		var r = reply(id);
-		t.assert(r != null, "the request was answered");
-		if (r == null) return JsonValue.Null;
-		t.assert(r.has("result"), "the request succeeded");
-		return r["result"];
 	}
 	// Sends a prepareRename request and returns its id once it is answered.
 	// Preparing a rename reads every file, so against a current partial
@@ -733,7 +626,7 @@ def ownershipPaths(directory: string, count: int) -> Array<string> {
 // ordinary patterns each, whose Virgil dependency pattern every path is
 // matched against.
 def test_ownership_budget_ordinary(t: Tester) {
-	var base = ProjectFiles.join(fixtureDirectory("rename-ownership"), "ordinary"), root = ProjectFiles.join(base, "virgil");
+	var base = ProjectFiles.join(ProjectTestFiles.fixture("rename-ownership"), "ordinary"), root = ProjectFiles.join(base, "virgil");
 	var configs = Array<string>.new(128);
 	configs[0] = ProjectFiles.join(root, "aeneas/.virgil-lsp.json");
 	for (i < 127) configs[i + 1] = ProjectFiles.join(base, Strings.format1("others/c%d/.virgil-lsp.json", i));
@@ -748,7 +641,7 @@ def test_ownership_budget_ordinary(t: Tester) {
 // program can hold: every path is matched against every pattern, which
 // exhausts the budget. A few of the paths fit.
 def test_ownership_budget_exhausted(t: Tester) {
-	var base = ProjectFiles.join(fixtureDirectory("rename-ownership"), "pathological");
+	var base = ProjectFiles.join(ProjectTestFiles.fixture("rename-ownership"), "pathological");
 	var w = ownershipWorkspace(t, [ProjectFiles.join(base, "active/.virgil-lsp.json"), ProjectFiles.join(base, ".virgil-lsp.json")], null);
 	t.asserti(2, w.0.loadedContexts().length);
 	var directory = ProjectFiles.join(base, "active"), m = ProjectGlobMatcher.new(w.0.MAX_OWNERSHIP_STEPS);
@@ -776,7 +669,7 @@ def blocks(count: int, index: int) -> string {
 // proportional to the paths and patterns, and still finds the program that
 // selects a path.
 def test_ownership_colliding_paths(t: Tester) {
-	var base = ProjectFiles.join(fixtureDirectory("rename-ownership"), "colliding"), d = Array<byte>.new(200);
+	var base = ProjectFiles.join(ProjectTestFiles.fixture("rename-ownership"), "colliding"), d = Array<byte>.new(200);
 	for (i < d.length) d[i] = 'd';
 	for (i < 3) base = ProjectFiles.join(base, d);
 	var w = ownershipWorkspace(t, [ProjectFiles.join(base, "active/.virgil-lsp.json"), ProjectFiles.join(base, ".virgil-lsp.json")], null);

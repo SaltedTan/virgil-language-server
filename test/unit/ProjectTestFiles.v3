@@ -2,6 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 component ProjectTestFiles {
+	def fixture(name: string) -> string {
+		return ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", name));
+	}
+	def write(t: Tester, path: string, text: string) {
+		var fd = System.fileOpen(path, false);
+		t.assert(fd >= 0, "fixture file written");
+		if (fd < 0) return;
+		System.fileWriteK(fd, text, 0, text.length);
+		System.fileClose(fd);
+	}
+	def remove(t: Tester, path: string) {
+		var pid = HostOs.spawn(["/bin/rm\x00", "-f\x00", Arrays.concat(path, "\x00")], [0, 1, 2]);
+		t.assert(pid > 0, "fixture removal started");
+		if (pid <= 0) return;
+		var status = Array<int>.new(1);
+		t.asserti(pid, HostOs.wait(pid, status));
+		t.asserti(0, status[0]);
+	}
 	def repository(relative: string) -> string {
 		var build = ProjectFiles.parent(HostOs.executablePath());
 		var root = System.fileLoad(ProjectFiles.join(build, "project-fixtures/repository-root"));
