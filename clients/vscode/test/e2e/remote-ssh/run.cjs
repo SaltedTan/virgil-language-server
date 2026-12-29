@@ -1676,7 +1676,8 @@ async function collectLogs(run) {
       // so what it sent is kept, and the failure recorded. GNU tar exits with
       // 1 when creating an archive only if a file changed while it read it:
       // the VS Code Server still runs and logs, and the archive is whole.
-      const archive = await run.remote(`cd ${sh(run.target.root)} && files=$(ls -d results `
+      // A failed cd must stop collection without returning tar's status 1.
+      const archive = await run.remote(`cd ${sh(run.target.root)} || exit 2; files=$(ls -d results `
         + 'server/.vscode-server/data/logs server/.vscode-server/.*.log 2>/dev/null); [ -z "$files" ] || tar -c -f - $files',
       { allowFailure: true, signal });
       if (archive.code === 1) {
@@ -2041,5 +2042,5 @@ if (require.main === module) {
 
 module.exports = {
   REMOTE_PROCESSES, Run, SERVER_EXIT_MS, downloadVSCode, runGroup, serverFiles, readVSIX, readZipEntry, locateExtension, settle, stopHost,
-  options, launch, main, publishLogs, sha256, treeSha256, zipEntries,
+  options, launch, main, collectLogs, publishLogs, sha256, treeSha256, zipEntries,
 };
