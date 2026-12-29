@@ -22,6 +22,7 @@ def X = [
 	T("LspSemanticDiagnostics:stale_version_only_reanalyzes", ResultReuse.off(_, test_stale_version_only_reanalyzes)),
 	T("LspSemanticDiagnostics:source_membership_version_only", test_source_membership_version_only),
 	T("LspSemanticDiagnostics:source_membership_running", test_source_membership_running),
+	T("LspSemanticDiagnostics:watched_membership_reparses", test_watched_membership_reparses),
 	T("LspSemanticDiagnostics:ownership_version_only", test_ownership_version_only),
 	T("LspSemanticDiagnostics:shutdown_stops_scheduling", test_shutdown_stops_scheduling),
 	T("LspSemanticDiagnostics:disk_change_discards_result", test_disk_change_discards_result),
@@ -400,6 +401,34 @@ def test_shutdown_stops_scheduling(t: Tester) {
 	s.take();
 	s.server.onPoll();
 	t.asserti(0, s.take().length);
+	s.server.close();
+}
+def test_watched_membership_reparses(t: Tester) {
+	var s = OwnershipTestSession.new("ownership-project-transfer");
+	var text = "class Kind describes Shape { }\nclass Shape descriptor Kind { }\n";
+	var uri = s.uri("New.v3"), main = s.uri("main.v3");
+	s.remove(t, "New.v3");
+	s.open(".virgil-lsp.json", 1, "{\"version\":2,\"projects\":[{\"name\":\"p\",\"sources\":[\"*.v3\"],\"compilerArgs\":[\"-lang:descriptors\"]}]}");
+	s.open("main.v3", 1, System.fileLoad(s.path("main.v3")));
+	s.open("New.v3", 1, text);
+	s.settle();
+	var initial = published(s.messages.extract(), uri);
+	t.assert(initial != null && initial.length > 0, "descriptors need the project's language option");
+	// Only the disk file comes and goes. Both buffers stay open and unchanged.
+	s.write(t, "New.v3", text);
+	LspTestMessages.watched(s.server, uri, 1);
+	var joined = s.messages.extract(), clean = published(joined, uri);
+	t.assert(clean != null && clean.length == 0, "joining the project clears the syntax error");
+	t.assert(published(joined, main) == null, "the sibling's options did not change");
+	s.server.rename.scheduler.advance(s.server.rename.scheduler.DEBOUNCE_MS);
+	s.settle();
+	t.assert(published(s.messages.extract(), uri) == null, "analysis leaves the clean publication in place");
+	s.remove(t, "New.v3");
+	LspTestMessages.watched(s.server, uri, 3);
+	var left = s.messages.extract(), errors = published(left, uri);
+	t.assert(errors != null && errors.length > 0, "leaving the project restores the syntax error");
+	if (initial != null && errors != null) t.assert_string(rendered(JsonValue.JArray(initial)), rendered(JsonValue.JArray(errors)));
+	t.assert(published(left, main) == null, "the sibling still uses the project options");
 	s.server.close();
 }
 def test_source_membership_version_only(t: Tester) {
