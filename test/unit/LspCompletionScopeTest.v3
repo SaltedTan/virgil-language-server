@@ -69,6 +69,7 @@ def X = [
 	T("LspCompletionScope:broken_sibling_admission", test_broken_sibling_admission),
 	T("LspCompletionScope:broken_sibling_over_budget", test_broken_sibling_over_budget),
 	T("LspCompletionMembers:as_typed", test_members_as_typed),
+	T("LspCompletionMembers:patterns_and_exports", test_members_patterns_and_exports),
 	T("LspCompletionMembers:items", test_members_items),
 	T("LspCompletionMembers:insert_replace", test_members_insert_replace),
 	T("LspCompletionMembers:repairs", test_members_repairs),
@@ -1677,6 +1678,18 @@ def test_members_as_typed(t: Tester) {
 	t.assert_string("count paint | 0", complete(t, s, inScale("\t\tvar n = Registry.$count;")));
 	t.assert_string("count name tag GREEN RED set | 0", complete(t, s, inScale("\t\tvar c = Color.$RED;")));
 	t.assert_string("name tag End Word | 0", complete(t, s, inScale("\t\tvar w = Token.$End;")));
+	s.server.close();
+}
+// Qualified match constants and export expressions have receivers even
+// though they are outside the statements the scope walk normally visits.
+def test_members_patterns_and_exports(t: Tester) {
+	var s = session(t);
+	var k = "component K { def AA = 1; def AB = 2; }\n";
+	t.assert_string("AA AB | 0", complete(t, s, Arrays.concat(k, "def f(x: int) { match (x) { 0 => ; K.AA, K.$AB => ; } else ; }")));
+	t.assert_string("AA AB | 0", complete(t, s, Arrays.concat(k, "def f(x: int) { match (x) { K.$ => ; } else ; }")));
+	var api = "component Api { def go() { } }\n";
+	t.assert_string("go | 0", complete(t, s, Arrays.concat(api, "export run = Api.$go;")));
+	t.assert_string("go | 0", complete(t, s, Arrays.concat(api, "export \"run\" = Api.$;")));
 	s.server.close();
 }
 // Each member's kind is its symbol kind's, its detail its signature, and its

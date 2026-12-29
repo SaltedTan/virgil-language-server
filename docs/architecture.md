@@ -1831,7 +1831,7 @@ After `.`, completion offers the members of the receiver's type alone: no keywor
 
 The lookup collects declarations, types, and builtin detail templates without rendering them. After sorting and applying the 1,000-candidate cap and its prefix filter, it creates declarations and renders details only for the retained candidates, including implicit members, enum-set cases, tuple elements, builtins, and System calls. `AnalysisMembers:deferred_details` checks signature and type-render counts for capped and prefix-filtered queries.
 
-**Receiver.** `AnalysisScopeFinder.findMembers` locates the receiver in the verified tree, not in the text. It walks to the member and the statements that hold the offset, with the same extents as a scope query. It stops at the member expression (`VarExpr`) whose `.` (`VarExpr.dot`) comes before the offset and whose name begins at or after it. So the receiver can be any expression, as in these examples:
+**Receiver.** `AnalysisScopeFinder.findMembers` locates the receiver in the verified tree, not in the text. It walks to the member and the statements that hold the offset, with the same extents as a scope query. Before a match arm's arrow it also visits the pattern expressions, as in `K.AA, K.AB =>`, without binding the arm's variables. Outside a member it checks the expressions of dotted exports such as `export run = Api.go;`. Both use the usual member lookup after a dot. Unqualified pattern heads keep the [pattern rules](#names). It stops at the member expression (`VarExpr`) whose `.` (`VarExpr.dot`) comes before the offset and whose name begins at or after it. So the receiver can be any expression, as in these examples:
 
 - a name or `this`;
 - a call, `f().`, or an index, `a[i].`;
