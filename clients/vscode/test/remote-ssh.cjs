@@ -44,7 +44,7 @@ function teardown(processes, started, { pidfd = false, proc = fakeProc(processes
   };
   const localhost = load('localhost.cjs', {
     'node:fs': proc,
-    '../processes.cjs': fakeProcesses(processes, { kill, pidfd, signals, deliver }),
+    '../processes.cjs': fakeProcesses(processes, { kill, pidfd, signals, deliver, proc }),
   }, { pid: 1, kill });
   const result = localhost.teardown({ work: '/work', sockets: '/sockets', marker: 'RUN=1', started, port: undefined });
   return result.then((value) => ({ result: value, signals }));
@@ -128,6 +128,63 @@ test('the teardown stops a running Xvfb last, with SIGTERM', async () => {
   ]);
   assert.deepEqual(signals, [[200, 'SIGSTOP'], [200, 'SIGKILL'], [100, 'SIGTERM']]);
   assert.equal(result.ok, true);
+});
+
+test('a failed Linux rescan still stops verified processes and Xvfb', async () => {
+  const processes = new Map([
+    [100, { start: '500', on: (name) => { if (name === 'SIGTERM') processes.delete(100); } }],
+    [199, { start: '590', exe: '/work/unreadable' }],
+    [200, { start: '600', exe: '/work/code' }],
+    [201, { start: '610', ppid: 200, on: () => processes.set(201, { start: '900' }) }],
+  ]);
+  const proc = fakeProc(processes);
+  let scans = 0;
+  const failing = {
+    ...proc,
+    readdirSync: (file) => {
+      if (file !== '/proc') return [];
+      if (++scans > 1) throw Object.assign(new Error('rescan EIO'), { code: 'EIO' });
+      return proc.readdirSync(file);
+    },
+    readFileSync: (file) => {
+      if (scans > 1 && file === '/proc/199/stat') throw new Error('identity unavailable');
+      return proc.readFileSync(file);
+    },
+  };
+  const { result, signals } = await teardown(processes, [
+    { name: 'Xvfb', child: child(100), identity: { pid: 100, start: '500' } },
+  ], { proc: failing });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /rescan EIO/);
+  assert.deepEqual(signals, [[199, 'SIGSTOP'], [200, 'SIGSTOP'], [201, 'SIGSTOP'], [200, 'SIGKILL'], [100, 'SIGTERM']]);
+  assert.deepEqual(Array.from(result.stopped, (p) => [p.pid, p.start]), [[199, '590'], [200, '600'], [201, '610'], [100, '500']]);
+  assert.deepEqual(Array.from(result.left, (p) => p.pid), [199]);
+  assert.deepEqual([...processes.keys()], [199, 201]);
+});
+
+test('a failed Mac rescan still stops frozen processes without signaling a replacement', async () => {
+  const processes = new Map([[200, 'darwin:100.000001'], [201, 'darwin:100.000002']]);
+  const signals = [];
+  const client = load('external.cjs', {
+    'node:child_process': { spawnSync: () => signals.length === 0
+      ? { status: 0, stdout: '200 1 /work/code\n201 200 helper\n' }
+      : { status: 1, stderr: 'rescan failed' } },
+    '../processes.cjs': fakeProcesses(new Map(), {
+      platform: 'darwin',
+      darwinInfo: (pids) => ({ status: 0, stdout: JSON.stringify(pids.map((pid) => ({
+        pid, ppid: pid === 200 ? 1 : 200, group: 200, state: 'S', start: processes.get(pid),
+      }))) }),
+      kill: (pid, name) => {
+        signals.push([pid, name]);
+        if (pid === 201) processes.set(pid, 'darwin:100.000003');
+      },
+    }),
+  }, { platform: 'darwin', pid: 99 });
+  const result = await client.teardown({ work: '/work', sockets: '/sockets' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /ps failed: rescan failed/);
+  assert.deepEqual(signals, [[200, 'SIGSTOP'], [201, 'SIGSTOP'], [200, 'SIGKILL']]);
+  assert.deepEqual(Array.from(result.stopped, (p) => p.pid), [200, 201]);
 });
 
 test('the teardown sends its signals through pidfds where they are available', async () => {

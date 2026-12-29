@@ -30,7 +30,7 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { processInfo, signalProcesses } = require('../processes.cjs');
+const { processInfo, stopRunProcesses } = require('../processes.cjs');
 const prefs = require('./prefs.cjs');
 
 const STOP_TIMEOUT_MS = 5000;
@@ -166,8 +166,6 @@ function runProcesses({ work, sockets }) {
   });
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function failed(result, message) {
   result.ok = false;
   result.error = result.error === undefined ? message : `${result.error}; ${message}`;
@@ -178,29 +176,8 @@ function failed(result, message) {
 // host's own teardown is host.cjs's.
 async function teardown({ work, sockets, app, preferences }) {
   const result = { ok: true, stopped: [], left: [], portClosed: null, side: 'client' };
-  const key = (p) => `${p.pid}@${p.start}`;
   try {
-    const frozen = new Map();
-    for (let round = 0; round < 25; round++) {
-      const fresh = runProcesses({ work, sockets }).filter((p) => !p.unidentified && !frozen.has(key(p)));
-      if (fresh.length === 0) break;
-      signalProcesses(fresh, 'SIGSTOP');
-      for (const p of fresh) frozen.set(key(p), p);
-    }
-    result.stopped = [...frozen.values()];
-    signalProcesses(result.stopped, 'SIGKILL');
-    const deadline = Date.now() + STOP_TIMEOUT_MS;
-    for (;;) {
-      const left = runProcesses({ work, sockets });
-      if (left.length === 0) break;
-      if (Date.now() > deadline) {
-        result.ok = false;
-        result.left = left;
-        break;
-      }
-      signalProcesses(left.filter((p) => !p.unidentified), 'SIGKILL');
-      await sleep(200);
-    }
+    await stopRunProcesses(() => runProcesses({ work, sockets }), result, STOP_TIMEOUT_MS);
   } catch (error) {
     failed(result, `could not list the run's processes: ${error.message}`);
   }

@@ -31,7 +31,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { isZombie, processFiles, runOwned, signalProcesses } = require('../processes.cjs');
+const { isZombie, processFiles, runOwned, signalProcesses, stopRunProcesses } = require('../processes.cjs');
 
 const ALIAS = 'virgil-remote-ssh-test';
 // The address that the SSH server listens on, unless listen gives another,
@@ -433,27 +433,13 @@ async function teardown({ work, sockets, marker, started, port, listen = HOST })
     }
   };
   try {
-    const frozen = new Map();
-    for (let round = 0; round < 25; round++) {
-      const fresh = (await list()).filter((p) => !frozen.has(key(p)));
-      if (fresh.length === 0) break;
-      signal(fresh, 'SIGSTOP');
-      for (const p of fresh) frozen.set(key(p), p);
-    }
-    result.stopped = [...frozen.values()];
-    signal(result.stopped, 'SIGKILL');
-    const deadline = Date.now() + STOP_TIMEOUT_MS;
-    for (;;) {
-      const left = await list();
-      if (left.length === 0) break;
-      if (Date.now() > deadline) {
-        result.ok = false;
-        result.left = left;
-        break;
-      }
-      signal(left, 'SIGKILL');
-      await sleep(200);
-    }
+    await stopRunProcesses(list, result, STOP_TIMEOUT_MS);
+  } catch (error) {
+    result.ok = false;
+    result.error = `could not list the run's processes: ${error.message}`;
+  }
+  // The display has its own recorded identity, even if listing failed.
+  try {
     if (xvfb !== undefined && same(xvfb)) {
       result.stopped.push({ ...xvfb, exe: 'Xvfb', command: 'Xvfb' });
       signal([xvfb], 'SIGTERM');
@@ -461,14 +447,16 @@ async function teardown({ work, sockets, marker, started, port, listen = HOST })
       while (same(xvfb) && Date.now() < limit) await sleep(100);
       signal([xvfb], 'SIGKILL');
     }
-    const left = runProcesses({ work, sockets, marker, started });
-    if (left.length > 0) {
-      result.ok = false;
-      result.left = left;
+    if (result.error === undefined) {
+      const left = runProcesses({ work, sockets, marker, started });
+      if (left.length > 0) {
+        result.ok = false;
+        result.left = left;
+      }
     }
   } catch (error) {
     result.ok = false;
-    result.error = `could not list the run's processes: ${error.message}`;
+    result.error ??= `could not list the run's processes: ${error.message}`;
   }
   if (port !== undefined) {
     result.portClosed = !(await portOpen(port, listen));
