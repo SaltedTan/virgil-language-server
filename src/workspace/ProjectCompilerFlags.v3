@@ -1,7 +1,7 @@
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 
-// The compiler flags a version 1 project file accepts: the pinned compiler's
+// The compiler flags a project file accepts: the pinned compiler's
 // language options, which change how Aeneas parses and verifies a program.
 // Other flags select compiler actions, targets, outputs, code generation, the
 // runtime, or initial field values, which analysis doesn't use.
@@ -24,7 +24,7 @@ component ProjectCompilerFlags {
 		}
 		var flag = Arrays.range(arg, 0, eq);
 		if (!Strings.startsWith(flag, PREFIX)) {
-			return Strings.format1("unsupported compiler flag '%s'; version 1 accepts only language options (-lang:)", flag);
+			return Strings.format1("unsupported compiler flag '%s' (compilerArgs accepts only -lang: options)", flag);
 		}
 		var option = Arrays.range(flag, PREFIX.length, flag.length);
 		if (!isLanguageOption(option)) {

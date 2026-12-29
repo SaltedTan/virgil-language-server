@@ -487,7 +487,11 @@ def test_compiler_flags(t: Tester) {
 def test_invalid_compiler_flags(t: Tester) {
 	checkFlags(t, [""], "is not a compiler flag");
 	checkFlags(t, ["main.v3"], "'main.v3' is not a compiler flag; list source files in sources");
-	checkFlags(t, ["-O2"], "unsupported compiler flag '-O2'");
+	var project = "\"name\": \"a\", \"sources\": [\"a.v3\"], \"compilerArgs\": [\"-O2\"]";
+	for (text in [oneProject(project), twoProject(project)]) {
+		var d = invalid(t, text, "UnsupportedCompilerFlag:\"-O2\"");
+		if (d.length == 1) t.assert_string("unsupported compiler flag '-O2' (compilerArgs accepts only -lang: options)", d[0].message);
+	}
 	checkFlags(t, ["-heap-size=1g"], "unsupported compiler flag '-heap-size'");
 	checkFlags(t, ["-descext"], "unsupported compiler flag");
 	checkFlags(t, ["--lang:descriptors"], "unsupported compiler flag");
