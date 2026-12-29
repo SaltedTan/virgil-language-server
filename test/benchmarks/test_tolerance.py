@@ -913,6 +913,49 @@ class Scorecard(unittest.TestCase):
                 self.assertTrue(any("state_latency_ms is not a finite nonnegative number"
                                     in failure for failure in failures), failures)
 
+    def test_session_queries_match_the_inventory_and_each_other(self):
+        capture, inventory = session_capture()
+        inventory["sessions"][0]["steps"][0].update(queries=2, stale=False)
+        steps = [row["steps"][0] for row in capture["session_oracles"] + capture["sessions"]]
+        for step in steps:
+            step.pop("stale_control", None)
+            step["queries"].append({"path": "Added.v3", "position": {"line": 1, "character": 2}})
+            step["snapshot"]["documentVersions"].append(
+                {"uri": "file:///project/Added.v3", "current": True, "version": 1})
+            for field in ("answers", "scores"):
+                if field in step:
+                    step[field].update({key.replace("0:", "1:"): value for key, value in step[field].items()
+                                        if key.startswith("0:")})
+        self.assertEqual(checker.validate(capture, inventory), [])
+
+        steps[1]["queries"].reverse()
+        failures = checker.validate(capture, inventory)
+        with self.subTest(change="reordered"):
+            self.assertTrue(any("queries differ from the oracle" in f for f in failures), failures)
+        steps[1]["queries"].reverse()
+
+        # Keep all seven answers, but omit the queried file from all three histories.
+        for step in steps:
+            step["queries"].pop()
+            step["snapshot"]["documentVersions"].pop()
+        failures = checker.validate(capture, inventory)
+        with self.subTest(change="truncated"):
+            self.assertEqual(sum("query count is 1, expected 2" in f for f in failures), 3, failures)
+        for step in steps:
+            step["queries"].append(step["queries"][0].copy())
+        failures = checker.validate(capture, inventory)
+        with self.subTest(change="duplicated"):
+            self.assertEqual(sum("repeated query site" in f for f in failures), 3, failures)
+        for step in steps:
+            step["queries"][1]["position"] = {"line": 0, "character": 2}
+        self.assertEqual(checker.validate(capture, inventory), [])
+        for position in (None, {"line": 0}, {"line": True, "character": 2}, {"line": 0, "character": -1}):
+            with self.subTest(position=position):
+                for step in steps:
+                    step["queries"][1]["position"] = position
+                failures = checker.validate(capture, inventory)
+                self.assertEqual(sum("invalid query site" in f for f in failures), 3, failures)
+
     def test_refuses_an_incomplete_session_step(self):
         inventory = scorecard_inventory(sessions=[{"id": "s", "steps": [{"id": "one", "queries": 1}]}])
         measured, oracle = scorecard_sessions("warm")

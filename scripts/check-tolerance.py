@@ -876,7 +876,7 @@ def _session_step_ids(row):
     return ids
 
 
-def _check_step(problems, where, step, fields, mode):
+def _check_step(problems, where, step, fields, mode, query_count):
     """Check one session step record, which is one measured editor state."""
     if not isinstance(step, dict):
         _fail(problems, where + " is not an object")
@@ -884,7 +884,23 @@ def _check_step(problems, where, step, fields, mode):
     complete = _check_fields(problems, where, step, fields)
     before = len(problems)
     _check_measures(problems, where, step, ("state_latency_ms",))
-    _check_snapshot(problems, where, step.get("snapshot"), step.get("queries"))
+    queries = step.get("queries")
+    if isinstance(queries, list):
+        if len(queries) != query_count:
+            _fail(problems, where + " query count is " + str(len(queries)) + ", expected " + str(query_count))
+        sites = set()
+        for query in queries:
+            path = query.get("path") if isinstance(query, dict) else None
+            position = query.get("position") if isinstance(query, dict) else None
+            if (not isinstance(path, str) or not isinstance(position, dict)
+                    or not all(_is_int(position.get(k)) and position[k] >= 0 for k in ("line", "character"))):
+                _fail(problems, where + " has an invalid query site")
+                continue
+            site = (path, position["line"], position["character"])
+            if site in sites:
+                _fail(problems, where + " has a repeated query site " + repr(site))
+            sites.add(site)
+    _check_snapshot(problems, where, step.get("snapshot"), queries)
     complete = complete and len(problems) == before
     for field in ("samples", "queries"):
         if isinstance(step.get(field), list) and not step[field]:
@@ -899,12 +915,11 @@ def _check_step(problems, where, step, fields, mode):
     return complete
 
 
-def _session_oracle_answers(oracle, index):
+def _session_oracle_step(oracle, index):
     steps = oracle.get("steps") if isinstance(oracle, dict) else None
     if not isinstance(steps, list) or index >= len(steps) or not isinstance(steps[index], dict):
-        return None
-    answers = steps[index].get("answers")
-    return answers if isinstance(answers, dict) else None
+        return {}
+    return steps[index]
 
 
 def _check_sessions(capture, sessions_inventory, problems):
@@ -946,7 +961,7 @@ def _check_sessions(capture, sessions_inventory, problems):
             where_step = where + " step " + expected_step["id"]
             if isinstance(step, dict):
                 _check_markers(problems, where_step, step)
-            _check_step(problems, where_step, step, SESSION_STEP_FIELDS, None)
+            _check_step(problems, where_step, step, SESSION_STEP_FIELDS, None, expected_step["queries"])
             _check_answer_values(problems, where_step, step.get("answers"),
                                  3 * expected_step["queries"] + 1)
             _check_answer_indices(problems, where_step, step.get("answers"),
@@ -997,11 +1012,14 @@ def _check_sessions(capture, sessions_inventory, problems):
             if isinstance(step, dict):
                 _check_markers(problems, where_step, step)
             _check_step(problems, where_step, step,
-                        SESSION_STEP_FIELDS + SESSION_MEASURED_FIELDS, row.get("mode"))
+                        SESSION_STEP_FIELDS + SESSION_MEASURED_FIELDS, row.get("mode"), expected_step["queries"])
             oracle_step = step.get("oracle_step")
             if not _is_int(oracle_step) or oracle_step != step_index:
                 _fail(problems, where_step + " oracle step is " + repr(oracle_step))
-            intended = _session_oracle_answers(oracles.get(session_id), step_index)
+            oracle = _session_oracle_step(oracles.get(session_id), step_index)
+            if step.get("queries") != oracle.get("queries"):
+                _fail(problems, where_step + " queries differ from the oracle")
+            intended = oracle.get("answers") if isinstance(oracle.get("answers"), dict) else None
             _check_answers(problems, where_step, step.get("answers"), step.get("scores"),
                            3 * expected_step["queries"] + 1,
                            _expected(intended, step, step.get("queries") if isinstance(step, dict) else None))
