@@ -344,50 +344,22 @@ records() {
   done
 }
 
-# run_processes [groups]: prints "PID COMMAND" for each process of the runs
+# run_processes [groups|servers]: prints "PID COMMAND" for each process of the runs
 # still running: the server and worker processes that observer.lua recorded;
 # the processes in the process group of each Neovim that it recorded, which
 # keeps what Neovim started, such as a parser build, also once Neovim has
 # exited and they no longer descend from it; and any process whose command
 # line holds the work directory. A Neovim's group counts only while the anchor
 # that observer.lua recorded with it runs in it, under its name: once a group
-# is empty, its number can be any new group's. With groups, it prints instead
+# is empty, its number can be any new group's. With servers, it lists only
+# commands naming virgil-lsp outside the work directory prefix. With groups, it prints instead
 # "+ RUN ANCHOR" for each run whose Neovim's group counts, and "- RUN" for each
 # other, except the runs in checked. It reads the process table once, and
 # fails if it can't; a recorded process that is gone is just not printed.
 run_processes() {
   local table
   table=$(ps -ax -o pid=,pgid=,stat=,command=) && [[ -n $table ]] || return 1
-  printf '%s\n' "$table" | M=${1:-} P=$(records) C=$checked W=$work/ awk '
-    BEGIN {
-      n = split(ENVIRON["P"], line, "\n")
-      for (i = 1; i <= n; i++) {
-        if (split(line[i], f, " ") < 3) continue
-        if (f[3] != "nvim") server[f[2]] = 1
-        else { nvim[f[1]] = f[2]; anchor[f[1]] = f[4]; if (f[4] != "") run[f[4]] = f[1] }
-      }
-    }
-    {
-      cmd = $0
-      sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", cmd)
-      pid[NR] = $1; pgid[NR] = $2; command[NR] = cmd
-      if (($1 in run) && $2 == nvim[run[$1]] && $3 !~ /^Z/ && cmd == (ENVIRON["W"] run[$1] ".anchor 86400"))
-        counts[run[$1]] = 1
-    }
-    END {
-      if (ENVIRON["M"] == "groups") {
-        for (r in nvim) {
-          if (index(ENVIRON["C"], " " r " ")) continue
-          if (r in counts) print "+", r, anchor[r]; else print "-", r
-        }
-        exit
-      }
-      for (r in counts) group[nvim[r]] = 1
-      for (i = 1; i <= NR; i++)
-        if ((pgid[i] in group) || ((pid[i] in server) && index(command[i], "virgil-lsp")) ||
-          index(command[i], ENVIRON["W"]))
-          print pid[i], command[i]
-    }'
+  printf '%s\n' "$table" | M=${1:-} P=$(records) C=$checked W=$work/ awk -f "$here/processes.awk"
 }
 
 # run_trees PIDS: prints the running PIDS, the processes that run_processes
@@ -1015,7 +987,7 @@ run() {
   # Neovim stopped the clients; their server and worker processes must be
   # gone. Anything else that the run started is stopped here.
   local tries=0
-  while left=$(run_processes | grep virgil-lsp || true); [[ -n $left ]] && (( tries < 50 )); do
+  while left=$(run_processes servers || true); [[ -n $left ]] && (( tries < 50 )); do
     sleep 0.2
     tries=$((tries + 1))
   done

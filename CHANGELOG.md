@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - For contributors, the [Neovim test](test/e2e/RESULTS.md#the-headless-neovim-writer) now records results when Bash uses a decimal comma in its launch timestamp.
 - For contributors, the [Neovim test](editors/nvim/README.md#result-stream) now clears an earlier result stream even on a usage error. It refuses a results file that would overwrite the server or worker.
 - For contributors, the [LazyVim test](test/e2e/RESULTS.md#the-lazyvim-writer) now fails when an executed profile lacks its configuration digest or the workaround shares a stock digest.
+- For contributors, the [LazyVim test](test/e2e/lazyvim/README.md) no longer counts tmux and the process group anchor as leaked servers when the temporary directory contains `virgil-lsp`.
 - For contributors, the [LazyVim test](test/e2e/lazyvim/README.md#result-stream) no longer empties the server executable when an option such as `--out` has `--results` as its value. The launcher also refuses to write results over the server, worker or archive.
 - For contributors, the [LazyVim writer](test/e2e/RESULTS.md#the-lazyvim-writer) now reports malformed and repeated server observations and keeps its input if it cannot write the result stream.
 - [Project file diagnostics](docs/configuration.md#configuration-diagnostics) now report invalid patterns and compiler flags even when another entry in the same array is a number or another non-string value.
