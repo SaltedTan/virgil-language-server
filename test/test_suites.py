@@ -120,6 +120,13 @@ class SuitesTest(unittest.TestCase):
         self.assertIn("suites: 1 passed, 1 failed, 2 at once", result.stdout)
         self.assertTrue(result.stdout.rstrip().endswith("FAIL: exit 3"), result.stdout)
 
+    def test_command_bytes_do_not_stop_the_next_suite(self):
+        result = subprocess.run(self.command(b"true # \xff", "echo reached && exit 3"),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn(b"\nreached\n", result.stdout)
+        self.assertIn(b"suites: 1 passed, 1 failed", result.stdout)
+
     def test_times_are_listed_slowest_first(self):
         result = self.run_suites("true", "sleep 0.5")
         self.assertEqual(0, result.returncode, result.stdout)
@@ -658,6 +665,23 @@ class ReportsTest(unittest.TestCase):
                 process.kill()
                 process.wait()
         self.assertFalse(path.exists())
+
+    def test_a_worker_error_after_a_pass_fails_the_run_without_a_report(self):
+        script = """
+import suites, sys
+def fail(self, suite, output):
+    raise OSError("cannot print the result")
+suites.Suites.write = fail
+sys.exit(suites.main(1, sys.argv[2:], report=sys.argv[1]))
+"""
+        path = self.directory / "report.json"
+        for commands in (["true", "exit 3"], ["true"]):
+            with self.subTest(commands=commands):
+                result = subprocess.run([sys.executable, "-c", script, path, *commands], cwd=SUITES.parent,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertIn("cannot print the result", result.stderr)
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertFalse(path.exists())
 
     def test_verify_accepts_complete_passing_shards_with_one_digest(self):
         first, second = self.shard_reports()

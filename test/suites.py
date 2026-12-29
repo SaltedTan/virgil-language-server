@@ -30,7 +30,7 @@ sharded run first prints the shard's commands, one per line after "shard I/N:",
 and --list prints only those lines and exits.
 
 --report=FILE writes a JSON report once the suites finish, whether or not
-they passed, but not after a signal stopped the run: "shard", the --shard
+they passed, but not after a signal or worker error: "shard", the --shard
 value or null; "suites", each suite that ran with its "command", exit
 "status", and "seconds"; and "digests", the SHA-256 digest of each
 --record-digest PATH, read before any suite starts, as lowercase hex.
@@ -115,6 +115,7 @@ class Suites:
     def __init__(self, commands, live):
         self.waiting = [Suite(command) for command in commands]
         self.ran = []
+        self.worker_failed = False
         self.live = live  # stream each suite's output, with one at a time
         self.lock = threading.RLock()
         self.signals = []
@@ -133,8 +134,13 @@ class Suites:
                 send(process, signal.SIGKILL if len(self.signals) > 1 else self.signals[0])
 
     def thread(self):
-        while self.run():
-            pass
+        try:
+            while self.run():
+                pass
+        except BaseException:
+            # join() does not propagate exceptions, even after the last suite passed.
+            self.worker_failed = True
+            raise
 
     def run(self):
         try:
@@ -169,7 +175,8 @@ class Suites:
     def write(self, suite, output):
         result = "passed" if suite.status == 0 else f"FAILED (exit status {suite.status})"
         with self.lock:
-            sys.stdout.buffer.write(f"== {suite.command}: {result} in {suite.seconds:.1f} s\n".encode())
+            header = f"== {suite.command}: {result} in {suite.seconds:.1f} s\n"
+            sys.stdout.buffer.write(header.encode(errors="surrogateescape"))
             sys.stdout.buffer.write(output)
             sys.stdout.buffer.flush()
 
@@ -280,6 +287,9 @@ def main(jobs, commands, report=None, shard=None, digests=None):
             thread.join()
     if suites.signals:
         return 128 + suites.signals[0]
+    if suites.worker_failed or suites.waiting:
+        print(f"error: suite run incomplete, {len(suites.waiting)} unstarted", file=sys.stderr)
+        return 1
     elapsed = time.monotonic() - started
 
     print("\nsuite times:")
