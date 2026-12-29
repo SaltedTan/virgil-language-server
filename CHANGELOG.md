@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Deleting the last file selected by a project's glob now clears its [diagnostics](docs/architecture.md#semantic-diagnostics) in the editor when the watcher reports the deletion.
 - For contributors, the [LazyVim test](test/e2e/lazyvim/README.md#result-stream) no longer empties the server executable when an option such as `--out` has `--results` as its value. The launcher also refuses to write results over the server, worker or archive.
+- [Project file diagnostics](docs/configuration.md#configuration-diagnostics) now report invalid patterns and compiler flags even when another entry in the same array is a number or another non-string value.
 - Asking for the [missing-semicolon quick fix](docs/architecture.md#code-actions) with a diagnostic that omits its optional `source` no longer ends the server. The server skips that diagnostic and checks the others. A missing `message` now gets `InvalidParams` even when another diagnostic matches.
 - When a file is created or deleted on disk while it is open in the editor, syntax errors now reflect the [compiler flags](docs/configuration.md#compiler-flags) of the file's new active project without waiting for an edit.
 - For contributors, a failed process scan during [Remote-SSH teardown](clients/vscode/README.md#remote-ssh-test) no longer skips cleanup of processes the test already froze. It rechecks each identity and still shuts down the test display when possible.

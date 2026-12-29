@@ -218,7 +218,7 @@ A file in both a portable project and a target project is analyzed in each, as a
 
 ## Configuration diagnostics
 
-Each problem in a project file is reported as a configuration diagnostic. None is ignored. A file with any diagnostic defines no projects: the documents it governs stay in single-file mode until it is fixed.
+The server reports configuration diagnostics for problems in a project file. In a list of patterns or compiler flags, it checks each string even if another entry has the wrong JSON type. A file with any diagnostic defines no projects: the documents it governs stay in single-file mode until it is fixed.
 
 | Code | Reported for |
 | --- | --- |

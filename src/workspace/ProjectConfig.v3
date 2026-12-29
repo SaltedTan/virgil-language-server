@@ -230,30 +230,28 @@ class ProjectConfigValidator {
 		}
 		return s;
 	}
-	// Returns the strings of an array, or null after reporting why it is not
-	// an array of strings.
-	private def strings(n: ProjectJson, field: string) -> Array<ProjectJson> {
+	private def array(n: ProjectJson, field: string) -> Array<ProjectJson> {
 		if (n.kind != ProjectJsonKind.ARRAY) {
 			errorAt(ProjectConfigCode.WRONG_TYPE, n,
 				Strings.format2("%s must be an array of strings, not %s", field, n.kind.article));
 			return null;
 		}
-		var ok = true;
-		for (e in n.elements) {
-			if (e.kind != ProjectJsonKind.STRING) {
-				errorAt(ProjectConfigCode.WRONG_TYPE, e,
-					Strings.format2("%s must contain only strings, not %s", field, e.kind.article));
-				ok = false;
-			}
-		}
-		return if(ok, n.elements);
+		return n.elements;
+	}
+	// Check each entry alongside its pattern or flag so errors stay in source order.
+	private def stringEntry(e: ProjectJson, field: string) -> bool {
+		if (e.kind == ProjectJsonKind.STRING) return true;
+		errorAt(ProjectConfigCode.WRONG_TYPE, e,
+			Strings.format2("%s must contain only strings, not %s", field, e.kind.article));
+		return false;
 	}
 	private def patterns(n: ProjectJson, field: string, sourceFiles: bool) -> Array<ProjectPattern> {
-		var elements = strings(n, field);
+		var elements = array(n, field);
 		if (elements == null) return null;
 		var result = Array<ProjectPattern>.new(elements.length), ok = true;
 		for (i < elements.length) {
 			var e = elements[i];
+			if (!stringEntry(e, field)) { ok = false; continue; }
 			var problem = ProjectPatterns.check(e.text, sourceFiles);
 			if (problem != null) {
 				errorAt(ProjectConfigCode.INVALID_PATTERN, e, problem);
@@ -264,12 +262,13 @@ class ProjectConfigValidator {
 		return if(ok, result);
 	}
 	private def compilerArgs(n: ProjectJson) -> Array<string> {
-		var elements = strings(n, "compilerArgs");
+		var elements = array(n, "compilerArgs");
 		if (elements == null) return null;
 		var result = Array<string>.new(elements.length), ok = true;
 		var seen = Strings.newMap<bool>();
 		for (i < elements.length) {
 			var e = elements[i];
+			if (!stringEntry(e, "compilerArgs")) { ok = false; continue; }
 			var problem = ProjectCompilerFlags.check(e.text, seen);
 			if (problem != null) {
 				errorAt(ProjectConfigCode.UNSUPPORTED_COMPILER_FLAG, e, problem);

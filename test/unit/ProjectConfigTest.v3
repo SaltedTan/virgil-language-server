@@ -18,6 +18,7 @@ def X = [
 	T("ProjectConfig:duplicate_fields", test_duplicate_fields),
 	T("ProjectConfig:missing_fields", test_missing_fields),
 	T("ProjectConfig:wrong_types", test_wrong_types),
+	T("ProjectConfig:mixed_entries", test_mixed_entries),
 	T("ProjectConfig:project_names", test_project_names),
 	T("ProjectConfig:empty_sources", test_empty_sources),
 	T("ProjectConfig:target", test_target),
@@ -325,6 +326,15 @@ def test_wrong_types(t: Tester) {
 	invalid(t, oneProject(cat(["\"name\": \"a\", \"sources\": [\"a.v3\"], \"dependencies\": {}, \"virgilDependencies\": [true], ",
 		"\"exclude\": null, \"compilerArgs\": \"-lang:descriptors\""])),
 		"WrongType:{} | WrongType:true | WrongType:null | WrongType:\"-lang:descriptors\"");
+}
+
+def test_mixed_entries(t: Tester) {
+	var project = cat(["\"name\": \"a\", \"sources\": [1, \"/x.v3\"], ",
+		"\"compilerArgs\": [\"-O2\", \"-lang:descriptors\", 2, \"-lang:descriptors=false\"]"]);
+	for (text in [oneProject(project), twoProject(project)]) {
+		invalid(t, text, cat(["WrongType:1 | InvalidPattern:\"/x.v3\" | UnsupportedCompilerFlag:\"-O2\" | ",
+			"WrongType:2 | UnsupportedCompilerFlag:\"-lang:descriptors=false\""]));
+	}
 }
 
 def test_project_names(t: Tester) {
