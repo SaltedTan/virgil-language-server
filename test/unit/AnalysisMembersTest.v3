@@ -15,6 +15,7 @@ def X = [
 	T("AnalysisMembers:deep_generics", test_deep_generics),
 	T("AnalysisMembers:components", test_components),
 	T("AnalysisMembers:variants", test_variants),
+	T("AnalysisMembers:open_variant", test_open_variant),
 	T("AnalysisMembers:enums", test_enums),
 	T("AnalysisMembers:enum_sets", test_enum_sets),
 	T("AnalysisMembers:enum_set_name_precedence", test_enum_set_name_precedence),
@@ -298,6 +299,14 @@ def VARIANT = lines([
 	"\tdef eval() -> int { return 0; }",
 	"}"
 ]);
+def test_open_variant(t: Tester) {
+	var m = unmark("type V { case A; case _; }\ndef f() { var x = V.$A; }\n");
+	var a = AeneasAdapter.analyzeForScope([AnalysisSource.new(MAIN, m.0)], ["-lang:open-types"], null, false);
+	t.assert(a.verified, "open variant verifies");
+	var answer = a.membersAt(MAIN, m.1, "");
+	t.assert(answer != null, "the variant has members");
+	if (answer != null) t.assert_string("name/0 tag/0 A/0", render(answer));
+}
 // A variant type offers its cases, methods, "tag", and "name"; a value of it
 // its methods, "tag", and "name"; a case's value its own fields too, and a
 // case with parameters, as a type, the variant's cases.

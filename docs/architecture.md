@@ -1853,7 +1853,7 @@ Its binding and type are the ones verification gave it (`TypeChecker.lookupBindi
 - **A component, `K.`, and `this` in a component.** Its fields and methods (`lookupComponentMember`).
 - **Variants.**
   - A variant value: its fields, methods, `tag`, and `name` (`lookupVariantExprMember`).
-  - A variant type, `V.`: these plus its cases (`lookupVariantTypeMember`).
+  - A variant type, `V.`, also offers its named cases (`lookupVariantTypeMember`). An open variant's default case `_` appears in the outline, but the parser rejects `V._`.
   - A case's value, as `e.` for an `e: V.A`: the case's own members, then the variant's one level up.
   - A case as a type (`lookupVariantCaseMember`): a case with parameters, `V.A.`, is a type, and also has the cases. A case without parameters is a value.
   - A data type, such as `type Point(x: int, y: int)`, has no `tag` or `name`.
