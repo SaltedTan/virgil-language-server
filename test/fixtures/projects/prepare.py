@@ -29,18 +29,25 @@ root = build / "project-fixtures"
 restricted = ["unreadable-directories/blocked", "ignored-entries/build"]
 
 
+def fixture_directory(directory):
+    # Both restricted paths are two levels below project-fixtures. A stale
+    # slot can have a link at any of these three components.
+    return (not root.is_symlink() and not directory.parent.is_symlink()
+            and not directory.is_symlink() and directory.is_dir())
+
+
 def restrict():
     for relative in restricted:
         directory = root / relative
-        if directory.is_symlink() or not directory.is_dir():
-            sys.exit(f"error: {directory} is missing; prepare the fixtures with prepare.py {build} first")
+        if not fixture_directory(directory):
+            sys.exit(f"error: {directory} is missing or uses a symlink; prepare the fixtures with prepare.py {build} first")
         directory.chmod(0)
 
 
 def restore():
     for relative in restricted:
         directory = root / relative
-        if not directory.is_symlink() and directory.is_dir():
+        if fixture_directory(directory):
             directory.chmod(0o700)
 
 
