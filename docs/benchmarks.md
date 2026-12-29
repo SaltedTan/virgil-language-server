@@ -3872,7 +3872,8 @@ snapshots, including session-oracle steps, must have a current project
 configuration and current documents with an explicit null or non-boolean integer
 version. Each session step must record the inventory's query count and the same
 ordered list of distinct file positions in the oracle and both measured modes.
-Session snapshots must include every queried document. Every negative
+The definition, hover and references samples must name those same positions
+in order. Session snapshots must include every queried document. Every negative
 control and designated session-oracle step must carry a rejected injection with
 every answer its oracle has.
 

@@ -876,6 +876,30 @@ def _session_step_ids(row):
     return ids
 
 
+def _check_session_queries(problems, where, queries, samples, query_count):
+    """Each recorded site accounts for one definition, hover and references sample, in that order."""
+    if len(queries) != query_count:
+        _fail(problems, where + " query count is " + str(len(queries)) + ", expected " + str(query_count))
+    sites = set()
+    for query in queries:
+        path = query.get("path") if isinstance(query, dict) else None
+        position = query.get("position") if isinstance(query, dict) else None
+        if (not isinstance(path, str) or not isinstance(position, dict)
+                or not all(_is_int(position.get(k)) and position[k] >= 0 for k in ("line", "character"))):
+            _fail(problems, where + " has an invalid query site")
+            continue
+        site = (path, position["line"], position["character"])
+        if site in sites:
+            _fail(problems, where + " has a repeated query site " + repr(site))
+        sites.add(site)
+    if isinstance(samples, list):
+        measured = [(s.get("feature"), s.get("site")) for s in samples
+                    if isinstance(s, dict) and s.get("feature") != "diagnostics"]
+        expected = [(feature, query) for query in queries for feature in FEATURES[:3]]
+        if measured != expected:
+            _fail(problems, where + " queries differ from the samples")
+
+
 def _check_step(problems, where, step, fields, mode, query_count):
     """Check one session step record, which is one measured editor state."""
     if not isinstance(step, dict):
@@ -886,20 +910,7 @@ def _check_step(problems, where, step, fields, mode, query_count):
     _check_measures(problems, where, step, ("state_latency_ms",))
     queries = step.get("queries")
     if isinstance(queries, list):
-        if len(queries) != query_count:
-            _fail(problems, where + " query count is " + str(len(queries)) + ", expected " + str(query_count))
-        sites = set()
-        for query in queries:
-            path = query.get("path") if isinstance(query, dict) else None
-            position = query.get("position") if isinstance(query, dict) else None
-            if (not isinstance(path, str) or not isinstance(position, dict)
-                    or not all(_is_int(position.get(k)) and position[k] >= 0 for k in ("line", "character"))):
-                _fail(problems, where + " has an invalid query site")
-                continue
-            site = (path, position["line"], position["character"])
-            if site in sites:
-                _fail(problems, where + " has a repeated query site " + repr(site))
-            sites.add(site)
+        _check_session_queries(problems, where, queries, step.get("samples"), query_count)
     _check_snapshot(problems, where, step.get("snapshot"), queries)
     complete = complete and len(problems) == before
     for field in ("samples", "queries"):

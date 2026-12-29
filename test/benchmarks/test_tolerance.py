@@ -128,12 +128,17 @@ def heldout_state(state_id, mode, answers=None):
     return row
 
 
+def session_samples(queries):
+    return [{"feature": feature, "site": copy.deepcopy(query), "latency_ms": 1}
+            for query in queries for feature in ("definition", "hover", "references")] + [
+                {"feature": "diagnostics", "latency_ms": 1}]
+
+
 def session_step(step_id, mode, *, oracle=False, answers=None, actions=True):
     answers = copy.deepcopy(SCORECARD_ANSWERS if answers is None else answers)
+    queries = [{"path": "Observer.v3", "position": {"line": 0, "character": 0}}]
     record = {"id": step_id, "suite": "session", "mode": mode, "edit_kind": step_id,
-              "answers": answers,
-              "samples": [{"feature": "hover", "latency_ms": 1}],
-              "queries": [{"path": "Observer.v3", "position": {"line": 0, "character": 0}}],
+              "answers": answers, "samples": session_samples(queries), "queries": queries,
               "snapshot": {"projectConfiguration": {"current": True,
                                                       "uri": "file:///project/.virgil-lsp.json"},
                            "documentVersions": [{"uri": "file:///project/Observer.v3",
@@ -920,6 +925,7 @@ class Scorecard(unittest.TestCase):
         for step in steps:
             step.pop("stale_control", None)
             step["queries"].append({"path": "Added.v3", "position": {"line": 1, "character": 2}})
+            step["samples"] = session_samples(step["queries"])
             step["snapshot"]["documentVersions"].append(
                 {"uri": "file:///project/Added.v3", "current": True, "version": 1})
             for field in ("answers", "scores"):
@@ -936,8 +942,13 @@ class Scorecard(unittest.TestCase):
 
         # Keep all seven answers, but omit the queried file from all three histories.
         for step in steps:
-            step["queries"].pop()
             step["snapshot"]["documentVersions"].pop()
+            step["queries"][1]["path"] = "Observer.v3"
+        with self.subTest(change="different site in all histories"):
+            failures = checker.validate(capture, inventory)
+            self.assertEqual(sum("queries differ from the samples" in f for f in failures), 3, failures)
+        for step in steps:
+            step["queries"].pop()
         failures = checker.validate(capture, inventory)
         with self.subTest(change="truncated"):
             self.assertEqual(sum("query count is 1, expected 2" in f for f in failures), 3, failures)
@@ -948,6 +959,7 @@ class Scorecard(unittest.TestCase):
             self.assertEqual(sum("repeated query site" in f for f in failures), 3, failures)
         for step in steps:
             step["queries"][1]["position"] = {"line": 0, "character": 2}
+            step["samples"] = session_samples(step["queries"])
         self.assertEqual(checker.validate(capture, inventory), [])
         for position in (None, {"line": 0}, {"line": True, "character": 2}, {"line": 0, "character": -1}):
             with self.subTest(position=position):
