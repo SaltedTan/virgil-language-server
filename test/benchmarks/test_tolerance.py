@@ -650,6 +650,23 @@ class Scorecard(unittest.TestCase):
         self.assertTrue(any("records share a server process" in failure for failure in failures),
                         failures)
 
+    def test_session_requires_distinct_positive_integer_process_ids(self):
+        capture, inventory = session_capture()
+        self.assertEqual(checker.validate(capture, inventory), [])
+        oracle = capture["session_oracles"][0]
+        warm, cold = capture["sessions"]
+        for row in (oracle, warm, cold):
+            for value in (None, str(warm["server_pid"]), True, 0, -1, []):
+                with self.subTest(mode=row["mode"], pid=value):
+                    with mock.patch.dict(row, server_pid=value):
+                        if value is None:
+                            del row["server_pid"]
+                        failures = checker.validate(capture, inventory)
+                    self.assertTrue(any("positive integer server_pid" in f for f in failures), failures)
+        oracle["server_pid"] = warm["server_pid"]
+        failures = checker.validate(capture, inventory)
+        self.assertTrue(any("records share a server process" in f for f in failures), failures)
+
     def test_refuses_snapshot_evidence_that_the_driver_would_reject(self):
         inventory = scorecard_inventory("first")
         records = [scorecard_state("first", "warm"), scorecard_state("first", "cold")]

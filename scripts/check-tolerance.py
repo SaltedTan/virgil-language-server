@@ -977,8 +977,6 @@ def _check_sessions(capture, sessions_inventory, problems):
         pairs[session_id].append(row.get("mode"))
         pids[session_id].append(row.get("server_pid"))
         _check_measures(problems, where, row, ("worker_replacements",))
-        if not _is_int(row.get("server_pid")):
-            _fail(problems, where + " server_pid is not an integer")
         expected = sessions_inventory.get(session_id)
         if expected is None:
             _fail(problems, where + " has unknown session ID " + session_id)
@@ -1022,7 +1020,9 @@ def _check_sessions(capture, sessions_inventory, problems):
             _fail(problems, "capture has unexpected session ID " + session_id)
     # The oracle and each mode replay a history in their own server process.
     for session_id, values in pids.items():
-        if len(values) != len(set(map(repr, values))):
+        if not all(_is_int(pid) and pid > 0 for pid in values):
+            _fail(problems, "session " + session_id + " requires a positive integer server_pid for each record")
+        elif len(values) != len(set(values)):
             _fail(problems, "session " + session_id + " records share a server process: " + repr(values))
     if len(records) != 2 * len(sessions_inventory):
         _fail(problems, "capture has " + str(len(records)) + " session records, expected "
