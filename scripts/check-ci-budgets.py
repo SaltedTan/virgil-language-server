@@ -350,8 +350,6 @@ TEMPLATE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 def expand(text, legs):
     """The values of a template for each matrix leg, or None for a reference
     other than matrix.NAME or to a name a leg lacks."""
-    if not TEMPLATE.search(text):
-        return [text]
     values = []
     for leg in legs or [{}]:
         def value(match):
@@ -460,7 +458,11 @@ def validate(budgets_path, workflow_path):
             problems.append(f"{where}:{step.line}: --job {argument} uses something other than "
                             f'the matrix values of job "{job.id}"')
             continue
-        for key in keys:
+        names = expand(job.name or "", job.matrix)
+        if names is None:
+            problems.append(f'{where}:{job.line}: cannot expand the name of job "{job.id}"')
+            continue
+        for key, name in zip(keys, names):
             entry = entries.get(key)
             if entry is None:
                 problems.append(f'{where}:{step.line}: --job "{key}" has no budget in {budgets_label}')
@@ -470,6 +472,10 @@ def validate(budgets_path, workflow_path):
             elif not in_job(entry):
                 problems.append(f'{where}:{step.line}: --job "{key}" is a budget with "inJob": false')
             else:
+                # Use the same lookup as summarize, including shared shard budgets.
+                if budget_for(name, entries) != key:
+                    problems.append(f'{where}:{step.line}: "{name}" checks "{key}", '
+                                    'but the summary does not use that budget for this name')
                 checked[key] = True
     for key, entry in entries.items():
         if in_job(entry) and key not in checked and entry_job(key, entry) in by_id:

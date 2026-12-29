@@ -386,6 +386,21 @@ class ValidateTest(Fixture):
                             workflow=WORKFLOW.replace("matrix.mode }}\"", "matrix.mod }}\""))
         self.assert_problem('--job "legs-c" has no budget', workflow=WORKFLOW.replace("- mode: b", "- mode: c"))
 
+    def test_each_matrix_label_must_report_the_budget_its_leg_checks(self):
+        swapped = WORKFLOW.replace("label: first", "label: other").replace(
+            "label: second", "label: first").replace("label: other", "label: second")
+        self.assert_problem('"Legs (second)" checks "legs-a"', workflow=swapped)
+
+    def test_a_shared_budget_must_match_even_the_last_leg(self):
+        workflow = WORKFLOW.replace("legs-${{ matrix.mode }}", "legs-a")
+        budgets = copy.deepcopy(BUDGETS)
+        del budgets["jobs"]["legs-b"]
+        self.assert_problem('"Legs (second)" checks "legs-a"', budgets, workflow)
+        budgets["jobs"]["legs-a"]["name"] = "Legs (${{ matrix.label }})"
+        self.write(budgets, workflow)
+        result = self.validate()
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_the_check_steps_are_named_ordered_and_unconditional(self):
         self.assert_problem('the budget check step is not named',
                             workflow=WORKFLOW.replace("- name: Check the running time against its budget\n"
