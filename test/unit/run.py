@@ -180,16 +180,35 @@ def slots(build, unit_tests, jobs):
     return executables
 
 
+def cleanup(directory):
+    """Report a failed restore without preventing cleanup of the other slots."""
+    try:
+        status = prepare(directory, "--cleanup")
+    except OSError as error:
+        print(f"error: fixture cleanup failed in {directory}: {error}", file=sys.stderr)
+        return False
+    if status:
+        print(f"error: fixture cleanup failed in {directory} (exit status {status})", file=sys.stderr)
+    return status == 0
+
+
 def remove_slots(build):
-    """Restores and removes BUILD/unit-slots, and nothing outside it."""
+    """Restores and removes BUILD/unit-slots and reports whether cleanup succeeded."""
     parent = Path(build) / SLOTS
     if parent.is_symlink() or not parent.is_dir():
-        return
+        return True
+    restored = True
     for slot in parent.iterdir():
         fixtures = slot / "project-fixtures"
         if slot.is_dir() and not slot.is_symlink() and fixtures.is_dir() and not fixtures.is_symlink():
-            prepare(slot, "--cleanup")
-    shutil.rmtree(parent)
+            if not cleanup(slot):
+                restored = False
+    try:
+        shutil.rmtree(parent)
+    except OSError as error:
+        print(f"error: could not remove {parent}: {error}", file=sys.stderr)
+        return False
+    return restored
 
 
 class Group:
@@ -316,12 +335,13 @@ def run_patterns(build, unit_tests, patterns, children):
                 status = 128 - code if code < 0 else code
     finally:
         children.close()
-        prepare(build, "--cleanup")
-    return status
+        restored = cleanup(build)
+    return status or int(not restored)
 
 
 def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
-    remove_slots(build)
+    if not remove_slots(build):
+        return 1
     shown = list(unit_tests)
     unit_tests = [os.path.abspath(executable) for executable in unit_tests]
     expected = []
@@ -358,8 +378,8 @@ def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
         children.kill()
         for thread in threads:
             thread.join()
-        prepare(build, "--cleanup")
-        remove_slots(build)
+        restored = cleanup(build)
+        removed = remove_slots(build)
     if children.signum:
         return 0
     elapsed = time.monotonic() - started
@@ -416,7 +436,7 @@ def run(jobs, build, unit_tests, children, shuffle=False, seed=None):
         print(f"FAIL: {test}")
     for error in errors:
         print(f"error: {error}")
-    return int(bool(failed or errors))
+    return int(bool(failed or errors) or not restored or not removed)
 
 
 def parse_seed(text):
