@@ -44,9 +44,9 @@ class LspServer {
 	private var projectDiagnostics: LspProjectDiagnostics;
 	private var semanticDiagnostics: LspSemanticDiagnostics;
 	private var documentWarning: Array<byte>;
-	// Set when a configuration changes, which may change the language
-	// options of open documents; see reparseDocuments.
-	private var configurationChanged: bool;
+	// A project file or its membership changed, possibly changing the
+	// language options of open documents.
+	private var reparsePending: bool;
 	// The caller supplies stderr logging; unit tests may record warnings.
 	var warnDocumentSync: string -> void;
 	var warnProject: string -> void;
@@ -135,7 +135,7 @@ class LspServer {
 		dispatcher.onNotification("$/cancelRequest", cancel);
 		workspaceEvents.register(dispatcher);
 		workspaceEvents.schedule = scheduleWatched;
-		workspaceEvents.projectsChanged = completion.resolver.forget;
+		workspaceEvents.projectsChanged = projectsChanged;
 		workspaceEvents.warn = projectWarning;
 		workspaceEvents.info = projectInfo;
 		diagnosticLists = LspDiagnosticLists.new(documents, publishNotification);
@@ -216,16 +216,19 @@ class LspServer {
 	private def configChanged(c: WorkspaceConfig) {
 		rename.configChanged();
 		invalidateQueries();
-		completion.resolver.forget();
+		projectsChanged();
 		projectDiagnostics.update(c);
 		if (semanticDiagnostics != null) semanticDiagnostics.configChanged();
-		configurationChanged = true;
+	}
+	private def projectsChanged() {
+		completion.resolver.forget();
+		reparsePending = true;
 	}
 	// Configurations change during a refresh, so open documents are parsed
 	// again only once the payload or poll that refreshed them is handled.
 	private def reparseDocuments() {
-		if (!configurationChanged) return;
-		configurationChanged = false;
+		if (!reparsePending) return;
+		reparsePending = false;
 		parserDiagnostics.reparse(documents, projects);
 		inlayHints.scopesChanged();
 		semanticTokens.scopesChanged();
@@ -292,8 +295,10 @@ class LspServer {
 	// (a checkout, say) analyzes each project once.
 	private def scheduleWatched(contexts: Array<ProjectContext>) {
 		invalidateQueries();
-		inlayHints.scopesChanged();
-		semanticTokens.scopesChanged();
+		if (!reparsePending) {
+			inlayHints.scopesChanged();
+			semanticTokens.scopesChanged();
+		}
 		if (semanticDiagnostics != null) semanticDiagnostics.schedule(contexts, true);
 	}
 	// An event that can change the sources or the project of a completion's
