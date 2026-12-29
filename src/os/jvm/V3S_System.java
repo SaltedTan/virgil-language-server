@@ -35,8 +35,8 @@ import java.util.regex.Pattern;
  * other Java code. So host operations travel through two of those calls:
  * {@code System.fileOpen(name, _)} runs a command that returns an int, and
  * {@code System.fileLoad(name)} runs one that returns bytes. A command name
- * is byte 1, the operation, and each argument after a 0 byte, as in
- * {@code "\x01openAt\x0012\x00src\x000"}. Arguments are UTF-8 and numbers are
+ * starts with NUL, then the operation and each argument after a NUL, as in
+ * {@code "\x00openAt\x0012\x00src\x000"}. Arguments are UTF-8 and numbers are
  * decimal. POSIX paths and arguments can't contain a 0 byte, so any of them
  * can be passed. An int reply is the result, or a negated Linux errno on every
  * host. A byte reply starts with a status byte: 0 and then the payload, or an
@@ -1222,7 +1222,7 @@ public class V3S_System {
     // Parsing and dispatching commands.
     static final class Commands {
         static boolean isCommand(byte[] name) {
-            return name != null && name.length > 0 && name[0] == 1;
+            return name != null && name.length > 0 && name[0] == 0;
         }
         static String[] split(byte[] name) {
             return new String(name, 1, name.length - 1, StandardCharsets.UTF_8).split("\0", -1);

@@ -80,6 +80,13 @@ def main(exe, worker_heap, **popen):
         assert json.loads(manifest.read_text())["workerHeap"] == worker_heap, manifest
     times = {}
     with tempfile.TemporaryDirectory(prefix="virgil-jvm-smoke-") as directory:
+        # Byte 1 used to route a bare relative path to the host command dispatcher.
+        name = "\x01sample.v3"
+        (Path(directory) / name).write_text("def x = 1;\n")
+        parsed = subprocess.run([exe, "parse", name], cwd=directory, capture_output=True,
+                                text=True, timeout=TIMEOUT, **popen)
+        assert parsed.returncode == 0 and parsed.stdout == f"{name}: ok, 1 top-level declarations\n", parsed
+
         path = Path(directory) / "main.v3"
         path.write_text(SOURCE)
         uri = path.as_uri()

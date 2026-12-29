@@ -193,10 +193,10 @@ public class V3SSystemTest {
         return keys;
     }
 
-    // A command name: byte 1, the operation, and each argument after a 0.
+    // Only a host command can start with NUL. Another NUL precedes each argument.
     static byte[] name(String op, Object... args) {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
-        b.write(1);
+        b.write(0);
         b.write(bytes(op), 0, bytes(op).length);
         for (Object a : args) {
             if (a instanceof Object[]) {
@@ -533,6 +533,9 @@ public class V3SSystemTest {
             V3S_System.fileClose(999);
         });
         test("dispatch: plain file names keep upstream's meaning", () -> {
+            byte[] missing = bytes("\001" + scratch.getFileName());
+            eq(-1, V3S_System.fileOpen(missing, true), "relative fileOpen starting with byte 1");
+            eq(null, V3S_System.fileLoad(missing), "relative fileLoad starting with byte 1");
             Path p = file(scratch.resolve("plain.txt"), "hello");
             eq("hello", text(V3S_System.fileLoad(bytes(p.toString()))), "fileLoad");
             eq(null, V3S_System.fileLoad(bytes(scratch.resolve("missing").toString())), "fileLoad of a missing file");
