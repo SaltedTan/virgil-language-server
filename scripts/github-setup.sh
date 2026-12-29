@@ -25,6 +25,14 @@ gh repo edit "$REPO" \
     --add-topic virgil --add-topic lsp --add-topic language-server --add-topic neovim --add-topic vscode
 gh api -X PUT "repos/$REPO/private-vulnerability-reporting" > /dev/null
 
+# Read complete lists before creating anything from them. A failed page must
+# stop setup even if an earlier page already produced matching titles.
+milestones=$(gh api "repos/$REPO/milestones?state=all&per_page=100" --paginate -q '.[].title')
+if [ $CREATE_ISSUES -eq 1 ]; then
+    issues=$(gh api "repos/$REPO/issues?state=all&per_page=100" --paginate -q '.[] | select(.pull_request == null) | .title')
+fi
+main=$(gh api "repos/$REPO/branches?per_page=100" --paginate -q '.[] | select(.name == "main") | .name')
+
 echo "== Labels"
 label() { gh label create "$1" --repo "$REPO" --color "$2" --description "$3" --force > /dev/null; echo "  $1"; }
 label "area/protocol"     1d76db "JSON-RPC framing, message model, lifecycle"
@@ -55,7 +63,7 @@ done
 echo "== Milestones"
 milestone() {
     local title=$1 desc=$2
-    if gh api "repos/$REPO/milestones?state=all&per_page=100" -q '.[].title' | grep -qxF "$title"; then
+    if grep -qxF "$title" <<< "$milestones"; then
         echo "  $title (exists)"
     else
         gh api "repos/$REPO/milestones" -f title="$title" -f description="$desc" > /dev/null
@@ -73,7 +81,7 @@ if [ $CREATE_ISSUES -eq 1 ]; then
     echo "== Initial backlog"
     issue() {
         local title=$1 milestone=$2 labels=$3 body=$4
-        if gh issue list --repo "$REPO" --state all --search "in:title \"$title\"" --json title -q '.[].title' | grep -qxF "$title"; then
+        if grep -qxF "$title" <<< "$issues"; then
             echo "  exists: $title"
         else
             gh issue create --repo "$REPO" --title "$title" --milestone "$milestone" --label "$labels" --body "$body" > /dev/null
@@ -122,7 +130,7 @@ Fixtures: tabs, CRLF, non-ASCII BMP, astral characters (surrogate pairs), empty 
 fi
 
 echo "== Branch protection: main"
-if gh api "repos/$REPO/branches/main" > /dev/null 2>&1; then
+if [ "$main" = main ]; then
     gh api -X PUT "repos/$REPO/branches/main/protection" --input - > /dev/null <<JSON
 {
   "required_status_checks": { "strict": true, "contexts": ["$CI_CHECK", "$CI_CHECK_MACOS", "$CI_CHECK_VSCODE", "$CI_CHECK_LAZYVIM"] },

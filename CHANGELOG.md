@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - For contributors, the [VSIX check](docs/releasing.md#how-the-workflow-works) now rejects an extension whose packaged `main` points to a different module, even when the expected file is present.
 - An unsupported [compiler flag](docs/configuration.md#compiler-flags) in a version 2 project file no longer produces an error that refers to version 1.
 - Deleting the last file selected by a project's glob now clears its [diagnostics](docs/architecture.md#semantic-diagnostics) in the editor when the watcher reports the deletion.
+- For contributors, the [GitHub setup script](scripts/github-setup.sh) now stops on a failed milestone, issue or branch lookup. It could create duplicate backlog items or skip branch protection and still report success.
 - For contributors, CI no longer emits a [dependency cache key](docs/development.md#build-and-test) when it cannot read the VS Code client's `package.json` or `package-lock.json`.
 - For contributors, the [Neovim test](test/e2e/RESULTS.md#the-headless-neovim-writer) now records results when Bash uses a decimal comma in its launch timestamp.
 - For contributors, the [Neovim test](editors/nvim/README.md#result-stream) now clears an earlier result stream even on a usage error. It refuses a results file that would overwrite the server or worker.
