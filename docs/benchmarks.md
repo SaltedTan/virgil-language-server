@@ -332,9 +332,11 @@ its reply. `diagnostic_latency_ms` runs from that same send to publication of th
 exact semantic diagnostic at the final version. `worker_replacements` counts
 informational reclaims, and `worker_starts` counts completed spawn-to-handshake
 probes. The sample retains every emitted probe, including incomplete cancelled
-transactions; `--require-probes` requires the final useful query and automatic
-analysis to finish. These metrics describe a fixed burst followed by a pause,
-not continuous typing or a general cancellation latency budget.
+transactions. With `--require-probes`, the final query and automatic analysis
+must both start after the fourth parser diagnostic probe. Each must emit a
+worker result and a round trip for its server request, and the automatic
+analysis must install a snapshot. A cancelled query finishing late cannot
+satisfy either check. These metrics describe a fixed burst followed by a pause.
 
 ### Editor session
 
