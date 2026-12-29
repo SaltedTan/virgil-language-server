@@ -150,6 +150,8 @@ If an event is nested too deeply for Python to read or check, the validator repo
 
 ## The headless Neovim writer
 
+The Neovim and LazyVim writers accept Bash timestamps with either a decimal comma or a decimal point. Both also accept whole seconds from `date +%s`.
+
 `test/e2e/nvim/run.sh --results FILE` writes one `nvim` stream to `FILE`. [`nvim/results.py`](nvim/results.py), which `run.sh` calls, is the only code that writes it. The stream is opt-in: without `--results`, the test's output, exit statuses, deadline, and skips are as they were, and CI runs it that way. It is evidence for that one suite only: the writer doesn't select a release's streams, decide what a release requires, or render tables. The [Neovim guide](../../editors/nvim/README.md#result-stream) shows how to run it and inspect a failure.
 
 - **Plan.** `expected` is every `nvim` check of `coverage.json` in the `main` and `wrapper` profiles, once. No `nvim` check has a condition, so `facts` is empty. The writer refuses a manifest that gives an `nvim` check a condition or a repeated profile, which it can't decide.

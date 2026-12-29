@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An unsupported [compiler flag](docs/configuration.md#compiler-flags) in a version 2 project file no longer produces an error that refers to version 1.
 - Deleting the last file selected by a project's glob now clears its [diagnostics](docs/architecture.md#semantic-diagnostics) in the editor when the watcher reports the deletion.
 - For contributors, CI no longer emits a [dependency cache key](docs/development.md#build-and-test) when it cannot read the VS Code client's `package.json` or `package-lock.json`.
+- For contributors, the [Neovim test](test/e2e/RESULTS.md#the-headless-neovim-writer) now records results when Bash uses a decimal comma in its launch timestamp.
 - For contributors, the [Neovim test](editors/nvim/README.md#result-stream) now clears an earlier result stream even on a usage error. It refuses a results file that would overwrite the server or worker.
 - For contributors, the [LazyVim test](test/e2e/lazyvim/README.md#result-stream) no longer empties the server executable when an option such as `--out` has `--results` as its value. The launcher also refuses to write results over the server, worker or archive.
 - [Project file diagnostics](docs/configuration.md#configuration-diagnostics) now report invalid patterns and compiler flags even when another entry in the same array is a number or another non-string value.

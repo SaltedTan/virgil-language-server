@@ -726,6 +726,18 @@ class StreamTest(Case):
         self.assertEqual(provenance["server"]["sha256"], sha256(SERVER))
         self.assertNoWork()
 
+    def test_decimal_comma_launch_time(self):
+        # Supply Bash's localized EPOCHREALTIME without requiring that locale.
+        common = ["--stream", self.stream, "--server", SERVER, "--launched-at", "1700000000,125000"]
+        for step, options, expected in (
+                ("start", ["--preflight-failure", "no Neovim", "--failure-code", "neovim-missing"], 0),
+                ("end", ["--exit-code", "1"], 1)):
+            result = subprocess.run([sys.executable, RESULTS, step, *common, *options, "--", RUN],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertEqual(self.validate().end["status"], "unavailable")
+        self.assertEqual(self.checks()["nvim.infrastructure.preflight"]["startedAt"], "2023-11-14T22:13:20.125Z")
+
     def test_old_neovim(self):
         self.env["FAKE_NVIM_VERSION"] = "NVIM v0.10.4"
         run = self.assertFailed(self.run_sh(), "unavailable")
