@@ -688,13 +688,25 @@ test('Apple Silicon JVM bundle says that it needs no Rosetta or Java', async () 
   await host.extension.deactivate();
 });
 
+test('a missing absolute override names the setting even when a bundle is available', async () => {
+  const host = extensionHost({ target: 'linux-x64', platform: 'linux', arch: 'x64', missing: '/server/virgil-lsp' });
+  await host.activate();
+  assert.equal(host.clients.length, 0);
+  assert.ok(host.messages.includes(
+    'The server did not start: /server/virgil-lsp (from virgil.server.path) is missing or not an executable file.',
+  ), host.messages.join('\n'));
+});
+
 for (const name of ['virgil-lsp', 'virgil-lsp-worker']) {
   test(`a broken bundle (${name}) does not fall back to PATH`, async () => {
     const host = extensionHost({ settings: { 'virgil.server.path': '' }, target: 'linux-x64',
       platform: 'linux', arch: 'x64', env: { PATH: '/bin' }, missing: `/extension/server/${name}` });
     await host.activate();
     assert.equal(host.clients.length, 0);
-    assert.ok(host.messages.some((m) => m.includes('The server did not start:') && m.includes(name)));
+    const failure = host.messages.find((m) => m.startsWith('The server did not start:'));
+    assert.ok(failure?.includes(`/extension/server/${name}`), host.messages.join('\n'));
+    assert.doesNotMatch(failure, /virgil\.server\.path/);
+    if (name === 'virgil-lsp') assert.match(failure, /bundled server/);
   });
 }
 for (const key of ['types', 'parameterNames']) {
