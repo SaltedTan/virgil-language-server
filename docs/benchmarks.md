@@ -3874,7 +3874,9 @@ version; session snapshots must include every queried document. Every negative
 control and designated session-oracle step must carry a rejected injection with
 every answer its oracle has.
 
-The modes must use distinct server processes. Each state's warm and cold records
+The modes must use distinct server processes. Within each session, the oracle,
+warm and cold records must give three distinct positive integer server PIDs.
+Each state's warm and cold records
 must name the same nonempty list of distinct changed paths from `texts.current`.
 Changed open sources must be at version 1 cold and version 2 warm; changed
 sources in the closed-file-on-disk states must have null versions in both modes.
