@@ -73,11 +73,7 @@ def PAR = [
 	"Pair 23 one/One.v3 20:7-20:11"
 ];
 
-class WorkspaceSymbolTestSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def store = server.documents;
-	var base: string;
+class WorkspaceSymbolTestSession extends LspTestSession {
 	var nextId = 100;
 	// The text of one/One.v3.
 	var one: string;
@@ -85,70 +81,17 @@ class WorkspaceSymbolTestSession {
 	// waited.
 	def replies = Vector<HashMap<string, JsonValue>>.new();
 
-	new(t: Tester, one) {
-		base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", "workspace-symbols"));
+	new(t: Tester, one) super(ProjectTestFiles.fixture("workspace-symbols")) {
 		write(t, ".virgil-lsp.json", CONFIG);
 		write(t, "one/One.v3", one);
 		write(t, "two/Two.v3", TWO);
 		write(t, "shared/Shared.v3", SHARED);
 		write(t, "lib/Lib.v3", LIB);
-		HostOs.ignoreSigpipe();
-		var params = Strings.newMap<JsonValue>();
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-		params["capabilities"] = JsonRpcJsonParser.new(CAPABILITIES).parseDocument();
-		server.sendNotification = receive;
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+		initialize(receive, JsonRpcJsonParser.new(CAPABILITIES).parseDocument());
 	}
 	def receive(bytes: Array<byte>) {
 		var msg = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
 		if (msg.has("id") && !msg.has("method")) replies.put(msg);
-	}
-	def path(name: string) -> string { return ProjectFiles.join(base, name); }
-	def uri(name: string) -> string { return ProjectFiles.uri(path(name)); }
-	def write(t: Tester, name: string, text: string) {
-		var fd = System.fileOpen(path(name), false);
-		t.assert(fd >= 0, "fixture source written");
-		if (fd < 0) return;
-		System.fileWriteK(fd, text, 0, text.length);
-		System.fileClose(fd);
-	}
-	// Removes {name}, so that a configuration written by one test does not
-	// load in the next.
-	def remove(t: Tester, name: string) {
-		var pid = HostOs.spawn(["/bin/rm\x00", "-f\x00", Arrays.concat(path(name), "\x00")], [0, 1, 2]);
-		t.assert(pid > 0, "fixture removal started");
-		if (pid <= 0) return;
-		var status = Array<int>.new(1);
-		t.asserti(pid, HostOs.wait(pid, status));
-		t.asserti(0, status[0]);
-	}
-	def open(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(name: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
-	}
-	def reportChanged(name: string) {
-		var change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		change["uri"] = JsonValue.String(uri(name));
-		change["type"] = JsonValue.Int(2);
-		params["changes"] = JsonValue.JArray([JsonValue.JObject(change)]);
-		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
 	}
 	// Opens the sources of both projects, which analyzes both, and settles.
 	// Those analyses are partial, without the closed shared/ and lib/ files,
@@ -167,10 +110,6 @@ class WorkspaceSymbolTestSession {
 			var snapshot = context(name).snapshot;
 			t.assert(snapshot != null && snapshot.complete, "a complete analysis of each project");
 		}
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		while (server.analyzing()) poll();
 	}
 	def poll() {
 		var fds = Array<int>.new(4);
@@ -192,9 +131,9 @@ class WorkspaceSymbolTestSession {
 		}
 		t.assert(reply == null, "the request waits for complete analyses");
 		settle();
-		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
-		t.fail("the request was answered once the analyses ended");
-		return null;
+		var response = LspTestMessages.reply(replies, id);
+		if (response == null) t.fail("the request was answered once the analyses ended");
+		return response;
 	}
 	// Each symbol that {query} returns, as "name kind path line:character-line:character",
 	// with the path relative to the fixture, answered at once.
@@ -883,11 +822,7 @@ class PartialSymbolSession(t: Tester, count: int) {
 		write(Strings.format1("p%d/Closed.v3", n), closedText(n));
 	}
 	def write(name: string, text: string) {
-		var fd = System.fileOpen(ProjectFiles.join(base, name), false);
-		t.assert(fd >= 0, "fixture source written");
-		if (fd < 0) return;
-		System.fileWriteK(fd, text, 0, text.length);
-		System.fileClose(fd);
+		ProjectTestFiles.write(t, ProjectFiles.join(base, name), text);
 	}
 	def receive(bytes: Array<byte>) {
 		var msg = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
@@ -945,8 +880,7 @@ class PartialSymbolSession(t: Tester, count: int) {
 	}
 	// The first reply to {id}, or null if it has none yet.
 	def reply(id: int) -> HashMap<string, JsonValue> {
-		for (i < replies.length) if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
-		return null;
+		return LspTestMessages.reply(replies, id);
 	}
 	// The number of replies to {id}.
 	def replyCount(id: int) -> int {

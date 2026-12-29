@@ -1,0 +1,135 @@
+// Copyright 2026 The Virgil Language Server Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+// Each fixture owns its server and worker. Write the sources and install
+// any extra callbacks before sending initialize.
+class LspTestSession(base: string) {
+	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
+	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
+	def store = server.documents;
+
+	def initialize(receive: Array<byte> -> void, capabilities: JsonValue) -> Array<byte> {
+		HostOs.ignoreSigpipe();
+		server.sendNotification = receive;
+		var params = Strings.newMap<JsonValue>();
+		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
+		if (capabilities != JsonValue.Null) params["capabilities"] = capabilities;
+		return server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+	}
+	def path(name: string) -> string { return ProjectFiles.join(base, name); }
+	def uri(name: string) -> string { return ProjectFiles.uri(path(name)); }
+	// Writing or removing a fixture does not send a watcher event.
+	def write(t: Tester, name: string, text: string) {
+		ProjectTestFiles.write(t, path(name), text);
+	}
+	def remove(t: Tester, name: string) {
+		ProjectTestFiles.remove(t, path(name));
+	}
+	def open(name: string, version: int, text: string) {
+		openUri(uri(name), version, text);
+	}
+	def openUri(uri: string, version: int, text: string) {
+		LspTestMessages.open(server, uri, "virgil", version, text);
+	}
+	def change(name: string, version: int, text: string) {
+		LspTestMessages.change(server, uri(name), version, [text]);
+	}
+	def reportChanged(name: string) {
+		LspTestMessages.watched(server, uri(name), 2);
+	}
+	// Poll until no analysis runs or waits, including the debounce interval.
+	def settle() {
+		var fds = Array<int>.new(4);
+		while (server.analyzing()) {
+			var count = supervisor.pollFds(fds, 0);
+			HostOs.poll(fds, count, server.pollTimeout());
+			server.onPoll();
+		}
+	}
+}
+
+// Requests in these suites deliver replies through the sink, even when
+// answered immediately. Keep handle()'s return value for separate checks.
+class LspRequestSession extends LspTestSession {
+	def replies = Vector<HashMap<string, JsonValue>>.new();
+	var nextId = 100;
+	var handled: Array<byte>;
+
+	new(fixture: string) super(ProjectTestFiles.fixture(fixture)) { }
+
+	def receive(bytes: Array<byte>) {
+		var parsed = JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v;
+		if (parsed.has("id")) replies.put(parsed);
+	}
+	def positionParams(name: string, line: int, character: int) -> JsonRpcParams {
+		return JsonRpcParams.ByName(LspTestMessages.position(uri(name), line, character));
+	}
+	def reply(id: int) -> HashMap<string, JsonValue> {
+		return LspTestMessages.reply(replies, id);
+	}
+	def result(t: Tester, id: int) -> JsonValue {
+		var r = reply(id);
+		t.assert(r != null, "the request was answered");
+		if (r == null) return JsonValue.Null;
+		t.assert(r.has("result"), "the request succeeded");
+		return r["result"];
+	}
+}
+
+// Rename can replace its server. Always send to the current one.
+component LspTestMessages {
+	def open(server: LspServer, uri: string, language: string, version: int, text: string) {
+		var doc = Strings.newMap<JsonValue>();
+		doc["uri"] = JsonValue.String(uri);
+		doc["languageId"] = JsonValue.String(language);
+		doc["version"] = JsonValue.Int(version);
+		doc["text"] = JsonValue.String(text);
+		notify(server, "textDocument/didOpen", doc, null);
+	}
+	// An empty array advances the version without changing the text.
+	def change(server: LspServer, uri: string, version: int, texts: Array<string>) {
+		var doc = Strings.newMap<JsonValue>();
+		doc["uri"] = JsonValue.String(uri);
+		doc["version"] = JsonValue.Int(version);
+		var changes = Array<JsonValue>.new(texts.length);
+		for (i < texts.length) {
+			var change = Strings.newMap<JsonValue>();
+			change["text"] = JsonValue.String(texts[i]);
+			changes[i] = JsonValue.JObject(change);
+		}
+		notify(server, "textDocument/didChange", doc, changes);
+	}
+	def notifyDocument(server: LspServer, method: string, uri: string) {
+		var doc = Strings.newMap<JsonValue>();
+		doc["uri"] = JsonValue.String(uri);
+		notify(server, method, doc, null);
+	}
+	private def notify(server: LspServer, method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
+		var params = Strings.newMap<JsonValue>();
+		params["textDocument"] = JsonValue.JObject(doc);
+		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
+		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
+	}
+	def watched(server: LspServer, uri: string, kind: int) {
+		var change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
+		change["uri"] = JsonValue.String(uri);
+		change["type"] = JsonValue.Int(kind);
+		params["changes"] = JsonValue.JArray([JsonValue.JObject(change)]);
+		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
+	}
+	def position(uri: string, line: int, character: int) -> HashMap<string, JsonValue> {
+		var doc = Strings.newMap<JsonValue>(), position = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
+		doc["uri"] = JsonValue.String(uri);
+		position["line"] = JsonValue.Int(line);
+		position["character"] = JsonValue.Int(character);
+		params["textDocument"] = JsonValue.JObject(doc);
+		params["position"] = JsonValue.JObject(position);
+		return params;
+	}
+	def reply(replies: Vector<HashMap<string, JsonValue>>, id: int) -> HashMap<string, JsonValue> {
+		for (i < replies.length) {
+			if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
+		}
+		return null;
+	}
+}

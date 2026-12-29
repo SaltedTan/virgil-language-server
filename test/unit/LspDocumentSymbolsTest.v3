@@ -560,11 +560,11 @@ def test_symbol_byte_bound_escaped_names(t: Tester) {
 // A hierarchical symbol's detail counts toward the byte bound.
 def test_symbol_details_byte_bound(t: Tester) {
 	var s = SymbolTestSession.new(t);
-	s.open(s.uri(), 1, DETAILS);
+	s.open(SYMBOLS, 1, DETAILS);
 	s.settle();
-	var a = resultOf(t, symbolReply(s.server, s.uri()));
+	var a = resultOf(t, symbolReply(s.server, s.uri(SYMBOLS)));
 	t.assert_string(DETAILS_OUTLINE, details(a));
-	checkByteBound(t, s.server, symbolReply(_, s.uri()), estimate(s.server, a));
+	checkByteBound(t, s.server, symbolReply(_, s.uri(SYMBOLS)), estimate(s.server, a));
 	s.server.close();
 }
 
@@ -645,6 +645,7 @@ def test_symbol_default_case(t: Tester) {
 	checkBytes(t, a[1].children[0].children[0], text, "x", AnalysisDeclKind.FIELD, "x: int", 0, 0);
 }
 
+def SYMBOLS = "Symbols.v3";
 // Every kind of outline symbol, after non-ASCII text, and a tab and non-ASCII
 // text in a block comment on the line of a declaration (U+00E9, two UTF-8
 // bytes and one UTF-16 unit; U+1D11E, four bytes and two units).
@@ -654,67 +655,21 @@ def DETAILS_OUTLINE = "Opt = type Opt<T>\n  None = case None\n  Some = case Some
 
 // The real worker analyzes the document-symbols fixture project, the build's
 // own copy, whose Symbols.v3 each session writes before the project loads.
-class SymbolTestSession {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	var base: string;
+class SymbolTestSession extends LspTestSession {
 	var nextId = 100;
-	new(t: Tester) {
-		base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "project-fixtures/document-symbols");
-		var fd = System.fileOpen(ProjectFiles.join(base, "Symbols.v3"), false);
-		t.assert(fd >= 0, "fixture source written");
-		if (fd >= 0) {
-			System.fileWriteK(fd, DETAILS, 0, DETAILS.length);
-			System.fileClose(fd);
-		}
-		HostOs.ignoreSigpipe();
-		var params = Strings.newMap<JsonValue>();
-		params["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
+	new(t: Tester) super(ProjectTestFiles.fixture("document-symbols")) {
+		write(t, SYMBOLS, DETAILS);
 		var documentSymbol = Strings.newMap<JsonValue>();
 		documentSymbol["hierarchicalDocumentSymbolSupport"] = JsonValue.Bool(true);
 		var textDocument = Strings.newMap<JsonValue>();
 		textDocument["documentSymbol"] = JsonValue.JObject(documentSymbol);
 		var capabilities = Strings.newMap<JsonValue>();
 		capabilities["textDocument"] = JsonValue.JObject(textDocument);
-		params["capabilities"] = JsonValue.JObject(capabilities);
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(params)).encode());
+		initialize(null, JsonValue.JObject(capabilities));
 	}
-	def uri() -> string { return ProjectFiles.uri(ProjectFiles.join(base, "Symbols.v3")); }
-	def snapshot() -> AnalysisSnapshot { return server.projects.forDocument(uri()).active.snapshot; }
-	def open(uri: string, version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri);
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
-	}
-	def change(version: int, text: string) {
-		var doc = Strings.newMap<JsonValue>(), change = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri());
-		doc["version"] = JsonValue.Int(version);
-		change["text"] = JsonValue.String(text);
-		notify("textDocument/didChange", doc, [JsonValue.JObject(change)]);
-	}
+	def snapshot() -> AnalysisSnapshot { return server.projects.forDocument(uri(SYMBOLS)).active.snapshot; }
 	def close() {
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri());
-		notify("textDocument/didClose", doc, null);
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
-	}
-	// Polls until no analysis runs or waits, including the debounce interval.
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
+		LspTestMessages.notifyDocument(server, "textDocument/didClose", uri(SYMBOLS));
 	}
 	// The outline of {uri}, which the request's own reply carries: it never
 	// waits for an analysis.
@@ -767,13 +722,13 @@ def checkNoDetails(t: Tester, a: Array<JsonValue>) {
 
 def test_symbol_details(t: Tester) {
 	var s = SymbolTestSession.new(t);
-	s.open(s.uri(), 1, DETAILS);
+	s.open(SYMBOLS, 1, DETAILS);
 	// The outline does not wait for the first analysis.
 	t.assert(s.server.analyzing() && s.snapshot() == null, "the first analysis is pending");
-	var before = s.outline(t, s.uri());
+	var before = s.outline(t, s.uri(SYMBOLS));
 	checkNoDetails(t, before);
 	s.settle();
-	var after = s.outline(t, s.uri());
+	var after = s.outline(t, s.uri(SYMBOLS));
 	t.assert_string(DETAILS_OUTLINE, details(after));
 	// Details change nothing else, and syntax ranges select the names after
 	// non-ASCII text and a tab in a block comment.
@@ -785,25 +740,25 @@ def test_symbol_details(t: Tester) {
 
 def test_symbol_details_stale(t: Tester) {
 	var s = SymbolTestSession.new(t);
-	s.open(s.uri(), 1, DETAILS);
+	s.open(SYMBOLS, 1, DETAILS);
 	s.settle();
-	var current = s.outline(t, s.uri());
+	var current = s.outline(t, s.uri(SYMBOLS));
 	t.assert_string(DETAILS_OUTLINE, details(current));
 	// An edit makes the retained snapshot stale at once, even with the same text.
-	s.change(2, DETAILS);
+	s.change(SYMBOLS, 2, DETAILS);
 	t.assert(s.snapshot() != null, "the snapshot of version 1 is retained");
-	var stale = s.outline(t, s.uri());
+	var stale = s.outline(t, s.uri(SYMBOLS));
 	checkNoDetails(t, stale);
 	t.assert_string(ranges(current), ranges(stale));
 	s.settle();
-	t.assert_string(DETAILS_OUTLINE, details(s.outline(t, s.uri())));
+	t.assert_string(DETAILS_OUTLINE, details(s.outline(t, s.uri(SYMBOLS))));
 	// Reopening with the same version is another record.
 	s.close();
-	t.asserti(0, s.outline(t, s.uri()).length);
-	s.open(s.uri(), 2, DETAILS);
-	checkNoDetails(t, s.outline(t, s.uri()));
+	t.asserti(0, s.outline(t, s.uri(SYMBOLS)).length);
+	s.open(SYMBOLS, 2, DETAILS);
+	checkNoDetails(t, s.outline(t, s.uri(SYMBOLS)));
 	s.settle();
-	t.assert_string(DETAILS_OUTLINE, details(s.outline(t, s.uri())));
+	t.assert_string(DETAILS_OUTLINE, details(s.outline(t, s.uri(SYMBOLS))));
 	s.server.close();
 }
 
@@ -812,16 +767,16 @@ def test_symbol_details_substituted(t: Tester) {
 	var original = "component A { def f() { } def a() -> int { return 1; } def b() -> bool { return true; } }";
 	var current = "component A { def f() { \r\n                           } def a() -> int { return 1; } def b() -> bool { return true; } }";
 	var enriched = "A = component A\n  f = def f()\n  a = def a() -> int\n  b = def b() -> bool\n";
-	s.open(s.uri(), 1, original);
+	s.open(SYMBOLS, 1, original);
 	s.settle();
-	t.assert_string(enriched, details(s.outline(t, s.uri())));
-	s.change(2, current);
+	t.assert_string(enriched, details(s.outline(t, s.uri(SYMBOLS))));
+	s.change(SYMBOLS, 2, current);
 	s.settle();
 	for (development in [false, true]) {
 		if (development) {
 			var generation = s.snapshot().generation;
 			var params = Strings.newMap<JsonValue>();
-			params["uri"] = JsonValue.String(s.uri());
+			params["uri"] = JsonValue.String(s.uri(SYMBOLS));
 			s.server.handle(JsonRpcMessage.Request(JsonRpcId.Int(s.nextId++), "virgil-lsp/analyze", JsonRpcParams.ByName(params)).encode());
 			t.assert(s.supervisor.busy(), "development analysis submitted");
 			s.settle();
@@ -829,9 +784,9 @@ def test_symbol_details_substituted(t: Tester) {
 		}
 		var snapshot = s.snapshot();
 		t.assert(snapshot.parsed && snapshot.degraded(), "cached body substituted");
-		t.assert(snapshot.matchesDocument(s.server.documents, s.uri()), "substitution has current overlay identity");
-		t.assert(snapshot.documentVersions[snapshot.documentIndex(s.uri())].substitution != null, "outlined file substituted");
-		var outline = s.outline(t, s.uri());
+		t.assert(snapshot.matchesDocument(s.server.documents, s.uri(SYMBOLS)), "substitution has current overlay identity");
+		t.assert(snapshot.documentVersions[snapshot.documentIndex(s.uri(SYMBOLS))].substitution != null, "outlined file substituted");
+		var outline = s.outline(t, s.uri(SYMBOLS));
 		t.assert_string("A\n  f\n  a\n  b\n", details(outline));
 		var members = children(outline[0]);
 		for (i = 1; i < members.length; i++) {
@@ -841,24 +796,24 @@ def test_symbol_details_substituted(t: Tester) {
 			checkPosition(t, selection["end"], 1, 34 + (i - 1) * 29);
 		}
 	}
-	s.change(3, original);
+	s.change(SYMBOLS, 3, original);
 	s.settle();
 	t.assert(!s.snapshot().degraded(), "repair restores current analyzed text");
-	t.assert_string(enriched, details(s.outline(t, s.uri())));
+	t.assert_string(enriched, details(s.outline(t, s.uri(SYMBOLS))));
 	s.server.close();
 }
 
 def test_symbol_details_outside_project(t: Tester) {
 	var s = SymbolTestSession.new(t);
-	s.open(s.uri(), 1, DETAILS);
+	s.open(SYMBOLS, 1, DETAILS);
 	s.settle();
-	t.assert_string(DETAILS_OUTLINE, details(s.outline(t, s.uri())));
+	t.assert_string(DETAILS_OUTLINE, details(s.outline(t, s.uri(SYMBOLS))));
 	// The same text in a document of no project has the same outline, without details.
 	var outside = "untitled:outside.v3";
-	s.open(outside, 1, DETAILS);
+	s.openUri(outside, 1, DETAILS);
 	s.settle();
 	var a = s.outline(t, outside);
 	checkNoDetails(t, a);
-	t.assert_string(ranges(s.outline(t, s.uri())), ranges(a));
+	t.assert_string(ranges(s.outline(t, s.uri(SYMBOLS))), ranges(a));
 	s.server.close();
 }

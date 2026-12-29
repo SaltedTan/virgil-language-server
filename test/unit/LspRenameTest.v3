@@ -132,16 +132,6 @@ def stringAt(v: JsonValue, key: string) -> string {
 def array(v: JsonValue) -> Array<JsonValue> {
 	return if(JsonValue.JArray.?(v), JsonValue.JArray.!(v).v, []);
 }
-def writeFile(t: Tester, path: string, text: string) {
-	var fd = System.fileOpen(path, false);
-	t.assert(fd >= 0, "fixture file written");
-	if (fd < 0) return;
-	System.fileWriteK(fd, text, 0, text.length);
-	System.fileClose(fd);
-}
-def fixtureDirectory(fixture: string) -> string {
-	return ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), ProjectFiles.join("project-fixtures", fixture));
-}
 // A source of a session: its text as the editor or the disk has it, and its
 // open version, or -1 while it is closed.
 class RenameTestFile(name: string) {
@@ -168,7 +158,7 @@ class RenameTestSession {
 	// real one if it is null.
 	new(fixture: string, sources: Array<(string, string)>, documentChanges: bool, worker: string, t: Tester) {
 		supervisor = AnalysisSupervisor.new(if(worker != null, worker, WorkerProcesses.defaultPath()), limits);
-		base = fixtureDirectory(fixture);
+		base = ProjectTestFiles.fixture(fixture);
 		for (source in sources) write(t, source.0, source.1);
 		this.documentChangesCapability = documentChanges;
 		initialize(t, null);
@@ -221,63 +211,36 @@ class RenameTestSession {
 	def text(name: string) -> string { return file(name).text; }
 	// Writes {name} on disk, without a file event.
 	def write(t: Tester, name: string, text: string) {
-		writeFile(t, path(name), text);
+		ProjectTestFiles.write(t, path(name), text);
 		var f = file(name);
 		if (f.version < 0) f.text = text;
 	}
 	def reportChanged(name: string) {
-		var change = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		change["uri"] = JsonValue.String(uri(name));
-		change["type"] = JsonValue.Int(2);
-		params["changes"] = JsonValue.JArray([JsonValue.JObject(change)]);
-		server.handle(JsonRpcMessage.Notification("workspace/didChangeWatchedFiles", JsonRpcParams.ByName(params)).encode());
+		LspTestMessages.watched(server, uri(name), 2);
 	}
 	def open(name: string, version: int, text: string) {
-		var f = file(name), doc = Strings.newMap<JsonValue>();
+		var f = file(name);
 		f.text = text;
 		f.version = version;
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["languageId"] = JsonValue.String("virgil");
-		doc["version"] = JsonValue.Int(version);
-		doc["text"] = JsonValue.String(text);
-		notify("textDocument/didOpen", doc, null);
+		LspTestMessages.open(server, uri(name), "virgil", version, text);
 	}
 	def closeDocument(name: string) {
 		file(name).version = -1;
-		var doc = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		notify("textDocument/didClose", doc, null);
+		LspTestMessages.notifyDocument(server, "textDocument/didClose", uri(name));
 	}
 	def change(name: string, version: int, text: string) {
 		changeBatch(name, version, [text]);
 	}
 	def changeBatch(name: string, version: int, texts: Array<string>) {
-		var f = file(name), doc = Strings.newMap<JsonValue>();
+		var f = file(name);
 		f.text = texts[texts.length - 1];
 		f.version = version;
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		var changes = Array<JsonValue>.new(texts.length);
-		for (i < texts.length) {
-			var change = Strings.newMap<JsonValue>();
-			change["text"] = JsonValue.String(texts[i]);
-			changes[i] = JsonValue.JObject(change);
-		}
-		notify("textDocument/didChange", doc, changes);
+		LspTestMessages.change(server, uri(name), version, texts);
 	}
 	// A didChange with no content changes: the text stays, the version moves.
 	def versionOnly(name: string, version: int) {
-		var f = file(name), doc = Strings.newMap<JsonValue>();
-		f.version = version;
-		doc["uri"] = JsonValue.String(uri(name));
-		doc["version"] = JsonValue.Int(version);
-		notify("textDocument/didChange", doc, []);
-	}
-	private def notify(method: string, doc: HashMap<string, JsonValue>, changes: Array<JsonValue>) {
-		var params = Strings.newMap<JsonValue>();
-		params["textDocument"] = JsonValue.JObject(doc);
-		if (changes != null) params["contentChanges"] = JsonValue.JArray(changes);
-		server.handle(JsonRpcMessage.Notification(method, JsonRpcParams.ByName(params)).encode());
+		file(name).version = version;
+		LspTestMessages.change(server, uri(name), version, []);
 	}
 	// Polls until no analysis or preflight runs or waits. While none runs,
 	// nothing can happen until a context is due, so it advances the debounce
@@ -292,13 +255,7 @@ class RenameTestSession {
 		}
 	}
 	def params(name: string, line: int, character: int) -> HashMap<string, JsonValue> {
-		var doc = Strings.newMap<JsonValue>(), position = Strings.newMap<JsonValue>(), params = Strings.newMap<JsonValue>();
-		doc["uri"] = JsonValue.String(uri(name));
-		position["line"] = JsonValue.Int(line);
-		position["character"] = JsonValue.Int(character);
-		params["textDocument"] = JsonValue.JObject(doc);
-		params["position"] = JsonValue.JObject(position);
-		return params;
+		return LspTestMessages.position(uri(name), line, character);
 	}
 	// Sends a request with {params} and returns its id. Replies use the sink.
 	def send(t: Tester, method: string, params: HashMap<string, JsonValue>) -> int {
@@ -332,10 +289,7 @@ class RenameTestSession {
 	}
 	// The response to {id}, or null if none has arrived.
 	def reply(id: int) -> HashMap<string, JsonValue> {
-		for (i < replies.length) {
-			if (replies[i]["id"] == JsonValue.Int(id)) return replies[i];
-		}
-		return null;
+		return LspTestMessages.reply(replies, id);
 	}
 	// The number of responses to {id}.
 	def count(id: int) -> int {

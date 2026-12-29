@@ -245,28 +245,13 @@ def developmentRequest(t: Tester, n: int) {
 
 // A server with automatic analysis of the colliding-diagnostics fixture of
 // {n} files.
-class CollidingProgramSession(n: int) {
-	def supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	def server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	def base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), Strings.format1("project-fixtures/colliding-diagnostics/%d", n));
+class CollidingProgramSession extends LspTestSession {
 	def messages = Vector<HashMap<string, JsonValue>>.new();
-	new() {
-		HostOs.ignoreSigpipe();
-		server.sendNotification = receive;
-		var initialize = Strings.newMap<JsonValue>();
-		initialize["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-		server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(initialize)).encode());
+	new(n: int) super(ProjectTestFiles.fixture(Strings.format1("colliding-diagnostics/%d", n))) {
+		initialize(receive, JsonValue.Null);
 	}
 	def receive(bytes: Array<byte>) {
 		messages.put(JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v);
-	}
-	def settle() {
-		var fds = Array<int>.new(4);
-		while (server.analyzing()) {
-			var count = supervisor.pollFds(fds, 0);
-			HostOs.poll(fds, count, server.pollTimeout());
-			server.onPoll();
-		}
 	}
 }
 // The fixture's sizes are fixed, so this test does not use scales().
