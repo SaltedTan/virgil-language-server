@@ -322,7 +322,13 @@ document's current overlay. The only action is **Insert missing ";"**, with
 and unknown documents return `[]`; malformed params get `InvalidParams`, and
 the ordinary [lifecycle](#lifecycle) gates apply.
 
-The handler first checks the client's capabilities and `context.only`. A kind
+Each diagnostic in `context.diagnostics` must have a range and a string
+`message`. Its `source` is optional and must be a string when present. A
+diagnostic without a source cannot select a fix, but another diagnostic in
+the same request can. A malformed diagnostic anywhere in the array makes
+the entire request invalid.
+
+After validation the handler checks the client's capabilities and `context.only`. A kind
 of `quickfix` or its ancestor (the empty kind) accepts the fix; `refactor`, a
 child such as `quickfix.other`, and an empty `only` array do not. If
 `context.diagnostics` is present, even as an empty array, the request costs no
