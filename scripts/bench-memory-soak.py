@@ -221,6 +221,8 @@ class Workers:
         self.max_analyses = max_analyses
         self.workers, self.findings = [], []
         self.heap = None
+        self.roundtrips = 0
+        self.transaction = None
         self.state = {}
         self.pending = None  # (worker, reason) after a state that reached a limit
 
@@ -231,7 +233,7 @@ class Workers:
         for line in text.splitlines():
             probe = PROBE.match(line)
             if probe and probe[1] == "server":
-                self.probe(probe[3], int(probe[4]))
+                self.probe(int(probe[2]), probe[3], int(probe[4]))
                 continue
             retired = RETIRED.match(line)
             if retired:
@@ -239,7 +241,7 @@ class Workers:
                 continue
             failed = FAILED.match(line)
             if failed:
-                self.miss()
+                self.end()
                 worker = self.current()
                 if worker and worker["pid"] == int(failed[1]):
                     worker["ended"] = {"reason": "failed", "detail": failed[2], "status": failed[3]}
@@ -248,11 +250,11 @@ class Workers:
                 else:
                     self.findings.append({"bound": "retirement", "detail": "failure of an unknown worker", "line": line})
 
-    def probe(self, metric, value):
+    def probe(self, transaction, metric, value):
         if metric == "worker_heap_bytes":
             self.heap = value
         elif metric == "worker_pid":
-            self.miss()
+            self.end()
             if self.current():
                 self.findings.append({"bound": "retirement", "detail": "a worker started before the last one ended",
                                       "previous": self.current()["pid"], "pid": value})
@@ -260,11 +262,20 @@ class Workers:
             self.workers.append({"pid": value, "heap_bytes": self.heap, "analyses": 0, "last_state": None,
                                  "drift": 0, "ended": None})
             self.heap = None
+            self.roundtrips = 0
+        elif metric == "roundtrip_us":
+            self.end()
+            self.transaction = transaction
+            self.roundtrips += 1
         elif metric in STATE:
+            if transaction != self.transaction or metric in self.state:
+                self.findings.append({"bound": "retirement", "detail": "unexpected worker state field",
+                                      "transaction": transaction, "field": metric})
+                return
             self.state[metric] = value
-            if all(name in self.state for name in STATE):
+            if len(self.state) == len(STATE):
                 state, self.state = self.state, {}
-                self.miss()
+                self.transaction = None
                 worker = self.current()
                 if worker is None:
                     self.findings.append({"bound": "retirement", "detail": "an analysis without a started worker",
@@ -286,7 +297,7 @@ class Workers:
         difference changes, by a reset, a missing increment, or a skip."""
         reported = state["worker_analyses"]
         last = (worker["last_state"] or {}).get("worker_analyses", 0)
-        drift = reported - worker["analyses"]
+        drift = reported - self.roundtrips
         if drift == worker["drift"]:
             return
         worker["drift"] = drift
@@ -294,9 +305,10 @@ class Workers:
                   "the worker's analysis count didn't advance" if reported == last else
                   "the worker counted analyses that the trace doesn't show")
         self.findings.append({"bound": "retirement", "detail": detail, "pid": worker["pid"],
-                              "reported": reported, "previous": last, "observed": worker["analyses"]})
+                              "reported": reported, "previous": last, "observed": self.roundtrips})
 
     def retired(self, match):
+        self.check_incomplete()
         pid = int(match[1])
         if match[2]:
             reason, value, limit = "count", int(match[2]), int(match[3])
@@ -316,16 +328,21 @@ class Workers:
             self.findings.append({"bound": "retirement", "detail": "misclassified retirement", "pid": pid,
                                   "logged": reason, "predicted": predicted, "state": worker["last_state"]})
 
-    def miss(self):
+    def check_incomplete(self):
+        if self.transaction is not None:
+            self.findings.append({"bound": "retirement", "detail": "incomplete worker state",
+                                  "transaction": self.transaction, "missing": [k for k in STATE if k not in self.state]})
+            self.transaction = None
+            self.state = {}
+
+    def end(self):
+        """No more state or retirement can arrive for the preceding round trip."""
+        self.check_incomplete()
         if self.pending:
             worker, reason = self.pending
             self.pending = None
             self.findings.append({"bound": "retirement", "detail": "a limit was reached without retirement",
                                   "pid": worker["pid"], "reason": reason, "state": worker["last_state"]})
-
-    def end(self):
-        """The trace is complete: a limit reached last must have retired its worker."""
-        self.miss()
 
     def summary(self):
         reasons = collections.Counter((w["ended"] or {}).get("reason", "live at end") for w in self.workers)
