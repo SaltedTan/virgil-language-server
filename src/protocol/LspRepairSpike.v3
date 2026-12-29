@@ -95,22 +95,26 @@ class LspRepairSpike(supervisor: AnalysisSupervisor, sources: Array<AnalysisSour
 		copy[index] = AnalysisSource.new(sources[index].path, bytes);
 		return copy;
 	}
+	// A snapshot with diagnostics is still a completed analysis.
+	private def analyzeInputs(inputs: Array<AnalysisSource>) -> (AnalysisSnapshot, string) {
+		match (supervisor.analyze(inputs, options, null, AnalysisWire.WANT_OCCURRENCES)) {
+			Completed(s) => return (s, null);
+			Failed(failure, reason) => return (null, reason);
+			Pending => return (null, "the analysis did not complete");
+		}
+	}
 	// Analyzes {a} and evaluates it.
 	def analyze(a: LspRepairAttempt) -> LspRepairOutcome {
 		var outcome = LspRepairOutcome.new(a);
-		var snapshot: AnalysisSnapshot;
-		match (supervisor.analyze(repaired(a), options, null, AnalysisWire.WANT_OCCURRENCES)) {
-			Completed(s) => snapshot = s;
-			Failed(failure, reason) => outcome.failed = reason;
-			Pending => outcome.failed = "the analysis did not complete";
-		}
+		var inputs = repaired(a), result = analyzeInputs(inputs), snapshot = result.0;
+		outcome.failed = result.1;
 		if (snapshot == null) return outcome;
 		outcome.parsed = snapshot.parsed;
 		var map = LspRepairMapping.new(cursor, a.insert.length);
 		// The probe is the identifier at the cursor in the repaired text: the
 		// prefix and the sentinel, if it was inserted, and any identifier
 		// bytes after them.
-		var path = sources[index].path, text = repaired(a)[index].input;
+		var path = sources[index].path, text = inputs[index].input;
 		var probeStart = ctx.prefixStart, probeEnd = cursor;
 		if (Strings.startsWith(a.insert, SENTINEL)) {
 			probeEnd = cursor + SENTINEL.length;
@@ -163,8 +167,9 @@ class LspRepairSpike(supervisor: AnalysisSupervisor, sources: Array<AnalysisSour
 
 	// Runs every attempt and writes the report to {out}. With {runs} > 0,
 	// then times {runs} analyses of the first usable repair and of
-	// {original}, the inputs before any cut, alternately.
-	def report(out: StringBuilder -> void, original: Array<AnalysisSource>, runs: int) -> bool {
+	// {original}, the inputs before any cut, alternately. Returns whether
+	// a repair was usable and any error that prevented a complete report.
+	def report(out: StringBuilder -> void, original: Array<AnalysisSource>, runs: int) -> (bool, string) {
 		var buf = StringBuilder.new();
 		buf.put2("case: %s@%d", sources[index].path, cursor);
 		buf.put1(" member=%s", if(ctx.member(), "yes", "no"));
@@ -181,7 +186,7 @@ class LspRepairSpike(supervisor: AnalysisSupervisor, sources: Array<AnalysisSour
 			if (o.failed != null) {
 				buf.put1(" failed=%s\n", o.failed);
 				out(buf);
-				continue;
+				return (false, Strings.format2("repair attempt %s failed: %s", a.kind, o.failed));
 			}
 			buf.put1(" parsed=%s", if(o.parsed, "yes", "no"));
 			buf.put1(" others=%d", o.others);
@@ -206,23 +211,21 @@ class LspRepairSpike(supervisor: AnalysisSupervisor, sources: Array<AnalysisSour
 		out(buf);
 		if (runs > 0) {
 			var timed = if(usable != null, usable.attempt, LspRepairAttempt.new("unchanged", ""));
-			var inputs = repaired(timed);
 			var a = Array<int>.new(runs), b = Array<int>.new(runs);
+			var pair = [(repaired(timed), a, "repaired"), (original, b, "original")];
 			for (i < runs) {
-				a[i] = time(inputs);
-				b[i] = time(original);
+				for (sample in pair) {
+					var start = System.ticksUs();
+					var result = analyzeInputs(sample.0);
+					if (result.1 != null) return (false, Strings.format3("timing %s run %d failed: %s", sample.2, i + 1, result.1));
+					sample.1[i] = System.ticksUs() - start;
+				}
 			}
 			buf.put2("time: repaired=%s %s", timed.kind, percentiles(a));
 			buf.put2(" original %s runs=%d\n", percentiles(b), runs);
 			out(buf);
 		}
-		return usable != null;
-	}
-	// The wall-clock microseconds of one analysis of {inputs} with occurrences.
-	private def time(inputs: Array<AnalysisSource>) -> int {
-		var start = System.ticksUs();
-		supervisor.analyze(inputs, options, null, AnalysisWire.WANT_OCCURRENCES);
-		return System.ticksUs() - start;
+		return (usable != null, null);
 	}
 	private def percentiles(us: Array<int>) -> string {
 		var sorted = AnalysisTables.sort(Arrays.dup(us), fun (a: int, b: int) => a < b);

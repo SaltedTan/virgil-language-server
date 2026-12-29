@@ -1444,6 +1444,14 @@ EXE=$TMP/alone/virgil-lsp
 expect "analyze reports a missing worker" 1 "" \
     "cannot start the analysis worker: cannot execute $TMP/alone/virgil-lsp-worker" -- \
     analyze "$A/two-file/shapes.v3" "$A/two-file/main.v3"
+expect "repair stops at a missing worker" 3 '^attempt: unchanged failed=' \
+    'error: repair attempt unchanged failed: cannot start the analysis worker' -- \
+    repair --runs=2 "--cursor=$A/two-file/main.v3:0" "$A/two-file/main.v3"
+! grep -Eq '^(result|time):' "$TMP/out"
+finish "repair reports no result or latency for failed attempts" $(( $? == 0 ))
+python3 "$ROOT/scripts/repair-corpus.py" --only=member-mid-expression "$EXE" > "$TMP/out" 2> "$TMP/err"
+[ $? -ne 0 ] && [ ! -s "$TMP/out" ] && check_stream stderr "$TMP/err" 'exited with 3'
+finish "the repair corpus rejects worker failures" $(( $? == 0 ))
 EXE=$WORKER
 expect "worker refuses to run without a server" 2 "" 'virgil-lsp-worker: error: virgil-lsp-worker is started by virgil-lsp' --
 if [ "$JVM" -eq 0 ]; then
@@ -1557,11 +1565,21 @@ expect "repair closes an open call" 0 '^result: parsed=close\+semicolon verified
     repair "$CURSOR" "${FILES[@]}"
 repair_case "$R/syntax-error-in-other-file/main.v3" "$R/syntax-error-in-other-file/other.v3"
 expect "repair cannot get past a syntax error in another file" 1 '^result: parsed=- verified=- usable=- context=- all-usable=-$' "" -- \
-    repair "$CURSOR" "${FILES[@]}"
+    repair --runs=2 "$CURSOR" "${FILES[@]}"
+check_stream stdout "$TMP/out" '^time: repaired=unchanged .* original .* runs=2$'
+finish "completed analyses with diagnostics can still be timed" $(( $? == 0 ))
 repair_case "$R/member-mid-expression.v3"
 expect "repair times the first usable repair and the original" 0 \
     '^time: repaired=sentinel median=[0-9]+us p90=[0-9]+us original median=[0-9]+us p90=[0-9]+us runs=2$' "" -- \
     repair --runs=2 "$CURSOR" "${FILES[@]}"
+# Cutting after "return " hides the verifier crash until the original is timed.
+printf 'def f() -> int { return 1; }\n' > "$TMP/repair/crash.v3"
+cat "$A/worker-crash/main.v3" >> "$TMP/repair/crash.v3"
+expect "repair fails when the original crashes during timing" 3 '^result: .* usable=sentinel\+semicolon\+brace ' \
+    'error: timing original run 1 failed: the analysis worker crashed' -- \
+    repair --runs=2 --cut=file "--cursor=$TMP/repair/crash.v3:24" "$TMP/repair/crash.v3"
+! grep -q '^time:' "$TMP/out"
+finish "repair discards the incomplete timing pair" $(( $? == 0 ))
 # --cut deletes the rest of the cursor's line before repairing.
 printf 'component M {\n\tdef f(s: string) -> int {\n\t\treturn s.length;\n\t}\n}\n' > "$TMP/repair/cut.v3"
 expect "repair cuts the rest of the line" 0 '^result: .* usable=sentinel\+semicolon context=receiver type Array<byte> ' "" -- \
