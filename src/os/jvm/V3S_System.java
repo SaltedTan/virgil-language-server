@@ -135,8 +135,6 @@ import java.util.regex.Pattern;
  * error; the others are numbered from {@link #MIN_FD}, lowest free first.
  */
 public class V3S_System {
-    private static final int PRINT_SIZE = 128;
-
     private static final int INT_MAX = 0x7fffffff;
     private static final long LONG_MAX = 0x7fffffffffffffffL;
     private static final long U64_MAX = 0xffffffffffffffffL;

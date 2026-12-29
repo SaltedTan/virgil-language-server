@@ -939,10 +939,6 @@ class AnalysisScopeFinder(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 		var b = point(range(e));
 		return b >= 0 && b <= offset && offset < exprEnd(e, false);
 	}
-	private def inside(r: FileRange) -> bool {
-		var b = point(r);
-		return b >= 0 && b <= offset && offset < rangeEnd(r);
-	}
 	private def tokenBegin(t: Token) -> int {
 		if (AnalysisCapturedToken.?(t)) return if(Strings.equal(t.fileName, file.fileName), AnalysisCapturedToken.!(t).offset, -1);
 		return point(t.range());

@@ -15,9 +15,6 @@ component HostOs {
 	// Bits of a poll descriptor's events and revents.
 	def POLLIN = 0x1;
 	def POLLOUT = 0x4;
-	def POLLERR = 0x8;
-	def POLLHUP = 0x10;
-	def POLLNVAL = 0x20;
 	// Descriptors this component creates are numbered from here, above every
 	// descriptor that spawn() assigns in a child.
 	def MIN_FD = 10;

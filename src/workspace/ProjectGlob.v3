@@ -180,7 +180,6 @@ class ProjectGlobMatcher(budget: int) {
 		return p == pattern.length;
 	}
 	private def step(s: string, i: int) -> int {
-		if (i >= s.length) return -1;
 		if (s[i] < 0x80) return i + 1;
 		var r = Utf8.decode1(s[i ...]);
 		return if(r.0 > 0, i + r.0, -1);

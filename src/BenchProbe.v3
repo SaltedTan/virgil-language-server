@@ -139,7 +139,6 @@ class BenchParseWork {
 	}
 	// File {i} of the classified program took {us} to parse.
 	def parsed(i: int, bytes: int, us: int) {
-		if (same == null || i >= same.length) return;
 		reached[i] = true;
 		visited++;
 		if (same[i]) {

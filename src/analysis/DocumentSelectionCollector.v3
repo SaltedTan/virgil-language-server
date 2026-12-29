@@ -98,7 +98,6 @@ class DocumentSelectionCollector(input: Array<byte>, consumed: SymbolSyntaxIndex
 		if (input[i + 1] == '/') {
 			var j = i + 2;
 			while (j < max && input[j] != '\n' && input[j] != '\r') j++;
-			if (j > i && input[j - 1] == '\r') j--;
 			return j;
 		}
 		if (input[i + 1] == '*') {
