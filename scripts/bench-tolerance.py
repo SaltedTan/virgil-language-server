@@ -580,7 +580,6 @@ def main():
                         path = "Added.v3"
                         (project["base"] / path).write_text('component Added { def bad() -> int { return "bad"; } }\n')
                         config["projects"][0]["sources"].append(path)
-                        paths.add(path)
                     state["new_config"] = config
                     (project["base"] / ".virgil-lsp.json").write_text(json.dumps(config))
                 overlays = {**state["predecessor"], **state.get("oracle", {})}

@@ -286,7 +286,6 @@ name_marked="check-vsix.py: non-preview extension rejects VSIX marked PreRelease
 if selected "$name_clean" || selected "$name_marked"; then
     extension_fixture
     nonpreview_ext=$TMP/nonpreview-ext
-    rm -rf "$nonpreview_ext"
     cp -r "$EXT" "$nonpreview_ext"
     nonpreview_pkg='{"name": "virgil-lsp-vscode", "publisher": "virgil-language-server", "version": "1.0.0", "main": "./out/extension.js", "dependencies": {"vscode-languageclient": "1.0.0"}}'
     echo "$nonpreview_pkg" > "$nonpreview_ext/package.json"
@@ -462,7 +461,6 @@ check_vsix "two entries with the same name" 1 \
 name="check-vsix.py: a non-JSON constant in the extension directory's package.json"
 if selected "$name"; then
     extension_fixture
-    rm -rf "$TMP/non-json"
     cp -R "$EXT" "$TMP/non-json"
     printf '%s\n' "${package/true/Infinity}" > "$TMP/non-json/package.json"
     vsix "$VSIX" "$package" "${files[@]}"

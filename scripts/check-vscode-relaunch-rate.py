@@ -48,8 +48,6 @@ class Usage(Exception):
 
 def extension_host_job(job):
     """Whether job is a completed Extension Host, JVM archive, or Remote-SSH job."""
-    if not isinstance(job, dict):
-        return False
     status = job.get("status")
     if status not in (None, "completed"):
         return False

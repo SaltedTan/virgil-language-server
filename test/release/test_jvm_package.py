@@ -124,7 +124,6 @@ class JvmArchiveTest(unittest.TestCase):
                       'virgil-lsp.jar': b'server jar', 'virgil-lsp-worker.jar': b'worker jar'}
         self.modes = {}
         self.runtime = runtime_fixture()
-        self.manifest = None
         pin_runtime(self, runtime_fixture())
 
     def metadata(self):
@@ -255,10 +254,7 @@ class JvmArchiveTest(unittest.TestCase):
 
     def test_changed_jar(self):
         archive = self.pack()
-        self.files['virgil-lsp-worker.jar'] = b'changed'
-        manifest = json.loads((self.stage / 'manifest.json').read_text())
         (self.stage / 'virgil-lsp-worker.jar').write_bytes(b'changed')
-        (self.stage / 'manifest.json').write_text(json.dumps(manifest))
         lib.archive(self.stage, archive, 1234)
         with self.assertRaisesRegex(ValueError, 'virgil-lsp-worker.jar checksum'):
             lib.check_archive(archive, self.revision)

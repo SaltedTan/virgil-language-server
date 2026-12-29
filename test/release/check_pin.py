@@ -32,10 +32,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-NOTICES = ROOT / 'THIRD_PARTY_NOTICES.md'
-COMPATIBILITY = ROOT / 'docs' / 'compatibility.md'
-CORPUS = ROOT / 'test' / 'benchmarks' / 'corpus.json'
-
 HEX = r'[0-9a-f]'
 
 

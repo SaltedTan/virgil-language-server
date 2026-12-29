@@ -117,7 +117,6 @@ ifeq ($(PARSE_REUSE),0)
 PARSE_FIELDS := AnalysisParseReuse.DEFAULT=false
 BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))$(PARSE_FIELDS)
 endif
-MERGE_FIELDS :=
 ifeq ($(MERGE),0)
 MERGE_FIELDS := AnalysisSnapshotMerge.DEFAULT=false
 BENCH_FIELDS := $(if $(BENCH_FIELDS),$(BENCH_FIELDS)$(comma))$(MERGE_FIELDS)

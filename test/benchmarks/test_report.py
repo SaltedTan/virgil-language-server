@@ -377,9 +377,7 @@ class ResourceTest(unittest.TestCase):
         def mismatched(result):
             probe(sample(result, "aeneas", "reused_analysis", 1), "gc_count")["analysis_id"] = 999999
         def borrowed(result):
-            # A measured transaction's collection replaced by another's zero.
             target, source = sample(result, "util", "reused_analysis", 2), sample(result, "util", "rename", 1)
-            probe(target, "gc_count")["value"] = 1
             target["probes"] = [p for p in target["probes"] if p["metric"] != "gc_count" or p["process"] != "worker"]
             target["probes"].append(dict(probe(source, "gc_count")))
         def duplicated(result):

@@ -123,7 +123,6 @@ class GhRetryTests(unittest.TestCase):
         result = self.run_script("api", "repos/o/r/actions/runs/1/jobs")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(b"whole page\n", result.stdout)
-        self.assertNotIn(b"partial", result.stdout)
         self.assertEqual(2, self.calls())
         self.assertIn(b"gh: Server Error (HTTP 502)\n", result.stderr)
         lines = self.retry_lines(result.stderr)
