@@ -48,6 +48,34 @@ def waiting_suite(directory, term_trap=":"):
             'i=0; while [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done')
 
 
+class ScratchDirectoryTest(unittest.TestCase):
+    def test_failed_setup_never_hands_a_path_to_cleanup(self):
+        # Even on failure, print a disposable path so a regression can't
+        # redirect writes to the filesystem root. No runner owns this path.
+        setup = """
+        failed() { echo "$failure failed" >&2; return 1; }
+        mktemp() { echo "$scratch"; [[ $failure != mktemp ]] || failed; }
+        pwd() { builtin pwd "$@"; [[ $failure != pwd || $PWD != "$scratch" ]] || failed; }
+        source "$0" "$@"
+        """
+        for script in ("test/cli/run.sh", "test/protocol/run.sh", "scripts/smoke-test-release.sh"):
+            for failure in ("mktemp", "pwd"):
+                if failure == "pwd" and script == "test/protocol/run.sh":
+                    continue  # This runner uses the path as returned.
+                with self.subTest(script=script, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                    scratch = Path(tmp).resolve() / "unowned"
+                    scratch.mkdir()
+                    args = ["bash", "-c", setup, SUITES.parent.parent / script, "/usr/bin/true"]
+                    if script == "test/cli/run.sh":
+                        args.append("stdio")
+                    result = subprocess.run(args, env=dict(os.environ, failure=failure, scratch=str(scratch)),
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stderr.strip(), f"{failure} failed")
+                    self.assertTrue(scratch.is_dir(), "runner removed an unowned directory")
+                    self.assertEqual(list(scratch.iterdir()), [])
+
+
 class SuitesTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="suites-")
