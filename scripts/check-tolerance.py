@@ -301,7 +301,7 @@ def _expected_answers(queries):
     return keys
 
 
-def _check_oracle_answers(problems, where, oracle, queries):
+def _check_oracle_answers(problems, where, oracle, queries, require_nonempty):
     """An oracle must answer exactly the queries of the state that owns it."""
     answers = oracle.get("answers")
     if isinstance(answers, dict):
@@ -313,6 +313,8 @@ def _check_oracle_answers(problems, where, oracle, queries):
             if _answer_feature(key) is None:
                 continue
             _answer_type_problem(problems, where + " " + key, key, value)
+            if require_nonempty and not value:
+                _fail(problems, where + ": empty " + key + " answer")
     source_queries = oracle.get("queries")
     if isinstance(source_queries, list) and len(source_queries) != queries:
         _fail(problems, where + ": " + str(len(source_queries)) + " queries, expected "
@@ -631,12 +633,13 @@ def _check_states(capture, states_inventory, oracles, problems):
         expected = states_inventory.get(state_id) or {}
         if not _is_int(expected.get("queries")):
             continue
-        checked = (oracle_id, expected["queries"])
+        require_nonempty = expected.get("suite") != "negative"
+        checked = (oracle_id, expected["queries"], require_nonempty)
         if checked in checked_oracles:
             continue
         checked_oracles.add(checked)
         _check_oracle_answers(problems, "oracle " + str(oracle_id) + " for state " + state_id,
-                              oracles[oracle_id], expected["queries"])
+                              oracles[oracle_id], expected["queries"], require_nonempty)
     expected_ids = set(states_inventory)
     for state_id in expected_ids:
         modes = pairs.get(state_id, [])
