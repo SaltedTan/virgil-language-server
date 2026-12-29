@@ -27,6 +27,7 @@ def X = [
 	T("CallHierarchy:unrelated_edit", unrelated_edit),
 	T("CallHierarchy:moved_or_replaced", moved_or_replaced),
 	T("CallHierarchy:swapped_members", swapped_members),
+	T("CallHierarchy:swapped_without_outline", swapped_without_outline),
 	T("CallHierarchy:excluded_bodies", excluded_bodies),
 	T("CallHierarchy:excluded_constructor_body", excluded_constructor_body),
 	T("CallHierarchy:malformed_data", malformed_data),
@@ -560,6 +561,24 @@ def swapped_members(t: Tester) {
 		t.assert_string("f", JsonValue.String.!(JsonValue.JObject.!(toF).v["name"]).v);
 	}
 }
+def swapped_without_outline(t: Tester) {
+	var a = "class A { def m() -> int { return 1 + 2; } }\n", b = "class B { def m() -> int { return 3 + 4; } }\n";
+	var callers = "def first(a: A) { a.m(); }\ndef second(b: B) { b.m(); }\n";
+	var p = program(t, [Arrays.concat(a, b), callers], [], true);
+	// Keep the callers' outline, but make the methods' file too large for one.
+	AnalysisParseBudget.maxTokens = AnalysisParseBudget.count(callers, int.max);
+	t.assert(!AnalysisParseBudget.admits(p.texts[0]), "the methods have no outline");
+	var saved = p.item(0, "def m", 4);
+	p.change(1, Arrays.concat(callers, "\n"));
+	var first = method(1, "", "first", "def first", 4, "; }", "def first(a: A)");
+	p.checkCalls("incoming of A.m", p.expand(saved, true), true, 0, "m", [call(first, [("a.m", 2)])]);
+	p.change(0, Arrays.concat(b, a));
+	p.checkNull("old incoming of A.m", p.expand(saved, true));
+	p.checkNull("old outgoing of A.m", p.expand(saved, false));
+	var second = method(1, "", "second", "def second", 4, "; }", "def second(b: B)");
+	p.checkCalls("incoming of B.m", p.expand(p.item(0, "def m", 4), true), true, 0, "m", [call(second, [("b.m", 2)])]);
+	AnalysisParseBudget.maxTokens = AnalysisParseBudget.MAX_TOKENS;
+}
 // Under method-body fallback, calls in an excluded body are reported in
 // neither direction, and an item whose own body is excluded has no
 // outgoing calls. Items in the substituted file have no detail.
@@ -814,18 +833,18 @@ def outlines_per_reply(t: Tester) {
 		call(method(1, "", "z", "def z", 4, "; }", "def z()"), [("A.a", 2)])]);
 	t.asserti(2, p.hierarchy.outlines - before);
 }
-// A file with more tokens than the outline parse's bound has no outline, as
-// one that fails to parse has none: its items' ranges are their names', with
-// no container, and since its outline finds the caller of each call, its
-// calls have no callers. Another file's items and calls are unchanged.
+// With too many tokens for an outline, items have name-only ranges and
+// a text fingerprint for a container. Calls in that file have no callers.
+// Another file's items and calls are unchanged.
 def parse_budget(t: Tester) {
 	var p = program(t, [GEOMETRY, CALLER], [], true);
 	var use = method(1, "Caller", "use", "def use", 4, "; }", "def use() -> int");
 	AnalysisParseBudget.maxTokens = AnalysisParseBudget.count(CALLER, int.max);
 	t.assert(AnalysisParseBudget.count(GEOMETRY, int.max) > AnalysisParseBudget.maxTokens, "a.v3 is refused");
 	p.checkCalls("incoming of sum", p.expand(p.item(0, "def sum", 4), true), true, 0, "sum", [call(use, [("Geometry.sum(8", 9)])]);
+	var fallback = StringBuilder.new().putc('#').putx_64(LspAnalysisCapture.hash(GEOMETRY)).extract();
 	p.checkCalls("outgoing of use", p.expand(p.item(1, "def use", 4), false), false, 1, null,
-		[call(method(0, "", "sum", "sum(x: int", 0, "sum", "def sum(x: int, y: int) -> int"), [("Geometry.sum(8", 9)])]);
+		[call(method(0, fallback, "sum", "sum(x: int", 0, "sum", "def sum(x: int, y: int) -> int"), [("Geometry.sum(8", 9)])]);
 	p.checkCalls("outgoing of twice", p.expand(p.item(0, "def twice", 4), false), false, 0, null, []);
 	AnalysisParseBudget.maxTokens = AnalysisParseBudget.MAX_TOKENS;
 	p.checkCalls("incoming of sum", p.expand(p.item(0, "def sum", 4), true), true, 0, "sum", [
