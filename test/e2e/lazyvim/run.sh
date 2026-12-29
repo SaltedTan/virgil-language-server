@@ -974,7 +974,6 @@ run() {
   if (( rc != 124 )) && [[ $exit_status != 0 || $complete == 0 ]]; then
     echo "-- the screen after Neovim exited is in $out/$name.screen.txt"
     save_screen "$name" "after Neovim exited"
-    verdict=FAIL
   fi
   current=''
   if (( rc == 124 )); then

@@ -169,7 +169,6 @@ class InstallTests(unittest.TestCase):
                         (download_dir / listed_file).write_bytes(expected)
                     sums = f"{hashlib.sha256(expected).hexdigest()}  {listed_file}\n"
                     (self.public / "SHA256SUMS").write_text(sums)
-                    (home / "SHA256SUMS").write_text(sums)
                     bin_dir = home / "bin"
                     bin_dir.mkdir()
                     # Record every extraction, link, server execution, and VSIX install.

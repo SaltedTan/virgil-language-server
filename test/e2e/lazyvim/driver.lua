@@ -1235,7 +1235,6 @@ local function main_checks()
       tostring(vim.tbl_get(package.loaded["blink.cmp.config"] or {}, "signature", "enabled")),
       tostring(vim.tbl_get(package.loaded["noice.config"] or {}, "options", "lsp", "signature", "enabled")))
     vim.api.nvim_win_set_cursor(0, { use_line + 2, 0 })
-    local before_type = #O.published[words_uri]
     vim.api.nvim_input("O")
     wait_for("Insert mode", function() return vim.api.nvim_get_mode().mode == "i" end)
     vim.api.nvim_input("var t = StringBuilder.new().puts;<Left>")

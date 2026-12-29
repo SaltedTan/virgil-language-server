@@ -315,11 +315,6 @@ function decideSemanticTokens(): { enabled: boolean; reason?: string } {
   };
 }
 
-// Why an extension change should restart the running server, or undefined
-// when it shouldn't: `on` and `off` don't follow titzer.virgil, no server is
-// running or deactivation has begun, and under `auto` only a different answer
-// from the running client's needs a restart. Another, unrelated extension's
-// change leaves the answer as it was.
 function semanticTokensRestartReason(): string | undefined {
   if (deactivating || client === undefined || !client.isRunning()) return undefined;
   if (semanticTokensSetting() !== 'auto') return undefined;
@@ -552,9 +547,6 @@ function resolveVirgilRoot(): string | undefined {
 }
 
 async function findExecutable(setting: string): Promise<string> {
-  if (setting === '') {
-    throw new StartupError(`${SERVER_PATH_SETTING} is empty. Set it to virgil-lsp or to an absolute path.`);
-  }
   if (path.isAbsolute(setting)) {
     if (await isExecutableFile(setting)) return setting;
     throw new StartupError(

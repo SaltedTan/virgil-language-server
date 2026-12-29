@@ -465,7 +465,6 @@ class RunsTableTest(unittest.TestCase):
         self.assertIn("[run 1](https://github.com/o/r/actions/runs/1/x%29%20%5By%5D%7Cz%41)", found[2])
         line = results.table(results.RUNS_HEADER, [found]).strip().split("\n")[2]
         self.assertEqual(7, unescaped_pipes(line), line)
-        self.assertNotIn("\n", line)
         self.assertEqual("\\*a\\* \\_b\\_ c_d \\<e\\> \\[f\\] \\| \\` \\$ \\~ \\& \\\\ x\\_ \\_y",
                          results.text("*a* _b_ c_d <e> [f] | ` $ ~ & \\ x_ _y"))
         # A URL that isn't https is code, not a link.

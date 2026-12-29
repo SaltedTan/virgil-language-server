@@ -1311,7 +1311,6 @@ async function launchSteps(run, record, { executable, layout, vsix, observed }) 
     throw infra(`the first connection did not run its probe in the VS Code Server: ${problems.join('; ')}`);
   }
   for (const problem of problems) run.fail(`${name}: ${problem}`);
-  return record;
 }
 
 // What a launch left once its window has gone: bootstrap.cjs's report, or

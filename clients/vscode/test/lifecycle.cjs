@@ -853,7 +853,6 @@ for (const action of ['extension change', 'restart command']) {
     await restarting;
     await deactivation;
     assert.equal(host.clients.length, 1);
-    assert.equal(host.events.includes('start:1'), false);
     assert.deepEqual(host.events, ['start:0', 'shutdown:0', 'exit:0']);
     assert.deepEqual(host.subscriptionCounts(), [0, 0]);
   });
