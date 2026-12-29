@@ -376,6 +376,27 @@ test('the stream scrubs connection tokens in each spelling, the inputs outside t
   assert.deepEqual([event.reason, event.observation], Array(2).fill('no VSIX at <vsix>: --connection-token=<redacted>'));
 });
 
+test('publishLogs cannot replace the result stream with a collected log', (t) => {
+  const { publishLogs } = require('./e2e/remote-ssh/run.cjs');
+  const root = scratch(t);
+  const evidence = path.join(root, 'evidence');
+  const out = path.join(root, 'out');
+  fs.mkdirSync(evidence);
+  fs.mkdirSync(out);
+  fs.writeFileSync(path.join(evidence, 'sshd.log'), 'host log\n');
+  const log = path.join(out, 'sshd.log');
+  const start = '{"event":"run-start"}\n';
+  fs.writeFileSync(log, start);
+  const run = { evidence, values: { out, results: log }, tokens: new Set() };
+  assert.throws(() => publishLogs(run), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(log, 'utf8'), start);
+  run.values.results = path.join(out, 'remote-ssh.jsonl');
+  fs.renameSync(log, run.values.results);
+  publishLogs(run);
+  assert.equal(fs.readFileSync(run.values.results, 'utf8'), start);
+  assert.equal(fs.readFileSync(log, 'utf8'), 'host log\n');
+});
+
 test('publishLogs redacts connection tokens in each spelling from the logs that it copies', (t) => {
   const root = scratch(t);
   const evidence = path.join(root, 'evidence');
@@ -852,6 +873,23 @@ test('remote-ssh/run.cjs writes an unavailable stream for a failed preflight, an
   assert.equal(await runMain(t, [...base, '--out', path.join(root, 'out2')]), 3);
   assert.equal(fs.existsSync(file), false);
   assert.deepEqual(fs.readdirSync(path.join(root, 'out2')).sort(), ['manifest.json', 'summary.txt']);
+});
+
+test('reporting preserves --results even when a symlink targets a future output file', { skip: linuxOnly || skip }, async (t) => {
+  const root = scratch(t);
+  const vsix = fakeVsix(root, true);
+  for (const name of ['summary.txt', 'manifest.json']) {
+    const out = path.join(root, name + '-out');
+    fs.mkdirSync(out);
+    const file = path.join(root, name + '-link');
+    fs.symlinkSync(path.join(out, name), file);
+    const args = ['--vsix', vsix, '--bundled', '--work-dir', root, '--out', out, '--results', file];
+    assert.equal(await runMain(t, args), 3);
+    const stream = events(file);
+    assert.equal(stream[0].event, 'run-start');
+    assert.equal(statusOf(stream, streams.EVIDENCE, 'wrapper'), 'fail');
+    assert.equal(stream.at(-1).event, 'run-end');
+  }
 });
 
 test('remote-ssh/run.cjs scrubs its inputs and work directories from a failure after it made them', { skip: (process.platform !== 'linux' && 'runs on Linux') || skip }, async (t) => {
