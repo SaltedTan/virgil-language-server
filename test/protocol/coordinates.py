@@ -317,9 +317,15 @@ def main():
         check("descriptor clause without -lang:descriptors", described, [(begin, begin)])
         check("descriptor clause with -lang:descriptors", described, [], options=["-lang:descriptors"])
         check("descriptor clause after an analysis with options", described, [(begin, begin)])
-        unnamed = check("source without a captured filename", 'component C { def x: int = "s"; }',
-                        [(-1, -1)], path=None)
-        assert unnamed['diagnostics'][0]['path'] == '<null>', unnamed
+        for text in ['component C { def x: int = "s"; }', 'def x: int = "s";']:
+            unnamed = check("source without a captured filename", text, [(-1, -1)], path=None)
+            assert unnamed['diagnostics'][0]['path'] == '<null>', unnamed
+        # The diagnostic label can also be a real filename. Keep both bindings.
+        mixed = worker.analyze([(None, 'def f() { } def g() { f(); }'),
+                                ('<null>', 'def identity(x: int) -> int { return x; }')], flags=1)
+        assert not mixed['diagnostics'], mixed
+        assert [(o['path'], o['declaration']['name']) for o in mixed['occurrences']] == [
+            (None, 'f'), ('<null>', 'x')], mixed
         empty = worker.analyze([])
         assert empty['diagnostics'] == [], empty
         evidence.append(dict(scenario='attempt program-level diagnostic with empty program', result=empty))

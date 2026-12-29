@@ -198,8 +198,8 @@ component AnalysisWire {
 	}
 	// Returns null for a malformed request, including one with a language
 	// option that a project file would not accept or a target that
-	// AnalysisTargets does not list, a scope query for a source, offset,
-	// kinds, or prefix that do not exist, or a call query with a prefix, and
+	// AnalysisTargets does not list, a scope query with an unnamed source or
+	// an invalid file, offset, kinds, or prefix, a call query with a prefix, or
 	// a selection without WANT_OCCURRENCES or with WANT_SCOPE, whose count is
 	// negative or above the distinct paths', or whose index is out of range
 	// or not above the previous one.
@@ -223,6 +223,7 @@ component AnalysisWire {
 		var sources = Array<AnalysisSource>.new(r.readCount(2, 128));
 		for (i < sources.length) {
 			var path = r.readString(1);
+			if (path == null && (flags & WANT_SCOPE) != 0) return null;
 			sources[i] = AnalysisSource.new(path, r.readBytes());
 		}
 		var scope: AnalysisScopeRequest;

@@ -1820,6 +1820,15 @@ def test_invalid_scope_requests(t: Tester) {
 	// A query that WANT_SCOPE does not announce is a trailing remainder.
 	var frame = AnalysisWire.encodeAnalyze(4, AnalysisWire.WANT_OCCURRENCES, 100, [], "", sources, AnalysisScopeRequest.new(0, 0, AnalysisScopeKinds.VALUES, ""), null);
 	t.assert(AnalysisWire.decodeAnalyze(payloadOf(frame)) == null, "unannounced scope query");
+	// A query indexes the entire program, including sources before its file.
+	sources[0] = AnalysisSource.new(null, "");
+	for (f in [AnalysisWire.WANT_SCOPE, flags]) {
+		for (file < sources.length) {
+			var query = AnalysisScopeRequest.new(file, 0, AnalysisScopeKinds.VALUES, "");
+			frame = AnalysisWire.encodeAnalyze(4, f, 100, [], "", sources, query, null);
+			t.assert(AnalysisWire.decodeAnalyze(payloadOf(frame)) == null, "scope query with an unnamed source");
+		}
+	}
 }
 // A result with {scope} for the analysis of scopeSources().
 def scopedResult(analysis: ProgramAnalysis, scope: AnalysisScopeAnswer, occurrences: bool) -> Array<byte> {
