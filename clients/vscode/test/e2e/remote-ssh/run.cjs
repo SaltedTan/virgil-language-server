@@ -1239,7 +1239,11 @@ async function launchSteps(run, record, { executable, layout, vsix, observed }) 
   if (observed !== undefined) {
     observed.exitedAt = exit.at;
     try {
-      observed.observations = (await run.remote(`if [ -e ${sh(observations)} ]; then cat ${sh(observations)}; fi`, { allowFailure: true })).stdout;
+      // The conditional succeeds for an absent file. Keep any checks cat
+      // returned before a read error and report the error as well.
+      const read = await run.remote(`if [ -e ${sh(observations)} ]; then cat ${sh(observations)}; fi`, { allowFailure: true });
+      observed.observations = read.stdout;
+      if (read.code !== 0) observed.observationsError = `cat ${outcome(read)}: ${read.stderr.trim()}`.replace(/: $/, '');
     } catch (error) {
       if (error.kind === 'interrupted') throw error;
       observed.observationsError = error.message;
