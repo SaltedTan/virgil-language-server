@@ -171,6 +171,11 @@ def test_cases(t: Tester) {
 }
 // Fields that share one declaration, and header parameters, have no comment.
 def test_shared(t: Tester) {
+	check(t, "// Shared.\ndef first = fun ();, second = fun () { };\n// Alone.\ndef third = fun ();;\n", [
+		("def first", 4, FIELD, null),
+		("second", 0, FIELD, null),
+		("def third", 4, FIELD, "Alone.")
+	]);
 	var text = "class P(\n\t// Not documentation.\n\tx: int,\n\t// Nor this.\n\tvar y: int) {\n\t// Shared.\n\tvar a, b: int;\n\t// Alone.\n\tvar c: int;\n}\ntype S {\n\t// A case.\n\tcase One(\n\t\t// A case parameter.\n\t\tz: int);\n}\n";
 	check(t, text, [
 		("x: int", 0, FIELD, null),

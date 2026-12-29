@@ -130,7 +130,7 @@ class AnalysisStatementStart(input: Array<byte>, tokens: SymbolSyntaxIndex) {
 	// Whether the ";" at {i} is a lambda's empty body, as in `fun(x: int);`.
 	// A lambda's body is "=>" and an expression, a ";", or a block, so a "fun"
 	// reached before any of those, outside groups, owns this ";".
-	private def emptyLambda(i: int) -> bool {
+	def emptyLambda(i: int) -> bool {
 		for (k = i - 1; k >= 0; k--) {
 			var c = single(k);
 			if (c == ')' || c == ']') {
