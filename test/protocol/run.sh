@@ -31,7 +31,7 @@ export LC_ALL=C
 
 EXE=${1:?usage: run.sh <path-to-virgil-lsp>}
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-TMP=$(mktemp -d)
+TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
 VERSION=$("$EXE" --version | head -n 1)

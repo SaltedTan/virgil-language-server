@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - For contributors, the [JVM memory benchmark](docs/testing-notes/jvm-memory.md#reproduce) now requires a fresh subdirectory per configuration under `--work`. A configuration named `..` could overwrite launchers and delete measurements in the parent directory.
 - An analysis is no longer thrown away because the server was paused. If the computer slept, or the editor stopped reading the server's output, for longer than the 10-second analysis limit, the server ended a worker that had already finished, and the file's diagnostics stayed out of date until the next edit. The limit now starts again once ([analysis worker](docs/architecture.md#analysis-worker)).
 - [Renaming](docs/architecture.md#rename) a class or variant named `this` now leaves the receiver alone. Changing `this.x` to `Foo.x` could turn a field value into a function without a compiler error. References and document highlights also leave out the receiver and keep genuine uses of the type.
+- For contributors, the CLI, protocol and [release smoke tests](docs/releasing.md) stop if they cannot create or resolve their temporary directory. They could otherwise write to paths under the filesystem root.
 
 ## [1.1.0] - 2026-12-24
 

@@ -37,9 +37,9 @@ section() {
 }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 FIXTURES=$ROOT/test/fixtures
-TMP=$(mktemp -d)
+TMP=$(mktemp -d) || exit 1
 # Executable discovery resolves symlinks (e.g. /var to /private/var on macOS).
-TMP=$(cd "$TMP" && pwd -P)
+TMP=$(CDPATH= cd -- "$TMP" && pwd -P) || exit 1
 # SECOND is a directory on another file system, if the format --write cases find one.
 SECOND=
 trap 'rm -rf "$TMP"; [ -z "$SECOND" ] || rm -rf "$SECOND"' EXIT
@@ -1018,7 +1018,10 @@ PY
             [ -d "$c" ] && [ -w "$c" ] || continue
             if [ "$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_dev)' "$c")" != \
                 "$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_dev)' "$W")" ]; then
-                SECOND=$(mktemp -d "$c/virgil-lsp-cli.XXXXXX") && SECOND=$(cd "$SECOND" && pwd -P) && break
+                if other=$(mktemp -d "$c/virgil-lsp-cli.XXXXXX") && other=$(CDPATH= cd -- "$other" && pwd -P); then
+                    SECOND=$other
+                    break
+                fi
             fi
         done
         [ -n "$SECOND" ] || echo "skip: format --write refuses a substitute on another device: no second file system"

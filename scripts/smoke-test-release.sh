@@ -21,9 +21,9 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ARCHIVE=${1:?usage: smoke-test-release.sh <archive>}
 ARCHIVE=$(cd "$(dirname "$ARCHIVE")" && pwd)/$(basename "$ARCHIVE")
 name=$(basename "$ARCHIVE" .tar.gz)
-TMP=$(mktemp -d)
+TMP=$(mktemp -d) || exit 1
 # Executable discovery resolves symlinks (e.g. /var to /private/var on macOS).
-TMP=$(cd "$TMP" && pwd -P)
+TMP=$(CDPATH= cd -- "$TMP" && pwd -P) || exit 1
 trap 'find "$TMP" -type d -exec chmod u+rwx {} \;; rm -rf "$TMP"' EXIT
 
 pass=0
