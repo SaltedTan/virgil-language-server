@@ -1564,6 +1564,10 @@ expect "repair needs the cursor in one of the files" 2 "" "the cursor must be an
     repair "--cursor=$TMP/other.v3:1" "$TMP/repair/cut.v3"
 expect "repair needs the cursor within its file" 2 "" "the cursor must be an offset within one of the files" -- \
     repair "--cursor=$TMP/repair/cut.v3:9999" "$TMP/repair/cut.v3"
+for cut in '' --cut=line --cut=file; do
+    expect "repair rejects a negative cursor ${cut:-without a cut}" 2 "" "invalid option" -- \
+        repair ${cut:+"$cut"} "--cursor=$TMP/repair/cut.v3:-1" "$TMP/repair/cut.v3"
+done
 expect "repair rejects a bad cursor" 2 "" "invalid option" -- repair "--cursor=$TMP/repair/cut.v3:x" "$TMP/repair/cut.v3"
 expect "repair rejects unknown options" 2 "" "unknown option" -- repair --cut=word "--cursor=$TMP/repair/cut.v3:1" "$TMP/repair/cut.v3"
 fi

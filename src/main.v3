@@ -450,7 +450,7 @@ component VirgilLsp {
 				var spec = Arrays.range(arg, "--cursor=".length, arg.length), colon = spec.length - 1;
 				while (colon >= 0 && spec[colon] != ':') colon--;
 				var p = Ints.parseDecimal(spec, colon + 1);
-				if (colon <= 0 || p.0 != spec.length - colon - 1 || p.0 == 0 || p.0 > 9) {
+				if (colon <= 0 || p.0 != spec.length - colon - 1 || p.0 == 0 || p.0 > 9 || p.1 < 0) {
 					Log.error1("invalid option '%s'", arg);
 					return 2;
 				}
