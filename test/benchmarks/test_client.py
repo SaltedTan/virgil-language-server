@@ -1276,6 +1276,49 @@ class GcCpuProbeTest(unittest.TestCase):
             self.assertIsNotNone(bench.gc_cpu_problem(False, bad), bad)
 
 
+class JvmScratchTest(unittest.TestCase):
+    def setUp(self):
+        from worker import JVM_LAUNCHER_MARKER
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.work = self.root / "work"
+        self.work.mkdir()
+        # --prepare only needs a successful flag probe, so this needs no JDK.
+        for name in ("virgil-lsp", "virgil-lsp-worker"):
+            (self.root / name).write_text(f"#!/bin/sh\n{JVM_LAUNCHER_MARKER.decode()}\n"
+                                          f"exec '{shutil.which('true')}' -Dvirgil.lsp.executable=$0\n")
+            (self.root / (name + ".jar")).touch()
+
+    def prepare(self, name):
+        return subprocess.run([sys.executable, ROOT / "scripts/jvm-memory.py", "--smoke", "--prepare",
+                               "--exe", self.root / "virgil-lsp", "--work", self.work, "--config", name + "||"],
+                              capture_output=True, text=True, timeout=30)
+
+    def test_dot_components_cannot_place_launchers_in_work_or_its_parent(self):
+        for name in (".", ".."):
+            with self.subTest(name=name):
+                result = self.prepare(name)
+                self.assertFalse((self.work / name / "plain").exists())
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("bad --config", result.stderr)
+
+    def test_only_a_fresh_configuration_directory_can_receive_launchers(self):
+        directory = self.work / "test.1"
+        result = self.prepare(directory.name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launcher = directory / "plain/virgil-lsp"
+        self.assertTrue(launcher.is_file())
+        (self.work / "link").symlink_to(directory, target_is_directory=True)
+        for name in (directory.name, "link"):
+            with self.subTest(name=name):
+                launcher.write_text("keep")
+                result = self.prepare(name)
+                self.assertEqual("keep", launcher.read_text())
+                self.assertEqual(result.returncode, 2, result.stderr)
+
+
 class CorpusPinTest(unittest.TestCase):
     def setUp(self):
         self.pinned = json.loads(bench.corpus.MANIFEST.read_text())
