@@ -241,9 +241,12 @@ case $compiler in
     "$virgil_root"/*) compiler_path=${compiler#"$virgil_root"/} ;;
     *) compiler_path=$compiler ;;
 esac
+compiler_sha256=$(sha256 "$compiler")
+server_sha256=$(sha256 "$stage/virgil-lsp")
+worker_sha256=$(sha256 "$stage/virgil-lsp-worker")
 python3 - "$stage/manifest.json" "$version" "$tag" "$target" "$revision" "$dirty" \
-    "$virgil_revision" "$worker_heap" "$compiler_path" "$(sha256 "$compiler")" \
-    "$(sha256 "$stage/virgil-lsp")" "$(sha256 "$stage/virgil-lsp-worker")" "${jvm_platform:-}" <<'PY'
+    "$virgil_revision" "$worker_heap" "$compiler_path" "$compiler_sha256" \
+    "$server_sha256" "$worker_sha256" "${jvm_platform:-}" <<'PY'
 import json, sys
 from pathlib import Path
 import importlib.util
