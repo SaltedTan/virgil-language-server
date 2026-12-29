@@ -477,6 +477,31 @@ class RunTest(StandIns):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(self.stream.read_bytes(), b"")
 
+    def test_results_as_an_option_value_does_not_clear_the_server(self):
+        server = self.server / "virgil-lsp"
+        original = server.read_bytes()
+        for option in ("--out", "--archive", "--cache", "--seed-cache", "--release", "--purpose"):
+            with self.subTest(option=option):
+                server.write_bytes(original)
+                self.stream.write_text("stale")
+                result = self.run_sh(option, "--results", server, "--bogus", "--results", self.stream)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(server.read_bytes(), original)
+                self.assertEqual(self.stream.read_bytes(), b"")
+
+    def test_results_cannot_overwrite_inputs(self):
+        server = self.server / "virgil-lsp"
+        worker = self.server / "virgil-lsp-worker"
+        archive = self.dir / "server.tar.gz"
+        archive.write_bytes(b"archive")
+        self.stream.symlink_to(server)
+        for output, args in [(self.stream, [server, "extra"]), (worker, [server]), (archive, ["--archive", archive])]:
+            with self.subTest(output=output):
+                original = output.read_bytes()
+                result = self.run_sh("--results", output, *args)
+                self.assertEqual(output.read_bytes(), original)
+                self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_stops_at_the_starter(self):
         result = self.run_sh("--out", str(self.dir / "out"), "--results", str(self.stream), "--release",
                              "0.1.0-test", str(self.server / "virgil-lsp"))
