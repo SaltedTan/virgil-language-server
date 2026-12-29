@@ -430,6 +430,15 @@ def end(args):
     profiles = {profile for _, profile, _ in keys}
     configuration = {name.partition(":")[2]: digest for name, digest in seen.digests.items()
                      if name.startswith("configuration:") and name.partition(":")[2] in profiles - {"wrapper"}}
+    # Only profiles in which a check ran need a digest. Keep the observed
+    # values in the stream even when they make it invalid.
+    ran = {check["profile"] for check in checks} - {"wrapper"}
+    for profile in sorted(ran - configuration.keys()):
+        issues.append(f"missing configuration digest for profile {profile}")
+    stock = {digest for profile, digest in configuration.items() if not manifest.profiles[profile]["workaround"]}
+    for profile, digest in configuration.items():
+        if manifest.profiles[profile]["workaround"] and digest in stock:
+            issues.append(f"workaround profile {profile} shares a configuration digest")
     fixture = seen.digests.get("fixture") or unavailable(
         f"run.sh stopped after {stopped_at['id']} failed, before it copied the fixture" if stopped_at
         else "run.sh stopped before it copied the fixture")

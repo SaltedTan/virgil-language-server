@@ -204,6 +204,28 @@ class WriterTest(unittest.TestCase):
         self.assertEqual(self.checks()[(RULE["check"], RULE["workaroundProfile"])]["status"], "pass")
         self.assertEqual(start["command"], ["test/e2e/lazyvim/run.sh", "build/virgil-lsp"])
 
+    def test_configuration_digests_for_executed_profiles(self):
+        self.passing()
+        entries = list(map(json.loads, self.obs.lines))
+        for profile in PROFILES:
+            with self.subTest(missing=profile):
+                self.obs.lines = [json.dumps(entry) for entry in entries
+                                  if entry.get("name") != f"configuration:{profile}"]
+                self.assertEqual(self.end(), 1)
+                end = json.loads(self.stream.read_text().splitlines()[-1])
+                self.assertEqual(end["status"], "fail")
+                self.assertIn(f"missing configuration digest for profile {profile}", end["issues"])
+
+        stock = next(entry for entry in entries if entry.get("name") == "configuration:main")
+        for entry in entries:
+            if entry.get("name") == "configuration:noroot-noice-workaround":
+                entry["sha256"] = stock["sha256"]
+        self.obs.lines = list(map(json.dumps, entries))
+        self.assertEqual(self.end(), 1)
+        end = json.loads(self.stream.read_text().splitlines()[-1])
+        self.assertEqual(end["status"], "fail")
+        self.assertIn("workaround profile noroot-noice-workaround shares a configuration digest", end["issues"])
+
     def test_other_sides_of_the_alternatives(self):
         """A client that declares file watching, in Neovim with :lsp, plans the
         other side of each pair."""
@@ -312,6 +334,7 @@ class WriterTest(unittest.TestCase):
         self.assertEqual(run.end["counts"]["skip"], run.end["expectedCount"] - 5)
         self.assertIn("unavailable", run.start["provenance"]["fixtureSha256"])
         self.assertEqual(run.start["provenance"]["configurationSha256"], {})
+        self.assertEqual(run.end["issues"], [])
         install = self.checks()[("lazyvim.infrastructure.plugins-install", "wrapper")]
         self.assertEqual(install["failureCode"], "deadline")
 
