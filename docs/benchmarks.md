@@ -3866,8 +3866,9 @@ before it trusts an aggregate. An oracle must answer exactly the owning state's
 queries. Except for negative controls, every state oracle must have a nonempty
 answer for each query feature and for diagnostics, as the capture driver requires.
 Recorded measurements must be finite, nonnegative numbers, never booleans.
-Each state's snapshot must hold one current document for each
-configured source, as the driver checks before it scores. State and session
+Each state's snapshot must hold one current document for each configured
+source, in order. The checker matches the full URI of each source relative to
+the snapshot's project file, including any escaped characters. State and session
 snapshots, including session-oracle steps, must have a current project
 configuration and current documents with an explicit null or non-boolean integer
 version; session snapshots must include every queried document. Every negative
