@@ -12,8 +12,6 @@
 // See docs/architecture.md#completion.
 class AnalysisScopeFinder(sources: AnalysisSourceMaps, display: AnalysisDisplay, prog: Program, file: VstFile, syntax: SymbolSyntaxIndex)
 		extends VstVisitor<void, void> {
-	// A cycle of superclasses is an error; stop following one.
-	def MAX_HIERARCHY = 256;
 	private var offset: int;
 	private var coordinates: AnalysisCoordinates;
 	// The local scopes that contain the offset, outermost first, each with
@@ -105,11 +103,15 @@ class AnalysisScopeFinder(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 			level++;
 		}
 		if (receiver && compound != null && !compound.isFileScope) {
-			var c = compound;
-			for (depth = 0; c != null && depth < MAX_HIERARCHY; depth++) {
+			// As in AnalysisMemberLookup.classes, follow the whole chain and
+			// stop if a second pointer moving at half speed detects a cycle.
+			var c = compound, slow = c;
+			for (depth = 0; c != null; depth++) {
 				if (memberValues) members(c, level, true);
 				level++;
 				c = superclass(c);
+				if ((depth & 1) == 1) slow = superclass(slow);
+				if (c == slow) break;
 			}
 		}
 		if (file.synthetic != null) {
