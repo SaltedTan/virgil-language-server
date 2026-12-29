@@ -440,7 +440,8 @@ component VirgilLsp {
 		return status;
 	}
 	// The completion repair spike (LspRepairSpike). Exits with 0 if a repair
-	// was usable, 1 if none was, and 2 for invalid arguments.
+	// was usable, 1 if none was or a file was unreadable, 2 for invalid
+	// arguments, and 3 if an analysis did not complete.
 	def repair(args: Array<string>) -> int {
 		var limits = AnalysisWorkerLimits.new();
 		var paths = Vector<string>.new();
@@ -498,9 +499,13 @@ component VirgilLsp {
 		supervisor.warn = Log.warn;
 		supervisor.info = Log.info;
 		var spike = LspRepairSpike.new(supervisor, sources, index, cursor, []);
-		var usable = spike.report(writeLine, original, runs);
+		var report = spike.report(writeLine, original, runs);
 		supervisor.close();
-		return if(usable, 0, 1);
+		if (report.1 != null) {
+			Log.error(report.1);
+			return 3;
+		}
+		return if(report.0, 0, 1);
 	}
 	private def writeLine(buf: StringBuilder) {
 		System.puts(buf.toString());
