@@ -577,6 +577,51 @@ class StreamTest(Case):
         missing = self.run_sh("--results", str(self.dir / "missing" / "nvim.jsonl"), results=False)
         self.assertEqual(missing.returncode, 2)
 
+    def test_usage_errors_clear_an_earlier_pass(self):
+        self.scenario(lines=[passing(check_id) for check_id in ORDER])
+        self.assertEqual(self.run_sh().returncode, 0)
+        self.assertTrue(self.validate().passed)
+        passed = self.stream.read_bytes()
+        for args in (["--results", self.stream, "--purpose", "invalid"],
+                     ["--bogus", "--results", self.stream],
+                     ["--purpose", "", "--results", self.stream],
+                     ["--results", self.stream, "--release"],
+                     ["extra-server", "--results", self.stream]):
+            with self.subTest(args=args):
+                self.stream.write_bytes(passed)
+                result = self.run_sh(*args, results=False)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(self.stream.read_bytes(), b"")
+
+    def test_results_as_an_option_value_does_not_clear_the_next_argument(self):
+        other = self.dir / "other"
+        other.write_bytes(b"input")
+        for option in ("--release", "--purpose"):
+            with self.subTest(option=option):
+                self.stream.write_bytes(b"stale")
+                result = self.run_sh(option, "--results", other)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(other.read_bytes(), b"input")
+                self.assertEqual(self.stream.read_bytes(), b"")
+
+    def test_results_cannot_overwrite_server_or_worker(self):
+        build = self.dir / "build"
+        build.mkdir()
+        server, worker = build / "virgil-lsp", build / "virgil-lsp-worker"
+        self.stream.symlink_to(server)
+        alias = self.dir / "alias"
+        worker.touch()
+        os.link(worker, alias)
+        for output, args in ((server, []), (worker, [server]), (self.stream, [server, "extra"]), (alias, [])):
+            with self.subTest(output=output):
+                server.write_bytes(b"server")
+                worker.write_bytes(b"worker")
+                result = subprocess.run(["bash", RUN, "--results", output, *args], cwd=self.dir,
+                                        env=self.env, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(server.read_bytes(), b"server")
+                self.assertEqual(worker.read_bytes(), b"worker")
+
     def test_check_failure(self):
         message = (f"{REPO}/test/e2e/nvim/check.lua:65: timed out waiting for semantic diagnostics in "
                    "<WORK>/project/words/Words.v3")

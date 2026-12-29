@@ -13,11 +13,14 @@ usage() {
 }
 
 command=("$0" "$@")
-server='' results='' release='' purpose=''
+# Finish parsing even on a usage error. A value such as "--purpose --results"
+# consumes both arguments and never names a stream.
+servers=() results='' release='' purpose='' bad_args=0
 while (( $# )); do
   case $1 in
     --results|--release|--purpose)
-      (( $# > 1 )) && [[ -n $2 ]] || usage
+      (( $# > 1 )) || { bad_args=1; break; }
+      [[ -n $2 ]] || { bad_args=1; shift 2; continue; }
       case $1 in
         --results) results=$2 ;;
         --release) release=$2 ;;
@@ -25,27 +28,37 @@ while (( $# )); do
       esac
       shift 2
       ;;
-    --*) usage ;;
-    *) [[ -z $server ]] || usage; server=$1; shift ;;
+    --*) bad_args=1; shift ;;
+    *) servers+=("$1"); shift ;;
   esac
 done
+servers[0]=${servers[0]:-build/virgil-lsp}
+if [[ -n $results ]]; then
+  # Protect every possible input before emptying the stream, even when the
+  # command has extra server arguments. Use only builtins until it is empty.
+  for candidate in "${servers[@]}"; do
+    dir=${candidate%/*}
+    [[ $dir != "$candidate" ]] || dir=.
+    for input in "$candidate" "$dir/virgil-lsp" "$dir/virgil-lsp-worker"; do
+      [[ $results != "$input" && ! $results -ef $input ]] || usage
+    done
+  done
+  { : > "$results"; } 2>/dev/null || usage
+fi
+(( ! bad_args && ${#servers[@]} == 1 )) || usage
+server=${servers[0]}
 [[ -n $results || -z $release$purpose ]] || usage
 case ${purpose:=development} in
   release|development|compatibility|canary|demo) ;;
   *) usage ;;
 esac
-# Empty the stream before any other command, so that an earlier run's stream
-# can't outlive a run that stops early.
-if [[ -n $results ]]; then
-  { : > "$results"; } 2>/dev/null || usage
-fi
 
 repo=$(cd "$(dirname "$0")/../../.." && pwd -P)
 deadline=120
 if [[ -n $results ]]; then
   results_dir=$(cd "$(dirname "$results")" && pwd -P) || usage
   results=$results_dir/$(basename "$results")
-  stream=(--stream "$results" --server "${server:-build/virgil-lsp}" --purpose "$purpose"
+  stream=(--stream "$results" --server "$server" --purpose "$purpose"
     --launched-at "${EPOCHREALTIME:-$(date -u +%s)}" --runtime "bash=$BASH_VERSION")
   [[ -z $release ]] || stream+=(--release "$release")
   results_py() {
@@ -106,7 +119,6 @@ else
   skip 'could not determine nvim version' neovim-version-unknown
 fi
 
-server=${server:-build/virgil-lsp}
 server_dir=$(cd "$(dirname "$server")" && pwd -P)
 [[ -x $server_dir/virgil-lsp && -x $server_dir/virgil-lsp-worker ]] || {
   echo 'FAIL: build virgil-lsp and virgil-lsp-worker before running the smoke test' >&2

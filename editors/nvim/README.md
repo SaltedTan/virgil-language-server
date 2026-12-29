@@ -241,6 +241,8 @@ The test's output is the same, with a last line that sums up the run, and
 `run.sh` exits with 0 only if the run passed. Without Neovim, the run fails
 instead of skipping. `--release VERSION` and `--purpose PURPOSE` set the
 stream's `release` and `purpose`, which are otherwise none and `development`.
+Use a separate results file. The launcher clears it even on a usage error
+and refuses to overwrite the server or worker.
 [The headless Neovim writer](../../test/e2e/RESULTS.md#the-headless-neovim-writer)
 describes what the stream records.
 
