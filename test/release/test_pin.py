@@ -42,7 +42,6 @@ def write_tree(root, notices=FULL, abbrev=ABBREV, full=FULL, corpus=FULL):
     root = Path(root)
     (root / 'docs').mkdir(parents=True, exist_ok=True)
     (root / 'test' / 'benchmarks').mkdir(parents=True, exist_ok=True)
-    (root / 'test' / 'release').mkdir(parents=True, exist_ok=True)
     (root / 'THIRD_PARTY_NOTICES.md').write_text(notices_text(notices))
     (root / 'docs' / 'compatibility.md').write_text(compatibility_text(abbrev, full))
     (root / 'test' / 'benchmarks' / 'corpus.json').write_text(corpus_text(corpus))
@@ -176,7 +175,6 @@ class RepositoryTest(unittest.TestCase):
         self.root = Path(self.temp.name)
 
     def test_staged_bump_stale_records(self):
-        write_tree(self.root)  # records still name FULL, which equals HEAD
         init_repo(self.root, FULL)
         stage_bump(self.root, OTHER)  # staged gitlink is OTHER
         self.assertEqual(pin.read_gitlink(self.root), OTHER)

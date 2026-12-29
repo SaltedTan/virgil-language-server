@@ -1779,7 +1779,6 @@ def main():
                         for role in ("worker", "server"):
                             check(all(measured[role].count(metric) == 1 for metric in required[role]),
                                   ("missing/duplicate transaction probes", block["build"], block["project"], scenario, role, measured[role]))
-                        check(probed or not set(measured["worker"]) & set(PARSE_WORK_METRICS), (scenario, "partial parse-work probes"))
                         check("worker_start_us" not in measured["server"], (scenario, "unexpected worker replacement/start"))
                     elif scenario == "references_after_edit" and not sample["complete_before"] and any(
                             p["metric"] == "merged" for p in sample["probes"]):

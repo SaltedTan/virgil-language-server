@@ -1263,7 +1263,6 @@ class Cleanup(unittest.TestCase):
     def test_failure_file_error_preserves_original_exception(self):
         original = KeyboardInterrupt("interrupted reply")
         row = {"transcript": []}
-        original.tolerance_record = row
         try:
             raise original
         except KeyboardInterrupt:

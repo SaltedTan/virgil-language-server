@@ -676,7 +676,6 @@ class Soak:
     # Actions
 
     def start(self):
-        (self.base / ".virgil-lsp.json").write_text(json.dumps(self.config))
         self.request("initialize", {"rootUri": self.base.as_uri(),
                      "initializationOptions": {"virgilRoot": str(ROOT / "vendor/virgil")},
                      "capabilities": {"textDocument": {"hover": {"contentFormat": ["plaintext"]}}}})

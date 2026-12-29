@@ -422,7 +422,6 @@ class LibraryTest(unittest.TestCase):
             lib.stage(self.source, self.root / 'second', self.revision)
 
     def test_stage_uses_commit_files_for_missing_checkout_paths(self):
-        import shutil
         expected = {path: (self.source / path).read_bytes() for path in RUNTIME}
         shutil.rmtree(self.source / 'rt/gc')
         (self.source / 'rt/native/Fixture.v3').unlink()

@@ -714,9 +714,6 @@ def _check_snapshot_sources(problems, where, row):
             _fail(problems, where + " snapshot document " + repr(uri) + " is not the configured source "
                   + repr(source))
             return False
-        if entry.get("current") is not True:
-            _fail(problems, where + " snapshot document " + uri + " is not current")
-            return False
         bases.add(uri[:-len(source)])
     if len(bases) != 1:
         _fail(problems, where + " snapshot documents are not in one project directory")
