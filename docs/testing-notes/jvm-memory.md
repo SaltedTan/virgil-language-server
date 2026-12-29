@@ -371,6 +371,8 @@ The development launchers are needed because `scripts/jvm-memory.py` reads the j
 
 ## Reproduce
 
+With `--work DIR`, the script creates `DIR/NAME` for each configuration. Choose a fresh name or another work directory for a rerun. The script rejects `.`, `..` and existing configuration paths, including symlinks, to keep launchers and measurements from overwriting earlier work.
+
 The JSON session field `summary.workers` counts workers started to serve the requested analyses; a retirement after the final analysis does not count an unstarted replacement. In each configuration's `flags`, the server probe inherits the calling environment and the worker probe uses an empty environment, matching worker launches. Environment options such as `JAVA_TOOL_OPTIONS` therefore affect only the server probe.
 
 On the Mac, with this change's `scripts/jvm-memory.py` copied into a checkout at the measured revision, `vendor/virgil` initialized, the jars that `make jvm` built in `build/jvm-target`, and the runtime in `~/virgil-jvm-463/rt21`:

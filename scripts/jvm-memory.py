@@ -368,8 +368,11 @@ def boundary_session(config, project, files, args, jars, limit):
     """One server driven past the worker's analysis limit; see the module comment."""
     options = [f"--worker-max-analyses={limit}"] if args.max_analyses else []
     hwm = config["dir"] / "hwm-records"
-    shutil.rmtree(hwm, ignore_errors=True)
-    hwm.mkdir()
+    if args.wrap:
+        # Drop only the previous session's measurements in this run's directory.
+        for path in hwm.iterdir():
+            if path.suffix in (".start", ".time"):
+                path.unlink()
     exe = config["dir"] / ("hwm" if args.wrap else "plain") / "virgil-lsp"
     uris = [(ROOT / f["path"]).as_uri() for f in files]
     s = launch(exe, *options)
@@ -471,7 +474,8 @@ def main():
     parser.add_argument("--nmt", action="store_true", help="native memory breakdown once warm (needs jcmd)")
     parser.add_argument("--jcmd", help="jcmd to use with --nmt (default: beside --java)")
     parser.add_argument("--no-wrap", dest="wrap", action="store_false", help="no high-water-mark waiters")
-    parser.add_argument("--work", type=Path, help="directory for the scratch launchers (default: temporary)")
+    parser.add_argument("--work", type=Path,
+                        help="create a new directory per configuration here (default: temporary)")
     parser.add_argument("--output", help="JSON file (default: none)")
     parser.add_argument("--prepare", action="store_true",
                         help="only write each configuration's launchers under --work, for other suites")
@@ -496,7 +500,7 @@ def main():
     configs = []
     for spec_text in args.config or [f"launcher|{' '.join(launcher['options'])}|{' '.join(worker['options'])}"]:
         parts = spec_text.split("|")
-        if len(parts) not in (3, 4) or not re.fullmatch(r"[A-Za-z0-9_.-]+", parts[0]):
+        if len(parts) not in (3, 4) or parts[0] in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", parts[0]):
             parser.error(f"bad --config {spec_text!r}")
         if any(c["name"] == parts[0] for c in configs):
             parser.error(f"duplicate --config name {parts[0]!r}")
@@ -525,9 +529,13 @@ def main():
     try:
         for c in configs:
             c["dir"] = work / c["name"]
-            (c["dir"] / "hwm-records").mkdir(parents=True, exist_ok=True)
+            try:
+                c["dir"].mkdir(parents=True)
+            except FileExistsError:
+                parser.error(f"configuration directory already exists: {c['dir']}")
+            (c["dir"] / "hwm-records").mkdir()
             for kind in ("plain", "hwm"):
-                (c["dir"] / kind).mkdir(parents=True, exist_ok=True)
+                (c["dir"] / kind).mkdir()
                 for role, info, options in (("virgil-lsp", launcher, c["server_options"]),
                                             ("virgil-lsp-worker", worker, c["worker_options"])):
                     wrapper = c["dir"] / "hwm-records" / role.replace("virgil-lsp-worker", "worker").replace(
