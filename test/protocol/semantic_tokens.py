@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 from worker import Session
-from type_definition import open_file, change
+from type_definition import open_file, change, position
 
 TYPES = ['namespace', 'class', 'enum', 'enumMember', 'struct', 'type',
          'typeParameter', 'parameter', 'variable', 'property', 'function', 'method']
@@ -150,6 +150,30 @@ def exact(exe, root):
         for method in ['textDocument/semanticTokens/full/delta', 'textDocument/semanticTokens/range']:
             assert s.reply(s.send(method, {'textDocument': {'uri': main.as_uri()}}))['error']['code'] == METHOD_NOT_FOUND
         assert not s.refreshes, s.transcript
+        s.shutdown()
+    finally:
+        s.close()
+
+
+def match_defaults(exe, root):
+    path = root / 'Main.v3'
+    text = ('def f(x: int) -> int { match (x) { 0 => return 0; } else return x; }\n'
+            'def g(x: int) -> int { match (x) { rest: _ => return rest; } }\n')
+    path.write_text(text)
+    s, _ = start(exe, root, ['Main.v3'])
+    try:
+        open_file(s, path, text)
+        # Both arms are defaults. Only the second one declares a name.
+        variables = [(word, mods) for _, _, word, kind, mods in tokens(s, path, text) if kind == 'variable']
+        assert variables == [('rest', ['declaration', 'readonly']), ('rest', ['readonly'])], variables
+        params = {'textDocument': {'uri': path.as_uri()}, 'position': position(text, 'else', 1)}
+        for method in ['hover', 'documentHighlight']:
+            assert s.result(s.send('textDocument/' + method, params)) is None, method
+        error = s.reply(s.send('textDocument/prepareRename', params))['error']
+        assert error['code'] == -32803 and "'else' is not a declaration" in error['message'], error
+        params = {'textDocument': {'uri': path.as_uri()}, 'position': position(text, 'rest:')}
+        assert s.result(s.send('textDocument/prepareRename', params))['placeholder'] == 'rest'
+        assert len(s.result(s.send('textDocument/documentHighlight', params))) == 2
         s.shutdown()
     finally:
         s.close()
@@ -378,7 +402,7 @@ def failed_refresh(exe, root, support):
 
 def main():
     exe = Path(sys.argv[1]).resolve()
-    for case in [exact, option_off, unanalyzable, fallback, repair,
+    for case in [exact, match_defaults, option_off, unanalyzable, fallback, repair,
                  lambda e, r: refresh(e, r, True), lambda e, r: refresh(e, r, False),
                  lambda e, r: request_baselines(e, r, True),
                  lambda e, r: request_baselines(e, r, False),

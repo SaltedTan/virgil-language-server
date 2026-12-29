@@ -528,7 +528,9 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 			var pat = l.head;
 			expr(pat.expr);
 			if (pat.params != null) for (p = pat.params.list; p != null; p = p.tail) siteVar(p.head);
-			if (pat.vdecl != null) {
+			// Parser.parseMatchStmt gives the trailing "else" a synthetic
+			// variable. A named default such as "rest: _" has a real site.
+			if (pat.vdecl != null && !Strings.equal(pat.vdecl.token.image, "else")) {
 				siteVar(pat.vdecl);
 				typeRef(pat.vdecl.tref);
 			}
