@@ -271,6 +271,57 @@ test('the result options need --results, a known purpose, and a release, and --r
   assert.deepEqual(fs.readdirSync(inside.out), ['remote-ssh.jsonl']);
 });
 
+test('--results cannot overwrite an input, even through a symlink or hard link', { skip: linuxOnly }, (t) => {
+  const root = scratch(t);
+  const file = (name) => {
+    const input = path.join(root, name);
+    fs.mkdirSync(path.dirname(input), { recursive: true });
+    fs.writeFileSync(input, 'keep');
+    return input;
+  };
+  const vsix = file('linux.vsix');
+  const archive = file('server.tar.gz');
+  const server = file('bin/virgil-lsp');
+  const worker = file('bin/virgil-lsp-worker');
+  const source = file('lib/util/StringBuilder.v3');
+  const sshd = file('sshd');
+  const link = path.join(root, 'server-link');
+  fs.symlinkSync(server, link);
+  const alias = path.join(root, 'alias');
+  fs.linkSync(vsix, alias);
+  const stream = path.join(root, 'stream.jsonl');
+  fs.symlinkSync(archive, stream);
+  const out = path.join(root, 'out');
+  const base = ['--vsix', vsix, '--work-dir', root, '--sshd', sshd];
+  for (const [input, args] of [
+    [vsix, ['--bundled']], [alias, ['--bundled', '--out', out]], [sshd, ['--bundled']],
+    ...[archive, stream].map((p) => [p, ['--archive', archive, '--virgil-root', root]]),
+    ...[server, worker, source].map((p) => [p, ['--server', link, '--virgil-root', root]]),
+  ]) {
+    refused(t, [...base, ...args, '--results', input], /--results.*input/);
+    assert.equal(fs.readFileSync(input, 'utf8'), 'keep');
+  }
+  assert.equal(fs.existsSync(out), false);
+  fs.unlinkSync(stream);
+  fs.symlinkSync(stream, stream);
+  refused(t, [...base, '--bundled', '--results', stream], /--results.*ELOOP/);
+});
+
+test('--results protects the Mac client VSIX, target description and its key', (t) => {
+  const root = scratch(t);
+  const values = { vsix: path.join(root, 'linux.vsix'), bundled: true, target: path.join(root, 'target.json'),
+    'client-vsix': path.join(root, 'mac.vsix'), repeat: '1', 'work-dir': root };
+  const files = [values.target, path.join(root, 'client'), values['client-vsix']];
+  for (const file of [values.vsix, ...files]) fs.writeFileSync(file, 'keep');
+  for (const results of files) {
+    const run = fakes.load('remote-ssh/run.cjs', {
+      'node:util': { parseArgs: () => ({ values: { ...values, results } }) },
+    }, { platform: 'darwin' });
+    assert.throws(() => run.options(), /--results.*input/);
+    assert.equal(fs.readFileSync(results, 'utf8'), 'keep');
+  }
+});
+
 test('--results is emptied before the output directory fails to be made, and is never its manifest.json or summary.txt', { skip: linuxOnly }, (t) => {
   const root = scratch(t);
   const base = ['--vsix', fakeVsix(root, true), '--bundled', '--work-dir', root];

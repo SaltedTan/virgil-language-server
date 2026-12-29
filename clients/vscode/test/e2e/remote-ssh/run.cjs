@@ -121,6 +121,31 @@ const usage = 'usage: node test/e2e/remote-ssh/run.cjs --vsix PATH [--bundled | 
   + '[--virgil-root DIR] [--out DIR] [--repeat N] [--work-dir DIR] [--keep-work] [--sshd PATH | --target FILE [--client-vsix PATH]] '
   + '[--results FILE [--release VERSION] [--purpose PURPOSE]]';
 
+function serverSources(server) {
+  // The server starts the worker beside its own resolved path.
+  const resolved = fs.existsSync(server) ? fs.realpathSync(server) : server;
+  return { 'virgil-lsp': resolved, 'virgil-lsp-worker': path.join(path.dirname(resolved), 'virgil-lsp-worker') };
+}
+
+function resultInput({ results, vsix, archive, server, bundled, virgilRoot, sshd, target, clientVsix }) {
+  const inputs = [vsix, archive, target, clientVsix, target === undefined ? sshd : path.join(path.dirname(target), 'client')];
+  if (server !== undefined) inputs.push(...Object.values(serverSources(server)));
+  // A different spelling of the path can still truncate the same file,
+  // including a hard link that realpath alone would miss.
+  const stat = (file) => fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  const output = stat(results);
+  if (!bundled && output !== undefined) {
+    const lib = path.join(virgilRoot, 'lib');
+    for (const name of fs.readdirSync(lib, { recursive: true })) inputs.push(path.join(lib, name));
+  }
+  return inputs.find((file) => {
+    if (file === results) return true;
+    if (file === undefined || output === undefined) return false;
+    const input = stat(file);
+    return input !== undefined && input.dev === output.dev && input.ino === output.ino;
+  });
+}
+
 function options() {
   let parsed;
   try {
@@ -205,6 +230,15 @@ function options() {
     throw new UsageError(`the work directory's path must have only letters, digits, and . _ / -: ${values.workDir}; use --work-dir`);
   }
   if (!path.isAbsolute(values.sshd)) throw new UsageError(`--sshd must be an absolute path: ${values.sshd}`);
+  if (results !== undefined) {
+    let input;
+    try {
+      input = resultInput(values);
+    } catch (error) {
+      throw new UsageError(`--results can't check ${results}: ${error.message}`);
+    }
+    if (input !== undefined) throw new UsageError(`--results can't overwrite an input: ${input}`);
+  }
   // With --results, FILE is emptied once the arguments are checked, and
   // before the output directory can fail to be made, so that an earlier run's
   // stream can't outlive a run that stops early. It may be in the output
@@ -606,10 +640,8 @@ async function serverFiles(run) {
     names = fs.readdirSync(dir);
     sources = Object.fromEntries(['virgil-lsp', 'virgil-lsp-worker'].map((name) => [name, path.join(dir, name)]));
   } else {
-    // The server starts the worker beside its own resolved path.
-    const resolved = fs.existsSync(server) ? fs.realpathSync(server) : server;
     details.server = server;
-    sources = { 'virgil-lsp': resolved, 'virgil-lsp-worker': path.join(path.dirname(resolved), 'virgil-lsp-worker') };
+    sources = serverSources(server);
     dir = path.join(run.work, 'input');
     names = Object.keys(sources);
   }
