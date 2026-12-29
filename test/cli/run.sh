@@ -1446,6 +1446,15 @@ expect "analyze reports a missing worker" 1 "" \
     analyze "$A/two-file/shapes.v3" "$A/two-file/main.v3"
 EXE=$WORKER
 expect "worker refuses to run without a server" 2 "" 'virgil-lsp-worker: error: virgil-lsp-worker is started by virgil-lsp' --
+if [ "$JVM" -eq 0 ]; then
+    # Native workers inherit the request and result pipes on descriptors 3 and 4.
+    expect "worker accepts EOF between requests" 0 "" "" -- --serve 3</dev/null 4>/dev/null
+    expect "worker fails on a write-only request descriptor" 1 "" \
+        'cannot read from the server' -- --serve 3>/dev/null 4>/dev/null
+    printf x > "$TMP/partial-header"
+    expect "worker fails on EOF in a request header" 1 "" \
+        'ended in the middle of a message' -- --serve 3<"$TMP/partial-header" 4>/dev/null
+fi
 EXE=$EXE_SAVED
 
 # Many analyses of the Aeneas sources in one command, across replaced workers:

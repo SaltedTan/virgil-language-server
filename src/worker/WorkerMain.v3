@@ -43,18 +43,15 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 		var gcAfterSendUs = -1L;
 		var gcCpu = if(BenchProbe.enabled, BenchGcCpu.new(), null);
 		while (true) {
-			var payload = receive();
-			if (payload == null) {
-				if (reader.error != null) return fail(reader.error);
-				if (reader.midFrame()) return fail("the request pipe ended in the middle of a message");
-				return 0; // the server closed the pipe
-			}
+			var request = receive();
+			if (request.1 != null) return fail(request.1);
+			if (request.0 == null) return 0; // the server closed the pipe
 			if (BenchProbe.enabled && gcAfterSendUs >= 0) {
 				BenchProbe.worker(analyses + 1, "force_gc_after_send_us", gcAfterSendUs);
 				gcCpu.report(analyses + 1, true);
 			}
-			var result = handle(payload);
-			payload = null;
+			var result = handle(request.0);
+			request = (null, null);
 			if (result == null) return fail("received a malformed request");
 			// Report the heap that stays live between analyses, which is what
 			// a retention leak would grow. Exclude the result being sent.
@@ -163,19 +160,20 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 		}
 		return encoded;
 	}
-	// Reads the next request payload. Returns null at the end of the input,
-	// on a read error, or if the frame was invalid.
-	private def receive() -> Array<byte> {
+	// Returns the next payload and any error. Both are null only at EOF
+	// between requests.
+	private def receive() -> (Array<byte>, string) {
 		while (true) {
 			var space = reader.space();
 			if (retained) releaseIfIdle();
 			var n = HostOs.read(requestFd, space);
 			if (n == HostOs.EINTR) continue;
-			if (n <= 0) return null;
+			if (n < 0) return (null, "cannot read from the server");
+			if (n == 0) return (null, if(reader.midFrame(), "the request pipe ended in the middle of a message"));
 			var payload = reader.advance(n);
-			if (payload != null || reader.error != null) return payload;
+			if (payload != null || reader.error != null) return (payload, reader.error);
 		}
-		return null;
+		return (null, null);
 	}
 	// Waits for a request, and returns the heap's free pages if none comes.
 	private def releaseIfIdle() {
