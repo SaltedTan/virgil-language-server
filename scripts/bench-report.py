@@ -198,11 +198,13 @@ def resource_cases(result, policy, groups):
                    if probe["process"] == "worker" and probe["metric"] in WORKER_RESOURCE_METRICS}
             for id in ids:
                 key = (block["build"], server, workers.get(server), id)
-                owner = owners.setdefault(key, (block["project"], sample["scenario"], sample.get("iteration")))
-                if id is None or owner != (block["project"], sample["scenario"], sample.get("iteration")):
+                owner = owners.get(key)
+                if id is None or owner is not None:
                     problems.append(f"build {block['build']} {block['project']}/{sample['scenario']} iteration "
                                     f"{sample.get('iteration')}: " + ("worker probes without a transaction number"
                                     if id is None else f"worker transaction {id} also belongs to {owner}"))
+                else:
+                    owners[key] = (block["project"], sample["scenario"], sample.get("iteration"))
             if not sample["warmup"]:
                 samples[(block["build"], block["project"], sample["scenario"])].append(sample)
     for (build, project, scenario), measured in sorted(samples.items()):
