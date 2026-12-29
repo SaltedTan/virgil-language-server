@@ -133,10 +133,8 @@ function create({ file, work, sockets, app, workDir }) {
   return target;
 }
 
-// The client's processes of the run: those whose command line names a path
-// under the work or sockets directory, and their descendants, with their
-// identities. Leaves out this process and its ancestors.
-function runProcesses({ work, sockets }) {
+// All command lines except this process and its ancestors.
+function commandTable() {
   const ps = spawnSync('ps', ['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (ps.error !== undefined || ps.status !== 0) throw new Error(`ps failed: ${ps.error?.message ?? ps.stderr}`);
   const table = ps.stdout.split('\n').flatMap((line) => {
@@ -146,24 +144,46 @@ function runProcesses({ work, sockets }) {
   const byPid = new Map(table.map((p) => [p.pid, p]));
   const ancestors = new Set();
   for (let pid = process.pid; pid > 1 && !ancestors.has(pid); pid = byPid.get(pid)?.ppid ?? 0) ancestors.add(pid);
-  const roots = [work, sockets].map((dir) => `${dir}/`);
-  const owned = new Set(table.filter((p) => !ancestors.has(p.pid) && roots.some((root) => p.command.includes(root))).map((p) => p.pid));
+  return table.filter((p) => !ancestors.has(p.pid));
+}
+
+// Processes whose command names a path under a run directory, and their descendants.
+function ownedPids(table, roots) {
+  const owned = new Set(table.filter((p) => roots.some((root) => p.command.includes(root))).map((p) => p.pid));
   for (let added = true; added;) {
     added = false;
     for (const p of table) {
-      if (!owned.has(p.pid) && !ancestors.has(p.pid) && owned.has(p.ppid)) {
+      if (!owned.has(p.pid) && owned.has(p.ppid)) {
         owned.add(p.pid);
         added = true;
       }
     }
   }
-  return table.filter((p) => owned.has(p.pid)).flatMap((p) => {
-    const info = processInfo(p.pid);
-    if (info === undefined) return [];
-    if (info === null) return [{ pid: p.pid, unidentified: true, command: p.command }];
-    if (info.state === 'Z') return [];
-    return [{ pid: p.pid, start: info.start, exe: p.command.split(' ')[0], command: p.command }];
+  return owned;
+}
+
+function runProcesses({ work, sockets }) {
+  const roots = [work, sockets].map((dir) => `${dir}/`);
+  // The first ps only selects PIDs to look up. A replacement could already
+  // have the PID by then, so take the ownership evidence from a fresh ps
+  // between two matching identity reads.
+  const candidates = ownedPids(commandTable(), roots);
+  if (candidates.size === 0) return [];
+  const before = new Map([...candidates].map((pid) => [pid, processInfo(pid)]));
+  const table = commandTable();
+  const current = ownedPids(table, roots);
+  const live = table.filter((p) => current.has(p.pid)).flatMap((p) => {
+    const first = before.get(p.pid);
+    const last = processInfo(p.pid);
+    if (last === undefined || last?.state === 'Z') return [];
+    if (first == null || last === null || first.start !== last.start || first.ppid !== p.ppid || last.ppid !== p.ppid) return [p];
+    return [{ ...p, start: last.start }];
   });
+  // An unverified parent cannot establish ownership of its descendants.
+  const verified = ownedPids(live.filter((p) => p.start !== undefined), roots);
+  return live.map((p) => verified.has(p.pid)
+    ? { pid: p.pid, start: p.start, exe: p.command.split(' ')[0], command: p.command }
+    : { pid: p.pid, unidentified: true, command: p.command });
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

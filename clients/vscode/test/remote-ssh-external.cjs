@@ -12,6 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const external = require('./e2e/remote-ssh/external.cjs');
+const { fakeProcesses, load } = require('./support/fakes.cjs');
 
 const dir = path.join(__dirname, 'e2e', 'remote-ssh');
 
@@ -77,6 +78,37 @@ test('an external target pins the host key and uses only the bundle\'s key, in t
   })) assert.deepEqual(config.get(key), [value], key);
   assert.equal(fs.readFileSync(path.join(work, 'ssh', 'known_hosts'), 'utf8'), `[pc-ubuntu]:40000 ${descriptor().hostKey}\n`);
   assert.equal(fs.statSync(path.join(work, 'ssh', 'client')).mode & 0o777, 0o600);
+});
+
+test('Mac teardown ties command and ancestry to the process that owns the PID', () => {
+  for (const change of ['command', 'parent', 'start', 'none']) {
+    let scans = 0;
+    const signals = [];
+    const processes = fakeProcesses(new Map(), {
+      platform: 'darwin',
+      kill: (pid, name) => signals.push([pid, name]),
+      darwinInfo: (pids) => ({ status: 0, stdout: JSON.stringify(pids.map((pid) => ({
+        pid, group: 10, state: 'S', ppid: pid === 11 ? 10 : change === 'parent' ? 42 : 1,
+        start: pid === 10 && change === 'start' && scans > 1 ? 'darwin:100.000002' : 'darwin:100.000001',
+      }))) }),
+    });
+    const client = load('remote-ssh/external.cjs', {
+      '../processes.cjs': processes,
+      'node:child_process': { spawnSync: () => {
+        // A PID reused before the first identity read can even have the
+        // same parent. Only a fresh command listing shows the change.
+        scans++;
+        const command = change === 'command' && scans > 1 ? '/other/app' : '/study/run/code';
+        return { status: 0, stdout: '10 1 ' + command + '\n11 10 helper\n12 1 /other/app\n' };
+      } },
+    }, { platform: 'darwin', pid: 99 });
+    const found = client.runProcesses({ work: '/study/run', sockets: '/study/s' });
+    processes.signalProcesses(found.filter((p) => !p.unidentified), 'SIGSTOP');
+    assert.deepEqual(signals, change === 'none' ? [[10, 'SIGSTOP'], [11, 'SIGSTOP']] : [], change);
+    if (change === 'start' || change === 'parent') {
+      assert.deepEqual(Array.from(found, (p) => [p.pid, p.unidentified]), [[10, true], [11, true]], change);
+    }
+  }
 });
 
 test('an external target refuses a description it cannot use safely', async (t) => {
