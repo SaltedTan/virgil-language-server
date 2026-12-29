@@ -9,7 +9,7 @@
 #
 #   input        The bytes written to standard input.
 #   input.<n>    Instead of input: parts written one after another, numbered
-#                from 1 (at most 9), with a pause between them, so that the
+#                consecutively from 1 (at most 9), with a pause so that the
 #                server reads them separately.
 #   output       The expected standard output. @VERSION@ stands for the
 #                server version, and the Content-Length of a message that
@@ -51,8 +51,17 @@ HEADER_RE=$'^Content-Length: ([0-9]+)\r\n\r\n'
 # expand <file>: prints the expected output in <file> with @VERSION@
 # substituted. Fails if the file isn't a sequence of correctly framed messages.
 expand() {
-    local rest='' len payload
+    local rest='' len payload size
+    if [ ! -f "$1" ] || ! size=$(wc -c < "$1"); then
+        echo "$1: missing or unreadable output" >&2
+        return 1
+    fi
+    # read stops at a NUL and returns failure even at an ordinary EOF.
     IFS= read -r -d '' rest < "$1"
+    if [ "${#rest}" -ne "$size" ]; then
+        echo "$1: truncated read or NUL in output" >&2
+        return 1
+    fi
     while [ -n "$rest" ]; do
         [[ $rest =~ $HEADER_RE ]] || { echo "$1: expected a Content-Length header" >&2; return 1; }
         len=${BASH_REMATCH[1]}
@@ -71,18 +80,23 @@ feed() {
         cat "$1/input"
         return
     fi
-    local part first=1
-    for part in "$1"/input.[1-9]; do
-        [ "$first" -eq 1 ] || sleep 0.2
-        first=0
-        cat "$part"
+    local part next=1
+    for part in "$1"/input.[0-9]*; do
+        if [ "$next" -gt 9 ] || [ "$part" != "$1/input.$next" ] || [ ! -f "$part" ]; then
+            echo "$1: expected input.$next" >&2
+            return 1
+        fi
+        [ "$next" -eq 1 ] || sleep 0.2
+        cat "$part" || return 1
+        next=$((next + 1))
     done
+    [ "$next" -gt 1 ]
 }
 
 # run_case <case-dir>: returns 0 if the case passes.
 run_case() {
     local c=$1 ok=1 want got pat n
-    local -a args=()
+    local -a args=() statuses
     local want_out="$c/output"
     if [ "$IS_JVM" -eq 1 ] && [ -f "$c/output.jvm" ]; then
         want_out="$c/output.jvm"
@@ -92,8 +106,10 @@ run_case() {
         return 1
     fi
     if [ -f "$c/args" ]; then read -r -a args < "$c/args"; fi
-    "$EXE" --stdio ${args[@]+"${args[@]}"} < <(feed "$c") > "$TMP/out" 2> "$TMP/err"
-    got=$?
+    feed "$c" | "$EXE" --stdio ${args[@]+"${args[@]}"} > "$TMP/out" 2> "$TMP/err"
+    statuses=("${PIPESTATUS[@]}")
+    [ "${statuses[0]}" -eq 0 ] || { echo "  input: could not feed transcript"; return 1; }
+    got=${statuses[1]}
     read -r want < "$c/status"
     [ "$got" -eq "$want" ] || { ok=0; echo "  exit: expected $want, got $got"; }
     if ! expand "$want_out" > "$TMP/want"; then

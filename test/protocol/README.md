@@ -5,7 +5,9 @@ Python sessions give every receive a deadline and print the decoded transcript
 and the server's stderr on failure.
 
 - `run.sh` replays golden input bytes and compares output bytes and the exit
-  status; its header owns the transcript format.
+  status. Input and expected output may be empty. Both must be readable,
+  and split input must have consecutive parts starting at 1. The script
+  header defines the transcript format.
 - `worker.py`, `coordinates.py`, and `fingerprints.py` hold interactive
   sessions that a byte comparison cannot express, such as replies while the
   analysis worker is busy or paused.
