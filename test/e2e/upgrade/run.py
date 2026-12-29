@@ -509,7 +509,10 @@ class Rehearsal:
         docs/releasing.md#installing does, and use it."""
         real = self.opt / assets["top"]
         checks = []
-        if not real.exists():
+        if phase == "rollback":
+            if real not in self.installed or real.is_symlink() or not real.is_dir():
+                raise Failure(f"rollback requires the original installation at {real}")
+        elif not real.exists():
             subprocess.run(["tar", "-xzf", assets["archive"]["path"], "-C", str(self.opt)], check=True,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
             self.installed[real] = tree(real)

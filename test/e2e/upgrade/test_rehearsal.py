@@ -280,6 +280,24 @@ class PropagationTests(TemporaryTest):
         return {"from": {"serverVersion": OLD[0], "extensionVersion": OLD[1]},
                 "to": {"serverVersion": NEW[0], "extensionVersion": NEW[1]}}
 
+    def test_rollback_requires_the_original_installation(self):
+        assets = run.verify_assets(make_assets(self.root))
+        trial = run.Rehearsal(self.root, None)
+        baseline = trial.opt / assets["top"]
+        baseline.mkdir()
+        (baseline / "marker").write_text("original")
+        trial.installed[baseline] = run.tree(baseline)
+        moved = baseline.rename(self.root / "moved")
+
+        for replacement in ("missing", "symlink"):
+            with self.subTest(replacement=replacement), mock.patch.object(
+                    subprocess, "run", side_effect=AssertionError("rollback tried to extract or relink")):
+                if replacement == "symlink":
+                    baseline.symlink_to(moved, target_is_directory=True)
+                with self.assertRaisesRegex(run.Failure, "original installation"):
+                    trial.archive("rollback", assets, self.root)
+                self.assertEqual(trial.installed[baseline], run.tree(moved))
+
     def test_failure_stops_later_phases(self):
         calls = []
 
