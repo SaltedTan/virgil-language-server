@@ -323,9 +323,9 @@ class LspCompletionRequest extends LspQueryRequest {
 	def answer(snapshot: AnalysisSnapshot) -> JsonValue {
 		return if(kinds == AnalysisScopeKinds.MEMBERS, completion.members(this, snapshot), completion.declarations(this, snapshot));
 	}
-	// The reply's items now resolve, and those of the list before don't.
+	// Only a reply with names supersedes the last resolvable list.
 	def kept() {
-		completion.resolver.keep(declarations);
+		if (declarations != null) completion.resolver.keep(declarations);
 		declarations = null;
 	}
 	// Each replacement must insert one or more identifier bytes at the typing
@@ -500,7 +500,7 @@ class LspCompletion extends LspQueryRequests {
 		for (i < order.length) order[i] = i;
 		order = AnalysisTables.sort(order, fun (a: int, b: int) => AnalysisScopeOrder.before(levels[a], groups[a], labels[a],
 			levels[b], groups[b], labels[b]));
-		var items = Array<JsonValue>.new(order.length + r.keywords.length), docs = documented(r, snapshot);
+		var items = Array<JsonValue>.new(order.length + r.keywords.length), docs = documented(r, snapshot, order.length);
 		for (k < order.length) {
 			var i = order[k];
 			items[k] = item(labels[i], kinds[i], details[i], rank(k), r.range, r.replaceRange, docs.add(declared[i], labels[i]));
@@ -514,7 +514,7 @@ class LspCompletion extends LspQueryRequests {
 	def members(r: LspCompletionRequest, snapshot: AnalysisSnapshot) -> JsonValue {
 		var m = snapshot.members;
 		if (!snapshot.parsed || m == null) return JsonValue.Null;
-		var items = Array<JsonValue>.new(m.names.length), docs = documented(r, snapshot);
+		var items = Array<JsonValue>.new(m.names.length), docs = documented(r, snapshot, m.names.length);
 		for (i < items.length) {
 			var detail = m.details[i], d = if(m.declarations[i] >= 0, snapshot.declarations[m.declarations[i]]);
 			if (detail == null && d != null) detail = d.signature;
@@ -529,7 +529,8 @@ class LspCompletion extends LspQueryRequests {
 	// when its answer is for a text the document no longer has
 	// (LspQueryRequest.typedAhead): the capture recorded the current text,
 	// not the one analyzed, or the store has a newer one.
-	private def documented(r: LspCompletionRequest, snapshot: AnalysisSnapshot) -> LspCompletionItems {
+	private def documented(r: LspCompletionRequest, snapshot: AnalysisSnapshot, names: int) -> LspCompletionItems {
+		if (names == 0) return null;
 		r.declarations = resolver.start(r);
 		return LspCompletionItems.new(store, r.declarations, snapshot, r.versions, if(r.repaired || r.typedAhead, r.index, -1));
 	}
