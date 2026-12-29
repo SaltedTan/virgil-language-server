@@ -376,6 +376,39 @@ test('the stream scrubs connection tokens in each spelling, the inputs outside t
   assert.deepEqual([event.reason, event.observation], Array(2).fill('no VSIX at <vsix>: --connection-token=<redacted>'));
 });
 
+test('collectLogs distinguishes a missing remote root from an empty one and a changing log', { skip: linuxOnly }, async (t) => {
+  const { collectLogs } = require('./e2e/remote-ssh/run.cjs');
+  const { run } = standIn(t);
+  run.connected = true;
+  run.target.root = path.join(run.work, 'remote root');
+  // Execute the actual remote commands locally. Simulate GNU tar seeing a
+  // change after it has successfully archived a log.
+  run.remote = async (command) => {
+    const tar = 'tar() { command tar "$@" || return $?; echo "file changed" >&2; return 1; }';
+    const result = spawnSync('sh', ['-c', `${tar}\n${command}`], { cwd: run.work, timeout: 10000 });
+    assert.ifError(result.error);
+    return { code: result.status, data: result.stdout, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+  };
+
+  await collectLogs(run);
+  assert.equal(run.errors.length, 1);
+  assert.equal(run.errors[0].kind, 'infra');
+  assert.match(run.errors[0].message, /could not collect all of the remote logs.*remote root/);
+  assert.deepEqual(run.notes, []);
+
+  fs.mkdirSync(run.target.root);
+  await collectLogs(run);
+  assert.equal(run.errors.length, 1);
+  assert.deepEqual(run.notes, []);
+
+  fs.mkdirSync(path.join(run.target.root, 'results'));
+  fs.writeFileSync(path.join(run.target.root, 'results', 'test.log'), 'saved');
+  await collectLogs(run);
+  assert.equal(run.errors.length, 1);
+  assert.deepEqual(run.notes, ['a remote log changed while it was archived: file changed']);
+  assert.equal(fs.readFileSync(path.join(run.evidence, 'remote', 'results', 'test.log'), 'utf8'), 'saved');
+});
+
 test('publishLogs cannot replace the result stream with a collected log', (t) => {
   const { publishLogs } = require('./e2e/remote-ssh/run.cjs');
   const root = scratch(t);
