@@ -299,18 +299,50 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(cursor.observer_verdict(moved, expected)[0], "wrong")
         self.assertEqual(cursor.observer_verdict([expected, moved], expected)[0], "wrong")
 
+
+class StaleControl(unittest.TestCase):
+    def setUp(self):
+        self.stale = INVENTORY["stale_control"]
+        self.record = {"history": self.stale["id"], "mode": "oracle", "steps": []}
+        for st in self.stale["steps"]:
+            probes = []
+            for p in st["probes"]:
+                reply = (help(ADD, ["left: int", "right: int"], 1) if p["kind"] == "signature"
+                         else {"items": p["facts"]["required"]})
+                probes.append({"id": p["id"], "kind": p["kind"], "status": "measured",
+                               "reply": reply, "verdict": "exact"})
+            observers = [({"id": o["id"], "status": "measured", "reply": o["intended"]["expected"], "verdict": "exact"}
+                          if "intended" in o else {"id": o["id"], "status": "inapplicable"}) for o in st["observers"]]
+            self.record["steps"].append({"id": st["id"], "status": "measured", "probes": probes, "observers": observers})
+
     def test_stale_control_must_reject_every_sensitive_probe(self):
-        def stale_record(reply_for):
-            return {"steps": [{"probes": [{"id": p["id"], "reply": reply_for(p)} for p in st["probes"]]}
-                              for st in THIRD["steps"]]}
-        old = lambda p: help(ADD, ["left: int", "right: int"], 1) if p["kind"] == "signature" else {
-            "items": [item("add", 2, ADD)]}
-        rejected = cursor.stale_control(THIRD, stale_record(old))
-        self.assertEqual(len(rejected), sum(p["stale_sensitive"] for st in THIRD["steps"] for p in st["probes"]))
-        current = lambda p: help(SUM, ["left: int", "amount: int"], 1) if p["kind"] == "signature" else {
-            "items": [item("sum", 2, SUM)]}
-        with self.assertRaisesRegex(AssertionError, "stale answer was not rejected"):
-            cursor.stale_control(THIRD, stale_record(current))
+        rejected = cursor.stale_control(THIRD, self.stale, self.record)
+        self.assertEqual(len(rejected), 8)
+        for i, st in enumerate(THIRD["steps"]):
+            for j, pr in enumerate(st["probes"]):
+                if not pr["stale_sensitive"]:
+                    continue
+                # Make just this one old answer correct for the renamed program.
+                history = copy.deepcopy(THIRD)
+                history["steps"][i]["probes"][j]["facts"] = self.stale["steps"][i]["probes"][j]["facts"]
+                with self.subTest(step=st["id"], probe=pr["id"]), \
+                        self.assertRaisesRegex(AssertionError, "stale answer was not rejected"):
+                    cursor.stale_control(history, self.stale, self.record)
+
+    def test_stale_control_requires_the_complete_old_program(self):
+        for name, change in (
+                ("first step only", lambda r: r.update(steps=r["steps"][:1])),
+                ("reordered steps", lambda r: r["steps"].reverse()),
+                ("unmeasured step", lambda r: r["steps"][1].update(status="not-run")),
+                ("missing probe", lambda r: r["steps"][-1]["probes"].pop()),
+                ("wrong kind", lambda r: r["steps"][-1]["probes"][0].update(kind="signature")),
+                ("unsupported", lambda r: r["steps"][-1]["probes"][0].update(status="unsupported")),
+                ("unrelated", lambda r: r["steps"][-1]["probes"][0].update(reply=[item("unrelated", 2)])),
+                ("wrong binding", lambda r: r["steps"][-1]["observers"][0].update(verdict="wrong"))):
+            record = copy.deepcopy(self.record)
+            change(record)
+            with self.subTest(change=name), self.assertRaises(AssertionError):
+                cursor.stale_control(THIRD, self.stale, record)
 
 
 # A stand-in server that starts a child, as the server starts its worker, and

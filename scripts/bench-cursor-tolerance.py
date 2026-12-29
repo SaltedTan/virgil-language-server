@@ -904,26 +904,46 @@ def check_parses(corpus, history, texts):
 
 def check_oracle(history, record):
     """The intended program must hold every reviewed fact exactly."""
-    for st in record["steps"]:
-        for entry in st["probes"] + st["observers"]:
-            if entry["status"] == "measured":
-                check(entry["verdict"] == "exact", (history["id"], st["id"], entry["id"], "oracle fact failed",
-                                                    entry.get("detail"), entry.get("reply")))
+    check(record["history"] == history["id"] and record["mode"] == "oracle", (history["id"], "wrong oracle"))
+    check([s["id"] for s in record["steps"]] == [s["id"] for s in history["steps"]],
+          (history["id"], "missing or reordered oracle steps"))
+    for st, row in zip(history["steps"], record["steps"]):
+        where = history["id"], st["id"]
+        check(row["status"] == "measured", (where, "unmeasured oracle step"))
+        for group in ("probes", "observers"):
+            check([p["id"] for p in row[group]] == [p["id"] for p in st[group]],
+                  (where, "missing or reordered oracle entries", group))
+            for fact, entry in zip(st[group], row[group]):
+                if fact.get("status") == "inapplicable":
+                    check(entry["status"] == "inapplicable", (where, entry["id"], "unexpected observation"))
+                    continue
+                check(entry["status"] == "measured", (where, entry["id"], "unmeasured oracle fact"))
+                if group == "probes":
+                    check(entry["kind"] == fact["kind"], (where, entry["id"], "wrong probe kind"))
+                    actual, detail = verdict(fact["kind"], entry["reply"], fact["facts"])
+                else:
+                    actual, detail = observer_verdict(entry["reply"], fact["intended"]["expected"])
+                check(entry["verdict"] == actual == "exact", (where, entry["id"], "oracle fact failed",
+                                                              detail, entry["reply"]))
 
 
-def stale_control(history, stale_record):
+def stale_control(history, stale, stale_record):
     """Score the stale program's intended answers against the renamed
     history's facts: each stale-sensitive probe must be wrong."""
+    check_oracle(stale, stale_record)
+    check([s["id"] for s in history["steps"]] == [s["id"] for s in stale["steps"]],
+          "the stale and renamed histories have different steps")
     result = []
     for st, old in zip(history["steps"], stale_record["steps"]):
+        check([(p["id"], p["kind"]) for p in st["probes"]] == [(p["id"], p["kind"]) for p in old["probes"]],
+              (st["id"], "the stale and renamed histories have different probes"))
         for pr, answer in zip(st["probes"], old["probes"]):
-            check(pr["id"] == answer["id"], (st["id"], pr["id"], answer["id"]))
             if not pr["stale_sensitive"]:
                 continue
             v, why = verdict(pr["kind"], answer["reply"], pr["facts"])
             check(v == "wrong", (history["id"], st["id"], pr["id"], "stale answer was not rejected", v, answer["reply"]))
             result.append({"step": st["id"], "probe": pr["id"], "reply": answer["reply"], "verdict": v, "detail": why})
-    check(result, "the stale-answer control rejected nothing")
+    check(len(result) == 8, ("expected eight stale answers", len(result)))
     return result
 
 
@@ -1062,7 +1082,7 @@ def main():
                 project, texts = prepared[stale["id"]]
                 record = replay(args.exe, project, stale, "oracle", texts, transcripts)
                 third = next(h for h in histories if h["id"] == "third-damaged-body")
-                result["stale_control"] = {"record": record, "rejected": stale_control(third, record)}
+                result["stale_control"] = {"record": record, "rejected": stale_control(third, stale, record)}
             for block in range(blocks):
                 # Alternate the order of modes between blocks.
                 order = MODES if block % 2 == 0 else tuple(reversed(MODES))
