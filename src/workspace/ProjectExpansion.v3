@@ -62,7 +62,6 @@ class ProjectExpansion(store: DocumentStore, maxFiles: int, maxBytes: int) {
 	// source. A problem with them is reported at the target value.
 	private def runtime(root: string, p: ProjectDefinition) {
 		var target = p.target;
-		current = targetValue(p);
 		for (text in target.runtimePatterns) {
 			if (errors.length > 0) return;
 			add(root, [ProjectPattern.new(text, p.targetBegin, p.targetEnd)], [], false);

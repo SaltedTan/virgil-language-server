@@ -52,7 +52,6 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 			if (BenchProbe.enabled && gcAfterSendUs >= 0) {
 				BenchProbe.worker(analyses + 1, "force_gc_after_send_us", gcAfterSendUs);
 				gcCpu.report(analyses + 1, true);
-				gcAfterSendUs = -1;
 			}
 			var result = handle(payload);
 			payload = null;
@@ -169,7 +168,6 @@ class AnalysisWorker(requestFd: int, resultFd: int) {
 	private def receive() -> Array<byte> {
 		while (true) {
 			var space = reader.space();
-			if (space.length == 0) return null;
 			if (retained) releaseIfIdle();
 			var n = HostOs.read(requestFd, space);
 			if (n == HostOs.EINTR) continue;

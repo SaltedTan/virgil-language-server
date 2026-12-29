@@ -149,7 +149,6 @@ class LspLayout {
 		for (i < braces.length) net += if(text[braces[i]] == '{', 1, -1);
 		if (net != -1) return (none, "the layout reading's braces differ from the scanner's");
 		var damage = disagreement();
-		if (damage.1 < 0) return (none, "every brace pair agrees with the layout");
 		var enclosing = enclosingMethod(lineOf(damage.1));
 		if (enclosing.1 != null) return (none, enclosing.1);
 		var h = enclosing.0, open = lasts[h], l = nextAtMost(h, widths[h]);

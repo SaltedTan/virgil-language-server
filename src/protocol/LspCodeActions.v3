@@ -223,7 +223,6 @@ class LspCodeActions(store: DocumentStore, projects: WorkspaceProjects) {
 	}
 	private def sameRange(d: HashMap<string, JsonValue>, parsed: FileParseResult, map: PositionMap) -> bool {
 		var r = parseRange(objectMember(d, "range"));
-		if (r == null) return false;
 		var begin = map.offsetToPosition(parsed.diagnostics[0].beginOffset), end = map.offsetToPosition(parsed.diagnostics[0].endOffset);
 		return r[0] == begin.line && r[1] == begin.character && r[2] == end.line && r[3] == end.character;
 	}

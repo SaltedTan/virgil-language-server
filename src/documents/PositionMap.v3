@@ -16,9 +16,6 @@ class LspPosition(line: int, character: int) {
 	def equals(that: LspPosition) -> bool {
 		return that != null && line == that.line && character == that.character;
 	}
-	def render(buf: StringBuilder) -> StringBuilder {
-		return buf.put2("%d:%d", line, character);
-	}
 }
 
 // A zero-based LSP range. {end} is exclusive.

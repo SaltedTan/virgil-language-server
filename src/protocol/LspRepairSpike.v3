@@ -13,9 +13,6 @@ class LspRepairAttempt(kind: string, insert: string) { }
 // The offsets of a repaired text, which has {length} bytes inserted at {at},
 // and of the original text: an offset inside the insertion maps to {at}.
 class LspRepairMapping(at: int, length: int) {
-	def toRepaired(offset: int) -> int {
-		return if(offset < at, offset, offset + length);
-	}
 	def toOriginal(offset: int) -> int {
 		if (offset < at) return offset;
 		if (offset < at + length) return at;

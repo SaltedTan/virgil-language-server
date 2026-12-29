@@ -6,7 +6,6 @@ type WorkerEvent {
 	case None;				// nothing is complete yet
 	case Message(payload: Array<byte>);	// one complete frame
 	case Closed(reason: string);		// the process can't be used any more; reason may be null
-	case TimedOut;				// the caller's deadline passed first
 }
 
 // A running worker process and the server's ends of its pipes. Both pipes are

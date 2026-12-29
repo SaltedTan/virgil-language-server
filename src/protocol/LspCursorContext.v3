@@ -653,7 +653,6 @@ class LspCursorScanner(text: Array<byte>) {
 		if (pattern) levelDecls[level()] = PATTERN_HEAD;
 		typeName = t;
 		if (h == HEADER_NAME) header = HEADER_AFTER_NAME;
-		else if (h == HEADER_TYPE_PARAMS) header = h;
 	}
 	// The label of a representation hint, which "(" or "<" may follow with
 	// the hint's arguments.
