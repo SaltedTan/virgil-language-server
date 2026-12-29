@@ -442,6 +442,51 @@ function signalProcesses(processes, name) {
   return processes.map((p, i) => (SETTLED.includes(results?.[i]) ? results[i] : checkedSignal(p, name)));
 }
 
+// Remote-SSH teardown on both the host and the Mac client. Freeze each
+// generation before looking for more children, then kill and check for
+// stragglers. An unidentified process can prevent confirmation but never
+// receives a signal.
+async function stopRunProcesses(list, result, timeout) {
+  const frozen = new Set();
+  const key = (p) => `${p.pid}@${p.start}`;
+  try {
+    for (let round = 0; round < 25; round++) {
+      const fresh = (await list()).filter((p) => !p.unidentified && !frozen.has(key(p)));
+      if (fresh.length === 0) break;
+      for (const p of fresh) {
+        frozen.add(key(p));
+        result.stopped.push(p);
+      }
+      signalProcesses(fresh, 'SIGSTOP');
+    }
+    signalProcesses(result.stopped, 'SIGKILL');
+  } catch (error) {
+    // A rescan or a signal can fail after SIGSTOP. Recheck each recorded
+    // identity independently so one unreadable PID cannot strand the rest.
+    for (const p of result.stopped) {
+      try {
+        const [status] = signalProcesses([p], 'SIGKILL');
+        if (!SETTLED.includes(status)) result.left.push(p);
+      } catch {
+        result.left.push(p);
+      }
+    }
+    throw error;
+  }
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const left = await list();
+    if (left.length === 0) return;
+    if (Date.now() > deadline) {
+      result.ok = false;
+      result.left = left;
+      return;
+    }
+    signalProcesses(left.filter((p) => !p.unidentified), 'SIGKILL');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
 // Starts command, with args, in a process group of its own, under keeper.cjs,
 // which is the group's first process and runs the command there: the group's
 // number is the keeper's PID. While the keeper is in the group, alive or a
@@ -713,4 +758,4 @@ function startGroup(command, args, { env, stdio, onExit }) {
   return group;
 }
 
-module.exports = { DARWIN_GROUP_PIDS, DARWIN_PROCESS_INFO, KEEPER_KILL_WAIT_MS, PIDFD_SIGNAL, SETTLED, isZombie, pidfdSupport, processFiles, processInfo, processTable, runOwned, signalProcesses, startGroup, zombie };
+module.exports = { DARWIN_GROUP_PIDS, DARWIN_PROCESS_INFO, KEEPER_KILL_WAIT_MS, PIDFD_SIGNAL, SETTLED, isZombie, pidfdSupport, processFiles, processInfo, processTable, runOwned, signalProcesses, startGroup, stopRunProcesses, zombie };
