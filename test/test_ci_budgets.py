@@ -482,6 +482,19 @@ class SummarizeTest(Fixture):
         row = self.summarize([original, original, copied])["build"]
         self.assertEqual(("1", "30 s", "1/3"), (row["Jobs"], row["Max"], row["Green streak"]))
 
+    def test_a_distinct_rerun_after_a_pass_resets_promotion(self):
+        passes = [job("Build (linux)", run, 30) for run in (1, 2, 3)]
+        for conclusion, seconds in (("success", 30), ("success", 110), ("failure", 30)):
+            with self.subTest(conclusion=conclusion, seconds=seconds):
+                rerun = job("Build (linux)", 3, seconds, conclusion, attempt=2)
+                row = self.summarize([rerun, *passes])["build"]
+                self.assertEqual(("0/3", "not yet"), (row["Green streak"], row["Promote"]))
+        for conclusion in ("skipped", "cancelled"):
+            with self.subTest(conclusion=conclusion):
+                ignored = job("Build (linux)", 3, 0, conclusion, attempt=2)
+                row = self.summarize([*passes, ignored])["build"]
+                self.assertEqual(("3/3", "ready"), (row["Green streak"], row["Promote"]))
+
     def test_concatenated_pages_from_standard_input_print_a_table(self):
         pages = (json.dumps({"total_count": 1, "jobs": [job("Build (linux)", 1, 30)]})
                  + "\n" + json.dumps({"total_count": 1, "jobs": [job("Legs (first)", 1, 70)]}))
