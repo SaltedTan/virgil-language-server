@@ -11,11 +11,14 @@ spaces, directly, through relative, absolute, and chained symlinks, and from
 PATH, against a fake bundled runtime/bin/java that records what it was given.
 With no bundled java, a launcher must fail rather than run a java from PATH.
 """
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -84,6 +87,45 @@ def development_launcher():
     """The development launcher of the server, which names its JDK and jar."""
     with tempfile.TemporaryDirectory() as temp:
         return (generate(Path(temp), bundled=False) / 'virgil-lsp').read_bytes()
+
+
+class CompilerTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.virgil = Path(temp.name).resolve()
+        self.launcher = self.virgil / 'bin/stable/jar/Aeneas'
+        self.jar = self.launcher.with_suffix('.jar')
+        write_script(self.virgil / 'bin/dev/sense_host', '#!/bin/sh\necho none\n')
+        write_script(self.launcher, '#!/bin/sh\nexit 1\n')
+        self.jar.write_bytes(b'jar compiler')
+        self.env = dict(PATH=os.environ['PATH'], V3C_TARGET='jvm', VIRGIL=str(self.virgil))
+
+    def test_benchmark_metadata_hashes_the_jar(self):
+        subprocess.run([sys.executable, 'scripts/bench-build-info.py', self.virgil, '256m', '0', '1', 'jvm', '--'],
+                       cwd=ROOT, check=True, env=self.env)
+        metadata = json.loads((self.virgil / 'benchmark-build.json').read_text())
+        expected = {'path': str(self.jar), 'sha256': hashlib.sha256(self.jar.read_bytes()).hexdigest()}
+        self.assertEqual(expected, metadata['compiler'])
+
+    def test_compiler_input_follows_the_selected_compiler(self):
+        native = self.virgil / 'bin/stable/x86-64-linux/Aeneas'
+        custom = self.virgil / 'custom/Aeneas'
+        for binary in (native, custom, self.virgil / 'bin/v3c-x86-64-linux'):
+            write_script(binary, '#!/bin/sh\nexit 1\n')
+        for target, override, selected, compiler in (
+                ('jvm', None, self.launcher, self.jar),
+                ('jvm', self.launcher, self.launcher, self.jar),
+                ('jvm', custom, custom, custom),
+                ('x86-64-linux', None, native, native)):
+            with self.subTest(target=target, override=override):
+                env = dict(self.env, V3C_TARGET=target)
+                if override:
+                    env['VIRGIL_V3C'] = str(override)
+                for flag, expected in (('-print-compiler', selected), ('-print-compiler-input', compiler)):
+                    result = subprocess.run([V3C, flag], capture_output=True, text=True, env=env)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual(str(expected), result.stdout.strip())
 
 
 class LauncherTest(unittest.TestCase):

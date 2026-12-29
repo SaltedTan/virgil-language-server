@@ -13,8 +13,8 @@
 #
 # With the single argument -print-target, print the selected target instead of
 # compiling. The Makefile uses it to choose the host files under src/os/.
-# With -print-compiler, print the path of the Aeneas binary that would compile;
-# scripts/package-release.sh records its checksum.
+# -print-compiler shows the selected Aeneas executable. -print-compiler-input
+# shows the file to hash for build metadata, the jar for the pinned jar launcher.
 #
 # V3C_TARGET=jvm compiles <output>/<program-name>.jar with Aeneas's jar target
 # and writes <output>/<program-name>, a launcher that runs it. The launcher
@@ -87,9 +87,9 @@ jvm_compile() {
         echo "error: the JDK, output path, runtime, or locale contains a single quote" >&2
         exit 1 ;;
     esac
-    if [ "$VIRGIL_V3C" = "$VIRGIL/bin/stable/jar/Aeneas" ]; then
+    if [ -n "$compiler_jar" ]; then
         "$java_home/bin/java" -client -Xms900m -Xmx900m -XX:+UseSerialGC \
-            -jar "$VIRGIL_V3C.jar" -target=jar -jvm.rt-path="$JVM_RT" "${args[@]}"
+            -jar "$compiler_jar" -target=jar -jvm.rt-path="$JVM_RT" "${args[@]}"
     else
         "$VIRGIL_V3C" -target=jar -jvm.rt-path="$JVM_RT" "${args[@]}"
     fi
@@ -144,40 +144,21 @@ EOF
     chmod +x "$output/$name"
 }
 
-if [ "${V3C_TARGET:-}" = jvm ]; then
-    if [ "$#" -eq 1 ] && [ "$1" = "-print-target" ]; then
-        echo jvm
-        exit 0
-    fi
-    # Aeneas runs natively where the host has a Virgil target, and otherwise
-    # on the JVM itself, from the pinned checkout's bin/stable/jar.
-    if [ -z "${VIRGIL_V3C:-}" ]; then
-        HOSTS=" $("$VIRGIL/bin/dev/sense_host") "
-        VIRGIL_V3C=$VIRGIL/bin/stable/jar/Aeneas
-        for t in x86-64-linux x86-64-darwin x86-linux x86-darwin; do
-            case "$HOSTS" in *" $t "*) VIRGIL_V3C=$VIRGIL/bin/stable/$t/Aeneas; break ;; esac
-        done
-    fi
-    if [ ! -x "$VIRGIL_V3C" ]; then
-        echo "error: Aeneas compiler not found at $VIRGIL_V3C" >&2
-        exit 1
-    fi
-    if [ "$#" -eq 1 ] && [ "$1" = "-print-compiler" ]; then
-        echo "$VIRGIL_V3C"
-        exit 0
-    fi
-    jvm_compile "$@"
-    exit 0
-fi
+detect_host_target() {
+    # Prefer 64-bit targets. sense_host lists 32-bit targets first.
+    local t
+    HOSTS=" $("$VIRGIL/bin/dev/sense_host") "
+    host_target=
+    for t in x86-64-linux x86-64-darwin x86-linux x86-darwin; do
+        case "$HOSTS" in *" $t "*) host_target=$t; break ;; esac
+    done
+}
 
 if [ -z "${V3C_TARGET:-}" ]; then
-    HOSTS=" $("$VIRGIL/bin/dev/sense_host") "
-    # Prefer 64-bit targets; sense_host lists 32-bit targets first.
-    for t in x86-64-linux x86-64-darwin x86-linux x86-darwin; do
-        case "$HOSTS" in *" $t "*) V3C_TARGET=$t; break ;; esac
-    done
+    detect_host_target
+    V3C_TARGET=$host_target
 fi
-if [ -z "${V3C_TARGET:-}" ] || [ ! -x "$VIRGIL/bin/v3c-$V3C_TARGET" ]; then
+if [[ -z $V3C_TARGET || ( $V3C_TARGET != jvm && ! -x "$VIRGIL/bin/v3c-$V3C_TARGET" ) ]]; then
     echo "error: no supported Virgil target for this host (detected:${HOSTS:- none})" >&2
     if [ "$(uname -sm)" = "Darwin arm64" ]; then
         echo "       Apple Silicon needs Rosetta 2 until Virgil supports arm64-darwin:" >&2
@@ -193,7 +174,13 @@ if [ "$#" -eq 1 ] && [ "$1" = "-print-target" ]; then
 fi
 
 if [ -z "${VIRGIL_V3C:-}" ]; then
-    VIRGIL_V3C=$VIRGIL/bin/stable/$V3C_TARGET/Aeneas
+    # JVM builds fall back to the pinned jar when the host has no native compiler.
+    compiler_target=$V3C_TARGET
+    if [ "$V3C_TARGET" = jvm ]; then
+        detect_host_target
+        compiler_target=${host_target:-jar}
+    fi
+    VIRGIL_V3C=$VIRGIL/bin/stable/$compiler_target/Aeneas
 fi
 if [ ! -x "$VIRGIL_V3C" ]; then
     echo "error: Aeneas compiler not found at $VIRGIL_V3C" >&2
@@ -205,4 +192,17 @@ if [ "$#" -eq 1 ] && [ "$1" = "-print-compiler" ]; then
     exit 0
 fi
 
-V3C=$VIRGIL_V3C exec "$VIRGIL/bin/v3c-$V3C_TARGET" "$@"
+compiler_jar=
+if [ "$VIRGIL_V3C" -ef "$VIRGIL/bin/stable/jar/Aeneas" ]; then
+    compiler_jar=$VIRGIL/bin/stable/jar/Aeneas.jar
+fi
+if [ "$#" -eq 1 ] && [ "$1" = "-print-compiler-input" ]; then
+    echo "${compiler_jar:-$VIRGIL_V3C}"
+    exit 0
+fi
+
+if [ "$V3C_TARGET" = jvm ]; then
+    jvm_compile "$@"
+else
+    V3C=$VIRGIL_V3C exec "$VIRGIL/bin/v3c-$V3C_TARGET" "$@"
+fi
