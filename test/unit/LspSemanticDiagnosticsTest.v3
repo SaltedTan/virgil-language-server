@@ -247,6 +247,7 @@ def test_development_request_rejected_when_busy(t: Tester) {
 		}
 	}
 	t.assert(rejected, "the request was rejected before polling");
+	t.assert(s.server.rename.scheduler.development.pendingProject == null, "a busy worker leaves no development project pending");
 	s.settle();
 	var messages = s.take(), list = published(messages, s.uri("main.v3"));
 	t.assert(list != null && list.length > 0, "automatic diagnostics still publish");
@@ -1435,11 +1436,15 @@ def test_completion_keeps_own_snapshot(t: Tester) {
 def test_development_keeps_own_snapshot(t: Tester) {
 	var s = EvictionSession.new("separate-programs", true), names = ["server/Program.v3", "client/Program.v3"];
 	var server = s.context(names[0]), client = s.context(names[1]);
+	var development = s.server.rename.scheduler.development;
+	var submit = fun (id: int, name: string) {
+		s.server.handle(Strings.format2("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"virgil-lsp/analyze\",\"params\":{\"uri\":\"%s\"}}", id, s.uri(name)));
+	};
 	t.assert(s.supervisor.snapshot == client.snapshot, "the client was analyzed last");
 	s.server.projects.snapshotBudget = AnalysisWire.MAX_RESULT_ALLOCATION
 		+ int.view(server.snapshot.retainedBytes + client.snapshot.retainedBytes) - 1;
 	var kept = server.snapshot, latest = client.snapshot, before = s.analyses();
-	s.server.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"id\":901,\"method\":\"virgil-lsp/analyze\",\"params\":{\"uri\":\"%s\"}}", s.uri(names[0])));
+	submit(901, names[0]);
 	var reply = s.reply(901);
 	t.assert(reply != null && reply.has("error"), "the refused request is answered at once");
 	if (reply != null && reply.has("error")) {
@@ -1448,10 +1453,21 @@ def test_development_keeps_own_snapshot(t: Tester) {
 		t.assert_string("retained analysis snapshots exceed the workspace budget", JsonValue.String.!(error["message"]).v);
 	}
 	t.assertz(false, s.supervisor.busy());
+	t.assert(development.pendingProject == null, "a refused request retains no project");
 	t.assert(server.snapshot == kept && client.snapshot == latest, "both programs keep their snapshots");
 	t.assertz(false, server.evicted || client.evicted);
 	t.assert(s.result(s.hover(names[0])) != JsonValue.Null, "the server's hover answers from its snapshot");
 	t.asserti(before, s.analyses());
+	// With room again, only the accepted request owns a project until it finishes.
+	s.server.projects.snapshotBudget = s.server.projects.MAX_SNAPSHOT_BYTES;
+	submit(902, names[0]);
+	t.assert(s.supervisor.busy() && development.pendingProject == server, "the accepted request holds its project");
+	submit(903, names[1]);
+	t.asserti(JsonRpcErrorCode.INVALID_PARAMS, s.errorCode(903));
+	t.assert(development.pendingProject == server, "the second request leaves the first intact");
+	s.settle();
+	t.assert(s.result(902) != JsonValue.Null && server.snapshot == s.supervisor.snapshot, "the accepted project gets the result");
+	t.assert(development.pendingProject == null, "completion releases the project");
 	s.server.close();
 }
 // An explicit analysis request that finds the worker busy is refused before
