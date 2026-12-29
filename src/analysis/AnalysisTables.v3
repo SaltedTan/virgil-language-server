@@ -261,6 +261,9 @@ class AnalysisKeyNode(index: int) {
 	var right: AnalysisKeyNode;
 }
 
+// The append position and storage before a merge extends a string table.
+class AnalysisStringTableMark(length: int, entries: Array<string>, slots: Array<int>) { }
+
 // Interns strings by content, so that equal text is one object with one
 // index. {intern} looks up the text in a builder without allocating unless
 // the text is new. Strings are slotted by AnalysisTables.hashString, which
@@ -269,6 +272,9 @@ class AnalysisStringTable {
 	private def strings = Vector<string>.new();
 	private var slots = Array<int>.new(64);
 
+	def mark() -> AnalysisStringTableMark {
+		return AnalysisStringTableMark.new(strings.length, strings.array, slots);
+	}
 	def length() -> int {
 		return strings.length;
 	}
@@ -325,19 +331,19 @@ class AnalysisStringTable {
 		while (size / 2 < count && size < (1 << 29)) size *= 2;
 		if (size > slots.length) resize(size);
 	}
-	// Removes the strings from index {length} on. A string's slot is the
-	// first free one on its probe sequence when it was added, after every
-	// string with a smaller index, so removing the last added first leaves
-	// the others' sequences as they were.
-	def truncate(length: int) {
-		var mask = slots.length - 1;
-		for (j = strings.length - 1; j >= length; j--) {
-			var t = strings[j], i = AnalysisTables.hashString(t, t.length) & mask;
-			while (slots[i] != j + 1) i = (i + 1) & mask;
-			slots[i] = 0;
-			strings[j] = null;
+	// Restore the original arrays, which may have taken some of the new
+	// entries before growing. Slots hold one-based indexes. Removing the
+	// later entries cannot break the probe sequence of an earlier one.
+	def truncate(mark: AnalysisStringTableMark) {
+		var end = strings.length;
+		strings.array = mark.entries;
+		strings.length = mark.length;
+		slots = mark.slots;
+		if (end == mark.length) return;
+		if (mark.entries != null) {
+			for (i = mark.length; i < Ints.min(end, mark.entries.length); i++) strings[i] = null;
 		}
-		if (length < strings.length) strings.resize(length);
+		for (i < slots.length) if (slots[i] > mark.length) slots[i] = 0;
 	}
 	private def insert(slot: int, s: string) -> int {
 		var index = strings.length;

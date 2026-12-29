@@ -26,12 +26,11 @@ class AnalysisMergeTables {
 	def retainedBytes() -> long {
 		return 64L + 16L * (strings.length() + signatureKeys.length()) + keyBytes;
 	}
-	// The lengths to restore with {rollback}.
-	def mark() -> (int, int, long) {
-		return (strings.length(), signatureKeys.length(), keyBytes);
+	def mark() -> (AnalysisStringTableMark, AnalysisStringTableMark, long) {
+		return (strings.mark(), signatureKeys.mark(), keyBytes);
 	}
 	// Removes what was added since {m}, as a refused merge must.
-	def rollback(m: (int, int, long)) {
+	def rollback(m: (AnalysisStringTableMark, AnalysisStringTableMark, long)) {
 		strings.truncate(m.0);
 		signatureKeys.truncate(m.1);
 		keyBytes = m.2;
@@ -118,8 +117,8 @@ component AnalysisSnapshotMerge {
 class AnalysisSnapshotMerger(base: AnalysisSnapshot, part: AnalysisSnapshot, changed: Array<AnalysisMergedFile>) {
 	def var reason: string;
 	private var tables: AnalysisMergeTables;
-	// The lengths of {tables} before the merge added to them.
-	private var tablesMark: (int, int, long);
+	// The storage to restore on refusal when the base already owns the lookups.
+	private var tablesMark: (AnalysisStringTableMark, AnalysisStringTableMark, long);
 	// The merged index of each of {base}'s and {part}'s declarations, or -1.
 	private var baseMap: Array<int>;
 	private var partMap: Array<int>;
@@ -189,7 +188,7 @@ class AnalysisSnapshotMerger(base: AnalysisSnapshot, part: AnalysisSnapshot, cha
 		if (tail > count) return fail("the base's site runs pass its declarations");
 		tables = AnalysisSnapshotMerge.tablesOf(base);
 		if (tables == null) return fail("the base's tables repeat an entry");
-		tablesMark = tables.mark();
+		if (tables == base.mergeTables) tablesMark = tables.mark();
 		// The merged layout: the same runs, each changed file's resized.
 		var first = Array<int>.new(n), cursor = 0;
 		for (k < n) {

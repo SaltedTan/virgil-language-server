@@ -560,20 +560,24 @@ def test_sort_prefix_runs(t: Tester) {
 // Truncating a string table, as a refused merge does, removes the strings
 // added since, across the table's growth, and leaves the others' indexes.
 def test_string_table_truncate(t: Tester) {
-	var table = AnalysisStringTable.new();
+	var table = AnalysisStringTable.new(), empty = table.mark();
 	for (i < 50) table.add(Strings.format1("kept%d", i));
-	var mark = table.length();
+	var mark = table.mark();
 	for (i < 500) table.add(Strings.format1("added%d", i));
 	table.add("kept7");
 	t.asserti(550, table.length());
 	table.truncate(mark);
 	t.asserti(50, table.length());
+	var restored = table.mark();
+	t.assert(restored.entries == mark.entries && restored.slots == mark.slots, "the original arrays are restored");
+	for (i = mark.length; i < mark.entries.length; i++) t.assert(mark.entries[i] == null, "no removed string is retained");
 	for (i < 50) t.asserti(i, table.find(Strings.format1("kept%d", i)));
 	for (i < 500) t.asserti(-1, table.find(Strings.format1("added%d", i)));
 	t.asserti(50, table.add("added3"));
 	t.asserti(3, table.add("kept3"));
-	table.truncate(0);
+	table.truncate(empty);
 	t.asserti(0, table.length());
+	t.assert(table.mark().entries == null, "empty table releases the vector");
 	t.asserti(-1, table.find("kept3"));
 	t.asserti(0, table.add("kept3"));
 }
