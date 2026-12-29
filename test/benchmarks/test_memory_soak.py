@@ -43,11 +43,12 @@ def analyses(first, last, **state):
     return "".join(analysis(n, **state) for n in range(first, last + 1))
 
 
-def admission(retained, incoming, latest, pinned=0, protected=None, outcome=1, evicted=(), own=None, after=None):
+def admission(retained, incoming, latest, pinned=0, protected=None, outcome=1, bases=(), evicted=(), own=None, after=None):
     lines = [f"BENCH server 0 admit_replaces 1", f"BENCH server 0 admit_incoming_bytes {incoming}",
              f"BENCH server 0 admit_retained_bytes {retained}", f"BENCH server 0 admit_latest_bytes {latest}",
              f"BENCH server 0 admit_pinned_bytes {pinned}",
              f"BENCH server 0 admit_protected_bytes {latest + pinned if protected is None else protected}"]
+    lines += [f"BENCH server 0 admit_base_freed_bytes {b}" for b in bases]
     if own is not None:
         lines.append(f"BENCH server 0 admit_own_freed_bytes {own}")
     lines += [f"BENCH server 0 admit_evicted_bytes {e}" for e in evicted]
@@ -241,6 +242,17 @@ class RetirementTest(unittest.TestCase):
 
 class AdmissionTest(unittest.TestCase):
     MIB = 1024 * 1024
+
+    def test_freed_bases_balance_separately_from_snapshot_evictions(self):
+        first = admission(27, 16, 13, outcome=2, bases=[4, 8], after=15)
+        second = admission(29, 16, 12, outcome=2, bases=[3], own=4, evicted=[10], after=12)
+        bases, mixed = soak.admissions(first + second)
+        self.assertEqual(soak.admission_findings(bases, budget=32), [])
+        self.assertEqual(bases["evicted_bytes"], [])
+        self.assertEqual(soak.admission_findings(mixed, budget=32), [])
+        self.assertEqual(mixed["evicted_bytes"], [10])
+        self.assertEqual(soak.admission_findings({**bases, "after_bytes": 14}, budget=32),
+                         ["eviction accounting does not balance"])
 
     def test_eviction_within_budget(self):
         record, = soak.admissions(admission(26 * self.MIB, 16 * self.MIB, 13 * self.MIB, outcome=2,
