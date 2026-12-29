@@ -406,6 +406,13 @@ class RunTest(_Fixture):
         stale = self.build / "unit-slots" / "stale"
         stale.mkdir(parents=True)
         (stale / "project-fixtures").symlink_to(outside, target_is_directory=True)
+        # Also cover a real fixture root with a link below it. The other
+        # restricted directory in each slot still needs restoring.
+        for linked, real in (RESTRICTED, reversed(RESTRICTED)):
+            fixtures = stale.parent / Path(linked).name / "project-fixtures"
+            (fixtures / real).mkdir(parents=True)
+            (fixtures / real).chmod(0)
+            (fixtures / linked).parent.symlink_to((outside / linked).parent, target_is_directory=True)
         self.stand_in()
         try:
             result = self.run_unit_tests(jobs=2)
@@ -416,6 +423,18 @@ class RunTest(_Fixture):
         finally:
             for directory in restricted:
                 directory.chmod(0o700)
+
+    def test_restrict_refuses_a_link_in_the_fixture_path(self):
+        directory = self.restricted[0]
+        outside = self.build.parent / "outside"
+        directory.parent.rename(outside)
+        directory.parent.symlink_to(outside, target_is_directory=True)
+        target = outside / directory.name
+        target.chmod(0o755)
+        result = subprocess.run([sys.executable, self.prepare_py, self.build, "--restrict"],
+                                capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertEqual(0o755, stat.S_IMODE(target.stat().st_mode))
 
     def test_preparation_failures_reap_every_launched_child(self):
         runner = runpy.run_path(str(self.run_py))
