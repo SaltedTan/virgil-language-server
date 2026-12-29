@@ -424,6 +424,13 @@ class AnalysisScopeFinder(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 			}
 		}
 		if (best == null) {
+			// A dotted export such as "export run = K.go;" is a file
+			// expression outside any member. Inline exports have no dot.
+			if (memberQuery && header == null) for (i < file.exports.length) {
+				var expr = file.exports[i].expr;
+				steps++;
+				if (expr.dot != null && insideExpr(expr)) return walk(expr);
+			}
 			compound = header;
 			return;
 		}
@@ -612,6 +619,12 @@ class AnalysisScopeFinder(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 			steps++;
 			if (c.stmt == null || c.patterns == null) continue;
 			var begin = rangeEnd(c.patterns.range());
+			// Before the arrow, a qualified constant such as K.AA needs
+			// its receiver. The arm's bindings apply only after the arrow.
+			if (memberQuery && offset < begin) {
+				for (p = c.patterns.list; p != null; p = p.tail) walk(p.head.expr);
+				return;
+			}
 			if (begin < 0 || offset < begin) continue;
 			var caseEnd = if(c.stmt == last, e, stmtEnd(c.stmt));
 			if (offset >= caseEnd) continue;
