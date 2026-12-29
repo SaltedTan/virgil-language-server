@@ -98,6 +98,33 @@ class LibraryTest(unittest.TestCase):
         with mock.patch.dict(os.environ, VIRGIL=str(self.source)), contextlib.redirect_stdout(io.StringIO()):
             lib.check_archive(self.archive, self.revision)
 
+    def test_package_requires_the_compiler_digest(self):
+        # Stand in for compilation, but stage the library and write the real manifest.
+        fmt = git(self.source, 'rev-parse', '--show-object-format').decode().strip()
+        server = server_repository(self.root / 'server', fmt, self.revision, self.revision)
+        for path in ('scripts/package-release.sh', 'VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md'):
+            shutil.copy2(ROOT / path, server / path)
+        v3c = server / 'scripts/v3c.sh'
+        v3c.write_text('#!/bin/sh\nif [ "$1" = -print-target ]; then echo x86-64-linux; else echo compiler; fi\n')
+        v3c.chmod(0o755)
+        (server / 'Makefile').write_text('all:\n\tmkdir -p "$(BUILD)"\n'
+                                         '\ttouch "$(BUILD)/virgil-lsp" "$(BUILD)/virgil-lsp-worker"\n')
+        compiler = server / 'compiler'
+        compiler.write_bytes(b'compiler')
+        env = dict(GIT_ENV, VIRGIL=str(self.source), WORKER_HEAP='384m')
+        package = server / 'scripts/package-release.sh'
+        good = self.root / 'good'
+        subprocess.run([package, good], check=True, env=env, capture_output=True)
+        manifest, = good.glob('*.manifest.json')
+        self.assertEqual(lib.sha(b'compiler'), json.loads(manifest.read_text())['compiler']['sha256'])
+
+        compiler.unlink()
+        bad = self.root / 'bad'
+        result = subprocess.run([package, bad], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('compiler', result.stderr)
+        self.assertEqual([], list(bad.iterdir()))
+
     def test_unchanged_sources_and_license(self):
         self.check()
         for path in self.source.joinpath('lib').rglob('*'):
