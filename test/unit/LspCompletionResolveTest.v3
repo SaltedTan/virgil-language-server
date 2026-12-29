@@ -19,6 +19,7 @@ def X = [
 	T("LspCompletionResolve:repeated", test_repeated),
 	T("LspCompletionResolve:reply_size", test_reply_size),
 	T("LspCompletionResolve:replaced", test_replaced),
+	T("LspCompletionResolve:empty_answers", test_empty_answers),
 	T("LspCompletionResolve:byte_cap", test_byte_cap),
 	T("LspCompletionResolve:malformed", test_malformed),
 	T("LspCompletionResolve:unknown", test_unknown),
@@ -387,6 +388,27 @@ def test_replaced(t: Tester) {
 	var none = complete(t, s, Strings.format1("// The en$%s", Arrays.range(MAIN, "// The en".length, MAIN.length)));
 	t.asserti(0, items(none).length);
 	expect(t, s, second, "Shape", "markdown: A shape with sides.");
+	s.server.close();
+}
+// Move between cursors without editing. Neither a member query on an int
+// nor a layout query in a project without layouts offers a name.
+def test_empty_answers(t: Tester) {
+	var s = session(t, null);
+	var first = complete(t, s, main("\t\tvar r: Ref<X>;\n\t\treturn lo$cal.y + \"ab\".length;\n"));
+	for (marked in [
+		"\t\tvar r: Ref<X>;\n\t\treturn local.$y + \"ab\".length;\n",
+		"\t\tvar r: Ref<$X>;\n\t\treturn local.y + \"ab\".length;\n"
+	]) {
+		var empty = complete(t, s, main(marked));
+		t.assert(member(empty, "isIncomplete") == JsonValue.Bool(false), "a complete answer");
+		t.asserti(0, items(empty).length);
+		expect(t, s, first, "Shape", "markdown: A shape with sides.");
+		expect(t, s, first, "Main", "markdown: The entry point.");
+	}
+	// A builtin still replaces the list even though it carries no data.
+	var next = complete(t, s, main("\t\tvar r: Ref<X>;\n\t\treturn local.y + \"ab\".$length;\n"));
+	t.assert(!hasData(named(t, next, "length")), "builtin has no data");
+	unchanged(t, s, named(t, first, "Shape"));
 	s.server.close();
 }
 // The items with data are a prefix of those that could have it, in the
