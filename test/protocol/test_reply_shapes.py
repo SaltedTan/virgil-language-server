@@ -2,7 +2,6 @@
 # Copyright 2026 The Virgil Language Server Authors.
 # SPDX-License-Identifier: Apache-2.0
 """The reply-shape validator on hand-written JSON, independent of the generator."""
-import json
 from pathlib import Path
 import sys
 import time

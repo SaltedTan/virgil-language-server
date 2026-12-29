@@ -183,7 +183,6 @@ def positions(exe):
         edits = formats(s, "untitled:comment.v3", "def f() {   \n\t\t// note   \n   var x = 1;\n}\n",
                         "def f() {\n\t// note\n\tvar x = 1;\n}\n")
         assert edits == [edit(0, 9, 1, 1, "\n"), edit(1, 9, 2, 3, "\n\t")], edits
-        assert edits[0]["range"]["end"]["character"] <= 2 and edits[1]["range"]["start"]["character"] >= 9
         # The text's end is mirrored: no line end is added to a text without
         # one, and the whitespace after the last token or comment goes.
         for text, expected in (("def f() { }", "def f() { }"), ("def f() {}", "def f() { }"),

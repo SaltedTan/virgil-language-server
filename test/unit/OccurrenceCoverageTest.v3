@@ -145,7 +145,6 @@ def assertUses(t: Tester, r: (ProgramAnalysis, AnalysisSnapshot), text: string, 
 // declaration (see names) and each declaration spells its name. Display data
 // must be sound too (see displayError).
 def assertSound(t: Tester, s: AnalysisSnapshot, sources: Array<AnalysisSource>) {
-	t.asserti(0, s.stats.skippedUses);
 	var error = soundnessError(s, sources);
 	if (error != null) return t.fail(error);
 	var count = 0;

@@ -120,7 +120,6 @@ def misses(t: Tester) {
 }
 // Other language options parse again, with their own answers.
 def options(t: Tester) {
-	start();
 	// The default case and a variant that extends another need -lang:open-types.
 	var text = OPEN_TYPES;
 	var openTypes = ["-lang:open-types"];
@@ -151,7 +150,6 @@ def carriage_returns(t: Tester) {
 		"component C {\r\tdef f() {\r\t\treturn;\r\t}\r}\r",
 		"component C {\n\tdef f() {\r\t\treturn;\r\n\t}\n}\n// x\r"
 	]) {
-		start();
 		var expected = separate(text, []);
 		start();
 		var doc = Arrays.dup(text);
@@ -174,7 +172,6 @@ def carriage_returns(t: Tester) {
 // A text that fails to parse is reused with the same partial answers: folds
 // before the first error, no symbols, and selection ranges up to it.
 def parse_failure(t: Tester) {
-	start();
 	var expected = separate(BROKEN, []);
 	start();
 	var doc = Arrays.dup(BROKEN);

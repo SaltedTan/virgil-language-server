@@ -410,7 +410,6 @@ def assertSingleDefinition(t: Tester, a: ProgramAnalysis, path: string, line: in
 	}
 	t.asserti(1, count);
 }
-// Everything an analysis reports, for comparing runs.
 def renderAnalysis(a: ProgramAnalysis, paths: Array<string>) -> string {
 	var buf = StringBuilder.new();
 	buf.put2("parsed=%z verified=%z\n", a.parsed, a.verified);

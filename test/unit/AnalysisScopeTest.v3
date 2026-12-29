@@ -559,7 +559,6 @@ def test_lambdas(t: Tester) {
 	// Nested lambdas, inside a call's arguments.
 	check(t, "component K {\n\tdef apply(f: int -> int, v: int) -> int { return f(v); }\n\tdef m(p: int) {\n\t\tapply(fun (a: int) => apply(fun (b: int) => $a + b, a), p);\n\t}\n}\n", V,
 		"this=3 b/0 a/1 p/3 apply/4 m/4 K/8");
-	// A lambda in a field's initializer sees the members, without "this".
 	check(t, "component K {\n\tvar base = 1;\n\tdef add = fun (x: int) => $x + base;\n}\n", V, "this=1 x/0 base/2 K/6");
 	// A lambda holds the offset up to where the last part of its body ends,
 	// for each kind of expression that can be, and not after that.

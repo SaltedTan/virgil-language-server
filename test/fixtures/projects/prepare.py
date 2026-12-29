@@ -124,7 +124,6 @@ def _capture_handshake(worker, timeout, children=None):
             if fd not in (3, 4):
                 os.close(fd)
         os.execv(worker, [worker, "--serve"])
-        os._exit(127)
     os.close(request_write)
     os.close(result_write)
     os.close(devnull)
@@ -215,12 +214,6 @@ def _generate_worker_fakes(build, children=None):
         # No worker means no fakes are needed (e.g. fixture-cleanup tests that
         # build a directory without a worker). The tests that do need the
         # fakes run after a full build, where the worker is present.
-        return
-    # The runner's scratch slots put a stand-in (a text file containing
-    # "worker") at this path to test slot inode distinctness. Only capture
-    # from a real executable; the marker check works on every platform
-    # (ELF on Linux, Mach-O on macOS) without depending on file format.
-    if worker.read_bytes() == b"worker":
         return
     real = _capture_handshake(str(worker), 30.0, children)
     protocol, version, revision, heap = _parse_handshake(real)
@@ -317,7 +310,6 @@ ownership_version = root / "ownership-version"
 (ownership_version / "sub" / "shapes.v3").write_text(
     "component Shapes { def answer() -> bool { return true; } }\n", encoding="utf-8",
 )
-(ownership_version / "sub" / ".virgil-lsp.json").unlink(missing_ok=True)
 for name in ["semantic-membership", "semantic-membership-running"]:
     base = root / name
     base.mkdir(parents=True, exist_ok=True)
@@ -327,7 +319,6 @@ for name in ["semantic-membership", "semantic-membership-running"]:
     (base / "main.v3").write_text(
         "component Main { def main() -> int { return Shapes.answer(); } }\n", encoding="utf-8",
     )
-    (base / "shapes.v3").unlink(missing_ok=True)
 shutil.copytree(Path(__file__).parent / "two-programs", closed_shared, dirs_exist_ok=True)
 shared = closed_shared / "shared" / "Greeting.v3"
 shared.write_text(shared.read_text().replace("return who;", "return missing;"), encoding="utf-8")
@@ -375,7 +366,6 @@ source_uris.mkdir(exist_ok=True)
 )
 for name in ["plain.v3", "with space.v3", "caf\u00e9.v3", "100%.v3"]:
     (source_uris / name).write_text("def x = 1;\n", encoding="utf-8")
-(source_uris / "new file.v3").unlink(missing_ok=True)
 # LspDefinitionTest writes and changes the sources itself.
 definition = root / "definition"
 definition.mkdir(exist_ok=True)
@@ -536,22 +526,11 @@ rename_scan.mkdir(exist_ok=True)
     '{"version":1,"projects":[{"name":"s","sources":["*.v3"]}]}',
     encoding="utf-8",
 )
-for stale in [rename_scan / "Main.v3", rename_scan / "Other.v3"]:
-    if stale.exists():
-        stale.unlink()
 # The scan variant of the shared-programs case: the root program selects
 # one/SharedUse.v3, which the test creates after both configurations are
 # loaded. Pattern segments cannot be "..", so the second program is the root.
 rename_shared_scan = root / "rename-shared-scan"
 (rename_shared_scan / "one").mkdir(parents=True, exist_ok=True)
-(rename_shared_scan / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"two","sources":["one/SharedUse.v3"]}]}',
-    encoding="utf-8",
-)
-(rename_shared_scan / "one" / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"one","sources":["Main.v3"]}]}',
-    encoding="utf-8",
-)
 for stale in [rename_shared_scan / "one" / "SharedUse.v3", rename_shared_scan / "Overflow.v3"]:
     if stale.exists():
         stale.unlink()

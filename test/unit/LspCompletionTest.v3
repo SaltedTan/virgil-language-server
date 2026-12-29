@@ -1664,7 +1664,6 @@ def test_no_analysis(t: Tester) {
 	t.asserti(0, s.completion.analyses);
 	t.assert(s.analyzing(), "the analysis is still pending");
 	s.close();
-	supervisor.close();
 }
 
 def test_cancellation_and_shutdown(t: Tester) {

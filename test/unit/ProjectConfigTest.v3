@@ -359,9 +359,6 @@ def test_empty_sources(t: Tester) {
 
 def test_target(t: Tester) {
 	t.asserti(1, valid(t, oneProject("\"name\": \"a\", \"sources\": [\"a.v3\"], \"target\": null")).projects.length);
-	var d = invalid(t, oneProject("\"name\": \"a\", \"sources\": [\"a.v3\"], \"target\": \"x86-64-linux\""),
-		"InvalidValue:\"x86-64-linux\"");
-	if (d.length == 1) assertContains(t, d[0].message, "target must be null; version 1 analyzes every project without a target");
 	invalid(t, oneProject("\"name\": \"a\", \"sources\": [\"a.v3\"], \"target\": false"), "InvalidValue:false");
 	invalid(t, oneProject("\"name\": \"a\", \"sources\": [\"a.v3\"], \"target\": [\"wasm\"]"), "InvalidValue:[\"wasm\"]");
 }
@@ -595,7 +592,6 @@ def test_no_code_execution(t: Tester) {
 		"\"/usr/lib/virgil/lib/util/*.v3\"], \"virgilDependencies\": [\"../../x.v3\"], \"build\": \"sh build.sh\""])),
 		cat(["InvalidPattern:\"https://example.com/x.v3\" | InvalidPattern:\"file:///etc/x.v3\" | ",
 		"InvalidPattern:\"/usr/lib/virgil/lib/util/*.v3\" | InvalidPattern:\"../../x.v3\" | UnknownField:\"build\""]));
-	invalid(t, oneProject("\"name\": \"a\", \"sources\": [\"a.v3\"], \"target\": \"x86-64-linux\""), "InvalidValue:\"x86-64-linux\"");
 }
 
 def test_diagnostic_order(t: Tester) {

@@ -1084,14 +1084,12 @@ class ShuffleTest(_Fixture):
 
         # Clear the log; repeat with the same seed and confirm identical order.
         self.log.write_text("", encoding="utf-8")
-        self.install_stand_in()
         second = self.run_unit_tests(options=["--seed=42"])
         self.assertEqual(0, second.returncode, second.stdout + second.stderr)
         self.assertEqual(first_order, self.order(), "seed 42 is deterministic")
 
         # A different seed yields a different order.
         self.log.write_text("", encoding="utf-8")
-        self.install_stand_in()
         third = self.run_unit_tests(options=["--seed=99"])
         self.assertEqual(0, third.returncode, third.stdout + third.stderr)
         self.assertNotEqual(first_order, self.order(), "seed 99 orders differently from seed 42")
@@ -1143,7 +1141,6 @@ class ShuffleTest(_Fixture):
         for option in ("--shuffle", "--seed=42"):
             with self.subTest(option=option):
                 self.log.write_text("", encoding="utf-8")
-                self.install_stand_in()
                 result = self.run_unit_tests("Alpha:*", options=[option])
                 self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
                 self.assertIn("--shuffle and --seed cannot be used with patterns", result.stderr)
@@ -1152,7 +1149,6 @@ class ShuffleTest(_Fixture):
         for options in (["--jobs=2", "--seed=42"], ["--seed=42", "--jobs=2"]):
             with self.subTest(options=options):
                 self.log.write_text("", encoding="utf-8")
-                self.install_stand_in()
                 result = subprocess.run(
                     [sys.executable, str(self.run_py), *options, str(self.build), str(self.executable)],
                     capture_output=True, text=True, timeout=60, check=False,
