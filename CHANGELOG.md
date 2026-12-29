@@ -54,6 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [Member completion](docs/architecture.md#member-completion) after a dot now works in a match pattern such as `K.AA` and in an export such as `export run = Api.go;`.
 - [Renaming](docs/architecture.md#rename) a class or variant named `this` now leaves the receiver alone. Changing `this.x` to `Foo.x` could turn a field value into a function without a compiler error. References and document highlights also leave out the receiver and keep genuine uses of the type.
 - For contributors, the CLI, protocol and [release smoke tests](docs/releasing.md) stop if they cannot create or resolve their temporary directory. They could otherwise write to paths under the filesystem root.
+- For contributors, [protocol transcripts](test/protocol/README.md) now fail when required input or expected output is missing, input parts skip a number, or a NUL truncates the expected output. Empty files remain valid.
 
 ## [1.1.0] - 2026-12-24
 

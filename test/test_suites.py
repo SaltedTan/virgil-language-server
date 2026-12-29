@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -74,6 +75,36 @@ class ScratchDirectoryTest(unittest.TestCase):
                     self.assertEqual(result.stderr.strip(), f"{failure} failed")
                     self.assertTrue(scratch.is_dir(), "runner removed an unowned directory")
                     self.assertEqual(list(scratch.iterdir()), [])
+
+
+class ProtocolTranscriptTest(unittest.TestCase):
+    def test_only_complete_transcripts_can_match_empty_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = shutil.copy(SUITES.parent / "protocol" / "run.sh", root)
+            server = root / "server"
+            server.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo "server 1"; exit 0; fi\n'
+                              'cat >/dev/null\nexit 1\n')
+            server.chmod(0o755)
+            cases = {
+                "empty": {"input": b"", "output": b""},
+                "missing-input": {"output": b""},
+                "missing-output": {"input": b""},
+                "missing-both": {},
+                "missing-part": {"input.1": b"a", "input.3": b"b", "output": b""},
+                "nul": {"input": b"", "output": b"\0junk"},
+            }
+            for name, files in cases.items():
+                case = root / name
+                case.mkdir()
+                (case / "status").write_text("1\n")
+                for file, data in files.items():
+                    (case / file).write_bytes(data)
+            result = subprocess.run([runner, server], capture_output=True, text=True, timeout=30)
+            self.assertEqual(1, result.returncode, result.stdout)
+            self.assertCountEqual([line[6:] for line in result.stdout.splitlines() if line.startswith("FAIL: ")],
+                                  cases.keys() - {"empty"}, result.stdout)
+            self.assertIn("protocol: 1 passed, 5 failed", result.stdout)
 
 
 class SuitesTest(unittest.TestCase):
