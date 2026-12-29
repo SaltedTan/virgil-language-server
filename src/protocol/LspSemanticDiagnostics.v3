@@ -216,13 +216,17 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		j.withdrawn = true;
 		removeJob(j);
 	}
-	// The number of jobs waiting for the supervisor, for tests.
+	// For tests, count the references held by the queue, including any
+	// left behind beyond its logical end.
 	def jobCount() -> int {
-		return jobs.length;
+		var count = 0;
+		if (jobs.array != null) for (j in jobs.array) if (j != null) count++;
+		return count;
 	}
 	private def removeJob(j: LspAnalysisJob) {
 		var k = 0;
 		for (i < jobs.length) if (jobs[i] != j) jobs[k++] = jobs[i];
+		for (i = k; i < jobs.length; i++) jobs[i] = null;
 		jobs.length = k;
 	}
 	def waitingCount() -> int {

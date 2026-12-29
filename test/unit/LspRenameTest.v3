@@ -1505,11 +1505,17 @@ def test_jobs_and_analyses_take_turns(t: Tester) {
 	var generation = ctx.snapshot.generation;
 	// The first job starts at once; the context and the other jobs wait.
 	t.assertz(true, scheduler.submit(job("one")));
+	t.asserti(0, scheduler.jobCount());
 	scheduler.schedule([ctx], false);
 	t.assertz(true, scheduler.submit(job("two")));
+	var withdrawn = job("withdrawn");
+	t.assertz(true, scheduler.submit(withdrawn));
 	t.assertz(true, scheduler.submit(job("three")));
+	t.asserti(3, scheduler.jobCount());
+	scheduler.withdraw(withdrawn);
 	t.asserti(2, scheduler.jobCount());
 	s.settle();
+	t.asserti(0, scheduler.jobCount());
 	t.assert_string(Strings.format1("one after %d", generation), order[0]);
 	t.assert_string("one done", order[1]);
 	// The context's analysis came between the jobs; with no context due, the
