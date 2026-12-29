@@ -1449,8 +1449,8 @@ expect "repair stops at a missing worker" 3 '^attempt: unchanged failed=' \
     repair --runs=2 "--cursor=$A/two-file/main.v3:0" "$A/two-file/main.v3"
 ! grep -Eq '^(result|time):' "$TMP/out"
 finish "repair reports no result or latency for failed attempts" $(( $? == 0 ))
-python3 "$ROOT/scripts/repair-corpus.py" --only=member-mid-expression "$EXE" > "$TMP/out" 2> "$TMP/err"
-[ $? -ne 0 ] && [ ! -s "$TMP/out" ] && check_stream stderr "$TMP/err" 'exited with 3'
+! python3 "$ROOT/scripts/repair-corpus.py" --only=member-mid-expression "$EXE" > "$TMP/out" 2> "$TMP/err" && \
+    [ ! -s "$TMP/out" ] && check_stream stderr "$TMP/err" 'exited with 3'
 finish "the repair corpus rejects worker failures" $(( $? == 0 ))
 EXE=$WORKER
 expect "worker refuses to run without a server" 2 "" 'virgil-lsp-worker: error: virgil-lsp-worker is started by virgil-lsp' --
