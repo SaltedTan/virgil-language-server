@@ -6,8 +6,8 @@
 # workflow tests and attaches it. The VSIX must be a zip file named
 # <name>-<version>[-<target>].vsix whose entries are canonical relative paths in
 # extension/, apart from the two files that vsce writes beside it, and its
-# extension/package.json must have the name, publisher, and version of the
-# extension directory's package.json. It must hold the extension's main file
+# extension/package.json must have the same name, publisher, version, and main
+# as the extension directory's package.json. It must hold the extension's main file
 # and, for each production package in package-lock.json (a "packages" key
 # that isn't marked "dev") that npm always installs, that package's
 # package.json. It must hold no file that
@@ -38,7 +38,7 @@ except ImportError:  # zipfile then refuses LZMA entries with a RuntimeError.
     LZMAError = RuntimeError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-IDENTITY = ("name", "publisher", "version")
+MANIFEST_FIELDS = ("name", "publisher", "version", "main")
 # These mirror vsce 4.0.0's defaults (defaultIgnore and notIgnored in
 # node_modules/@vscode/vsce/out/package.js), which it combines with the
 # patterns in .vscodeignore. Keep them in step when vsce is updated.
@@ -391,7 +391,7 @@ def main():
     package_json = os.path.join(source, "package.json")
     expected = load_json(package_json)
     if not isinstance(expected, dict) or not all(
-            isinstance(expected.get(k), str) for k in IDENTITY + ("main",)):
+            isinstance(expected.get(k), str) for k in MANIFEST_FIELDS):
         fail("%s lacks a name, publisher, version, or main" % package_json)
     if str(expected.get("license", "")).startswith("SEE LICENSE IN"):
         fail("check-vsix.py doesn't support a license given as 'SEE LICENSE IN <file>'")
@@ -411,7 +411,7 @@ def main():
         fail("%s: %s is not a JSON object" % (name, MANIFEST))
 
     problems = []
-    for key in IDENTITY:
+    for key in MANIFEST_FIELDS:
         if manifest.get(key) != expected[key]:
             problems.append("%s is %r, but %s/package.json has %r"
                             % (key, manifest.get(key), source, expected[key]))

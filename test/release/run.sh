@@ -280,6 +280,10 @@ check_vsix "another version" 1 "version is '7\.8\.10', but .*/package\.json has 
     "${package/7.8.9/7.8.10}"
 check_vsix "another name" 1 "name is 'virgil-lsp', but" "${package/virgil-lsp-vscode/virgil-lsp}"
 check_vsix "another publisher" 1 "publisher is 'someone', but" "${package/virgil-language-server/someone}"
+check_vsix "main points to a missing module" 1 "main is '\./out/missing\.js', but .*/package\.json has '\./out/extension\.js'" \
+    "${package/extension.js/missing.js}"
+check_vsix "main points to a different bundled module" 1 "main is '\./out/other\.js', but" \
+    "${package/extension.js/other.js}" out/other.js
 check_vsix "mismatched preview flag" 1 "preview is False, but .*/package\.json has True" "${package/\"preview\": true/\"preview\": false}"
 name_clean="check-vsix.py: non-preview extension accepts VSIX without PreRelease"
 name_marked="check-vsix.py: non-preview extension rejects VSIX marked PreRelease"
