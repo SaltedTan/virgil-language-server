@@ -2143,8 +2143,11 @@ target, a `BENCH=1` build, the worker heap from the build metadata and the
 worker's actual reserved heap from its HELLO (`worker_heap_bytes`), the server
 heap, the byte lengths of the tooling root (the analyzed sources' paths) and of
 each build directory (the compiled-in paths), and the policy's scenario
-options. Every measured transaction of every policy scenario needs exactly one
-worker `allocated_bytes`, `result_bytes`, `gc_count`, and
+options. Worker transactions in policy scenarios need a positive integer
+`server_pid` and a positive integer `worker_pid`. The latter comes from the
+most recent worker start that server reported in the same block. Every
+measured transaction of every policy scenario needs exactly one worker
+`allocated_bytes`, `result_bytes`, `gc_count`, and
 `heap_after_handle_bytes` probe. The four must carry one transaction's
 analysis number, and that transaction, identified by its server process, its
 worker process, and the number, must belong to no other sample, so that probes

@@ -175,6 +175,10 @@ def build_metadata(result, index, policy):
     return metadata, missing
 
 
+def process_id(value):
+    return value if type(value) is int and value > 0 else None
+
+
 def resource_cases(result, policy, groups):
     """{(build, project, scenario): worker values} over measured samples, the
     scenarios with worker transactions that the policy doesn't review, and
@@ -190,12 +194,16 @@ def resource_cases(result, policy, groups):
         for sample in block["samples"]:
             if sample["scenario"] == "editor_session":
                 continue
-            server = sample.get("server_pid")
+            server = process_id(sample.get("server_pid"))
             for probe in sample["probes"]:
                 if probe["process"] == "server" and probe["metric"] == "worker_pid":
-                    workers[server] = probe["value"]
+                    workers[server] = process_id(probe.get("value"))
             ids = {probe.get("analysis_id") for probe in sample["probes"]
                    if probe["process"] == "worker" and probe["metric"] in WORKER_RESOURCE_METRICS}
+            if ids and sample["scenario"] in groups and (server is None or workers.get(server) is None):
+                missing = "server_pid" if server is None else "worker_pid"
+                problems.append(f"build {block['build']} {block['project']}/{sample['scenario']} iteration "
+                                f"{sample.get('iteration')}: missing or invalid {missing}")
             for id in ids:
                 key = (block["build"], server, workers.get(server), id)
                 owner = owners.setdefault(key, (block["project"], sample["scenario"], sample.get("iteration")))
