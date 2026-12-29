@@ -357,11 +357,10 @@ jobs:
           cat "$summary"
           cat "$summary" >> "$GITHUB_STEP_SUMMARY"
       # Counts #205 Extension Host relaunches across recent completed runs and
-      # fails if the relaunch rate exceeds 2%. Only fetches annotations for
-      # Extension Host, "JVM archive and VSIX", and Remote-SSH test jobs to
-      # stay well within the Check Runs API rate limit. Each read-only API
-      # call is tried up to three times; a fetch that still fails fails the
-      # step. See scripts/check-vscode-relaunch-rate.py.
+      # fails if the relaunch rate exceeds 2%. Let the rate checker select
+      # jobs before fetching annotations to keep the Check Runs API calls
+      # within the rate limit. A read that still fails after three attempts
+      # fails the step. See scripts/check-vscode-relaunch-rate.py.
       - name: Count Extension Host relaunches (#205) and gate on the rate
         id: relaunch
         env:
@@ -370,9 +369,10 @@ jobs:
         run: |
           set -o pipefail
           cutoff=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          all_jobs="$RUNNER_TEMP/all-jobs.jsonl"
           jobs_file="$RUNNER_TEMP/relaunch-jobs.jsonl"
           records="$RUNNER_TEMP/relaunch-records.jsonl"
-          : > "$jobs_file"
+          : > "$all_jobs"
           total_runs=0
           for workflow in ci.yml nightly.yml jvm.yml editor-tests.yml release.yml; do
             case "$workflow" in
@@ -384,10 +384,10 @@ jobs:
             for run_id in $run_ids; do
               total_runs=$((total_runs + 1))
               scripts/gh-retry.sh api "repos/$REPO/actions/runs/$run_id/jobs?filter=all&per_page=100" --paginate \
-                --jq '.jobs[] | select((.name | contains("Extension Host") or contains("JVM archive and VSIX") or contains("Remote-SSH test")) and .status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped") | @json' \
-                >> "$jobs_file"
+                --jq '.jobs[] | @json' >> "$all_jobs"
             done
           done
+          python3 scripts/check-vscode-relaunch-rate.py --select-jobs --input "$all_jobs" > "$jobs_file"
           total_matched=$(wc -l < "$jobs_file")
           echo "Scanned $total_runs completed runs; matched $total_matched Extension Host and Remote-SSH jobs."
           : > "$records"
