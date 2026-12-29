@@ -540,6 +540,21 @@ class AnalysisVstFile extends VstFile {
 	def extractLine(line: int) -> string { return null; }
 }
 
+// Aeneas derives the component for file-scope definitions from a filename.
+// Give just that component a name. Naming the file itself would let it hide
+// a real file called "<null>" in the program's binding index.
+class AnalysisUnnamedFile extends AnalysisVstFile {
+	new(input: Array<byte>) super(null, input) { }
+
+	def getSyntheticComponent() -> VstComponent {
+		if (synthetic == null) {
+			synthetic = VstFile.new("<null>", "").getSyntheticComponent();
+			components.put(synthetic);
+		}
+		return synthetic;
+	}
+}
+
 // The per-file parser driver shared by parser diagnostics, document symbols,
 // and whole-program analysis, so all get the same recovery. {syntax} may be null.
 component AnalysisSingleFileParser {
@@ -563,7 +578,7 @@ component AnalysisSingleFileParser {
 
 	def parse(path: string, input: Array<byte>, errors: AnalysisParseErrors, syntax: SymbolSyntaxIndex,
 			typeCache: TypeCache, coordinates: AnalysisTokenCoordinates) -> VstFile {
-		var file = AnalysisVstFile.new(path, input);
+		var file = if(path == null, AnalysisUnnamedFile.new(input), AnalysisVstFile.new(path, input));
 		if (syntax != null) syntax.reserve(input.length / BYTES_PER_TOKEN);
 		errors.startFile();
 		var p = AnalysisParserState.new(file, errors, syntax, typeCache, coordinates);
