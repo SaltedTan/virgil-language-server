@@ -322,6 +322,31 @@ class PropagationTests(TemporaryTest):
         self.assertIn("VS Code kept 0.1.3", written["phases"][1]["vscode"]["error"])
         self.assertEqual([p["serverVersion"] for p in written["phases"]], [OLD[0], NEW[0], OLD[0]])
 
+    def test_invalid_definition_line_fails_the_archive_receipt(self):
+        library = self.root / "virgil/lib/util/StringBuilder.v3"
+        library.parent.mkdir(parents=True)
+        library.write_text("class StringBuilder {}\n")
+
+        def archive(phase, assets, logs):
+            return run.exercise(self.root / "virgil-lsp", self.root, assets, self.root / "project",
+                                {}, logs / "server.log")
+
+        for i, start in enumerate(({"line": 9999}, {"line": -1}, {"line": False}, {"line": "0"}, {}, None)):
+            with self.subTest(start=start), mock.patch.object(run, "Session") as session:
+                logs = self.root / f"logs-{i}"
+                logs.mkdir()
+                definition = {"uri": library.as_uri(), "range": {"start": start}}
+                session.return_value.request.side_effect = [{}, [definition]]
+                self.assertFalse(run.rehearse(self.sets(), logs, {"archive": archive}, {"result": "running"}))
+                receipt = receipt_of(logs)
+                self.assertEqual(receipt["result"], "fail")
+                install, upgrade, rollback = receipt["phases"]
+                self.assertEqual(install["archive"]["result"], "fail")
+                self.assertIn("invalid line", install["archive"]["error"])
+                self.assertEqual(install["vscode"]["result"], "not run")
+                self.assertEqual(upgrade["archive"]["result"], "not run")
+                self.assertEqual(rollback["archive"]["result"], "not run")
+
     def test_interruption_is_recorded(self):
         def track(phase, assets, logs):
             if phase == "upgrade":

@@ -451,9 +451,15 @@ def exercise(link, real, assets, project, env, log):
                 definition = definition[0]
             if not isinstance(definition, dict) or definition.get("uri") != library.as_uri():
                 raise Failure(f"definition of StringBuilder is {definition}, not in {library}")
-            line = library.read_text().splitlines()[definition["range"]["start"]["line"]]
-            if "class StringBuilder" not in line:
-                raise Failure(f"definition of StringBuilder is at {line!r}")
+            try:
+                line = definition["range"]["start"]["line"]
+            except (KeyError, TypeError):
+                line = None
+            lines = library.read_text().splitlines()
+            if type(line) is not int or not 0 <= line < len(lines):
+                raise Failure(f"definition of StringBuilder has invalid line {line!r} in {library}")
+            if "class StringBuilder" not in lines[line]:
+                raise Failure(f"definition of StringBuilder is at {lines[line]!r}")
             hover = session.request("textDocument/hover", position)
             if "class StringBuilder" not in json.dumps(hover):
                 raise Failure(f"hover on StringBuilder is {hover}")
