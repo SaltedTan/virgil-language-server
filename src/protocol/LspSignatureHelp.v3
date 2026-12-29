@@ -73,6 +73,7 @@ class LspSignatureHelp extends LspQueryRequests {
 		if (!parses(path, text, project.definition.compilerArgs)) return finish(r, r.fallback());
 		r.offset = calls[calls.length - 1];
 		r.kinds = AnalysisScopeKinds.CALL;
+		r.needsUnboundName = !number;
 		r.prefix = "";
 		queue(r, overlay, ctx.cursor, project, text);
 	}

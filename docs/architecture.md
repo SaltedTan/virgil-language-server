@@ -1584,7 +1584,7 @@ A snapshot of text that doesn't parse has no calls. So where the open document's
 
 The scanner also takes an operator-named member's `(` for a call's: a cast's `B.!(`, a type test's `B.?(`, a builtin operator's `int.+(`, and a variant case's `V.One.!(`, alone or among another call's arguments. The reply is that call's, not the call that holds it.
 
-**Sentinel.** Completion's repair is used unchanged, sentinel included, except at a number literal, whose repair has none (below). The sentinel is an unresolved name, so it infers no type argument, but it keeps the call's argument count, so an earlier argument still infers one. Without it, `pair(1, |` would become `pair(1, )`, a call with one argument, which verification infers nothing from:
+**Sentinel.** Except at a number literal, signature help uses completion's repair. Before submitting the analysis it checks the captured sources, including substitutions, for another occurrence of `virgilLspCursor`. Even a field inherited from another file could bind that name. If necessary it uses an identifier of the same byte length absent from the sources, including within longer identifiers. This keeps the cursor offsets and token count unchanged. The unresolved name infers no type argument, but it keeps the call's argument count, so an earlier argument still infers one. Without it, `pair(1, |` would become `pair(1, )`, a call with one argument, which verification infers nothing from:
 
 | Typed | Label with the sentinel | Label without it |
 | --- | --- | --- |
