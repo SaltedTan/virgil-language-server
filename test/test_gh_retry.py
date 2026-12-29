@@ -77,13 +77,16 @@ class GhRetryTests(unittest.TestCase):
     def arguments(self, attempt):
         return json.loads((self.state / f"args-{attempt}.json").read_text())
 
-    def run_script(self, *args, stdout=subprocess.PIPE):
+    def environment(self):
         environment = os.environ.copy()
         environment["PATH"] = f"{self.bin}{os.pathsep}{environment.get('PATH', '')}"
         environment["FAKE_GH_STATE"] = str(self.state)
         environment["GH_RETRY_DELAYS"] = "0 0"
         environment["TMPDIR"] = str(self.tmpdir)
-        return subprocess.run([str(SCRIPT), *args], env=environment,
+        return environment
+
+    def run_script(self, *args, stdout=subprocess.PIPE):
+        return subprocess.run([str(SCRIPT), *args], env=self.environment(),
                               stdout=stdout, stderr=subprocess.PIPE)
 
     def retry_lines(self, stderr):
@@ -106,6 +109,33 @@ class GhRetryTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(b"", result.stdout)
         self.assertEqual(1, self.calls())
+
+    def test_nightly_budget_failure_still_checks_relaunches_and_alerts_main(self):
+        workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
+        report = workflow.split("\n  report:\n", 1)[1]
+        steps = report.split("\n      - name: ")
+        budget = next(step for step in steps if "check-ci-budgets.py summarize" in step)
+        relaunch = next(step for step in steps if "id: relaunch" in step)
+        alert = next(step for step in steps if "gh issue create" in step)
+        command = textwrap.dedent(budget.split("        run: |\n", 1)[1].split("\n      #", 1)[0])
+        for attempt in range(1, 4):
+            self.respond(attempt, status=7)
+        env = dict(self.environment(), RUNNER_TEMP=str(self.root), REPO="o/r",
+                   GITHUB_STEP_SUMMARY=str(self.root / "summary"))
+        result = subprocess.run(["bash", "-e", "-c", command], cwd=ROOT,
+                                env=env, capture_output=True)
+        self.assertEqual(7, result.returncode, result.stderr)
+        self.assertEqual(3, self.calls())
+
+        # Actions applies success() implicitly unless the condition has a status function.
+        self.assertIn("id: checkout", steps[0])
+        self.assertIn("id: budgets", budget)
+        self.assertNotIn("continue-on-error", budget)
+        self.assertIn("if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}", relaunch)
+        guard, body = alert.split("        env:", 1)
+        self.assertIn("!cancelled() && github.ref == 'refs/heads/main'", guard)
+        self.assertIn("steps.budgets.outcome == 'failure' ||", " ".join(guard.split()))
+        self.assertIn("${{ steps.budgets.outcome }}", body)
 
     def test_stdout_write_failure_returns_nonzero(self):
         self.respond(1, stdout=b"whole page\n")

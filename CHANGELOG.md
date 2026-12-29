@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - For contributors, [release packaging](docs/releasing.md#what-a-release-contains) now stops if hashing the compiler, server or worker fails. It could previously produce a manifest with an empty checksum.
 - The [analysis worker](docs/architecture.md#analysis-worker) now reports a request pipe read error and exits with status 1. It used to exit successfully if the error came between requests.
 - When a file is created or deleted on disk while it is open in the editor, syntax errors now reflect the [compiler flags](docs/configuration.md#compiler-flags) of the file's new active project without waiting for an edit.
+- For contributors, a failed [nightly budget summary](docs/development.md#nightly-from-scratch-workflow) now triggers the failure report on `main` and lets the relaunch check run.
 - For contributors, the [Remote-SSH results writer](test/e2e/RESULTS.md#the-remote-ssh-writer) now reports a failed observation read even if it received some checks before the error.
 - For contributors, a failed process scan during [Remote-SSH teardown](clients/vscode/README.md#remote-ssh-test) no longer skips cleanup of processes the test already froze. It rechecks each identity and still shuts down the test display when possible.
 - For contributors, the [Remote-SSH test](clients/vscode/README.md#remote-ssh-test) now reports an infrastructure failure when it cannot enter the host's work directory to collect logs.

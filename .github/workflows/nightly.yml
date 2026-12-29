@@ -328,7 +328,9 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v7
+        id: checkout
       - name: Summarize the last 30 PR runs' running-time budgets
+        id: budgets
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -364,6 +366,7 @@ jobs:
       # step. See scripts/check-vscode-relaunch-rate.py.
       - name: Count Extension Host relaunches (#205) and gate on the rate
         id: relaunch
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -426,7 +429,9 @@ jobs:
       - name: Open or update the issue on main failure
         if: >-
           ${{ !cancelled() && github.ref == 'refs/heads/main'
-          && (steps.relaunch.outcome == 'failure'
+          && (steps.checkout.outcome == 'failure'
+              || steps.budgets.outcome == 'failure'
+              || steps.relaunch.outcome == 'failure'
               || contains(needs.*.result, 'failure')
               || contains(needs.*.result, 'cancelled')) }}
         env:
@@ -445,6 +450,8 @@ jobs:
             - vscode-extension-host-linux: ${{ needs.vscode-extension-host-linux.result }}
             - test-macos: ${{ needs.test-macos.result }}
             - vscode-extension-host-macos: ${{ needs.vscode-extension-host-macos.result }}
+            - report checkout: ${{ steps.checkout.outcome }}
+            - running-time budgets: ${{ steps.budgets.outcome }}
             - relaunch-rate (#205): ${{ steps.relaunch.outputs.status == '1' && 'over 2%' || steps.relaunch.outcome == 'failure' && 'error' || steps.relaunch.outcome }}
         run: |
           title="Nightly from-scratch run failed on main"
