@@ -241,6 +241,22 @@ class PayloadTests(unittest.TestCase):
         self.check(entries, 'darwin-arm64-jvm', archive)
         self.assertEqual(check.ROOT, str(ROOT))
 
+    def test_java_special_bits_in_either_package_are_rejected(self):
+        java = 'extension/server/runtime/bin/java'
+        for mode in (0o4755, 0o2755, 0o1755):
+            with self.subTest(mode=oct(mode), where='archive'):
+                files = jvm.runtime_fixture()
+                files['bin/java'] = (files['bin/java'][0], mode)
+                archive, entries = self.jvm_fixture(files)
+                entries[java] = (entries[java][0], 0o755)
+                with self.assertRaisesRegex(SystemExit, f'runtime/bin/java has mode {mode:o}'):
+                    self.check(entries, 'darwin-arm64-jvm', archive)
+            with self.subTest(mode=oct(mode), where='vsix'):
+                archive, entries = self.jvm_fixture()
+                entries[java] = (entries[java][0], mode)
+                with self.assertRaisesRegex(SystemExit, 'permissions differ from tested archive: runtime/bin/java'):
+                    self.check(entries, 'darwin-arm64-jvm', archive)
+
     def test_runtime_special_bits_are_rejected(self):
         # A setgid bit on a runtime source, in the archive or only in the
         # VSIX, though the permissions are 0644.

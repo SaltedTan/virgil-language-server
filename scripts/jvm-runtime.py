@@ -229,7 +229,7 @@ def runtime_files(runtime):
     for path in sorted(runtime.rglob('*')):
         mode = path.lstat().st_mode
         if stat.S_ISREG(mode):
-            files[path.relative_to(runtime).as_posix()] = (path.read_bytes(), mode & 0o777)
+            files[path.relative_to(runtime).as_posix()] = (path.read_bytes(), stat.S_IMODE(mode))
         elif not stat.S_ISDIR(mode):
             raise ValueError('runtime holds a non-regular file: ' + path.relative_to(runtime).as_posix())
     return files

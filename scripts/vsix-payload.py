@@ -5,6 +5,7 @@
 import hashlib
 import importlib.util
 import json
+import stat
 import sys
 import tarfile
 from pathlib import Path, PurePosixPath
@@ -87,9 +88,12 @@ def payload(archive, target):
             if (name != "README.md" and name not in REQUIRED and not name.startswith("virgil/lib/")
                     and not name.startswith("virgil/rt/") and not (jvm and (name in JARS or name.startswith("runtime/")))):
                 raise ValueError("unexpected archive file: " + name)
-            mode = member.mode & 0o777
+            mode = stat.S_IMODE(member.mode)
             if name.startswith("virgil/rt/"):
                 library.check_runtime_mode(name, member.mode)
+            # package-vsix.py applies these modes when staging the files.
+            if mode & 0o7000:
+                raise ValueError(f"{name} has mode {mode:o} with special permission bits")
             files[name] = (tar.extractfile(member).read(), mode)
     if not REQUIRED <= files.keys() or not any(n.startswith("virgil/lib/") for n in files):
         raise ValueError("archive lacks executables, library, metadata, or notices")
