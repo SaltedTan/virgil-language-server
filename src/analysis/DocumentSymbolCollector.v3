@@ -98,6 +98,7 @@ class DocumentSymbolCollector(file: VstFile, syntax: SymbolSyntaxIndex) {
 	var partial: bool;
 	var cutoff = int.max;
 	private def input = file.input;
+	private def statements = AnalysisStatementStart.new(input, syntax);
 	// Set while {each} walks the outline, with the one list that the walk
 	// fills and empties in place of each list of symbols.
 	private var visit: (AnalysisDeclKind, int, int) -> void;
@@ -248,7 +249,8 @@ class DocumentSymbolCollector(file: VstFile, syntax: SymbolSyntaxIndex) {
 		for (j = i; j < syntax.count; j++) {
 			if (partial && syntax.end(j) > cutoff) return -1;
 			var c = ch(j);
-			if (c == ';') return j;
+			// In "def a = fun ();, b = 1;" only the second ";" ends the declaration.
+			if (c == ';' && !statements.emptyLambda(j)) return j;
 			if (c == '(' || c == '[' || c == '{') {
 				var end = matching(j);
 				if (end < 0) return -1;

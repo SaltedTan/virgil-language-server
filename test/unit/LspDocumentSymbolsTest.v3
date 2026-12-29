@@ -10,6 +10,7 @@ def X = [
 	T("LspDocumentSymbols:header_fields_cr", test_symbol_header_fields),
 	T("LspDocumentSymbols:bound_index_operators", test_symbol_bound_index_operators),
 	T("LspDocumentSymbols:expression_bodies", test_symbol_expression_bodies),
+	T("LspDocumentSymbols:empty_lambda_bodies", test_empty_lambda_bodies),
 	T("LspDocumentSymbols:large_single_line", test_symbol_large_single_line),
 	T("LspDocumentSymbols:count_bound", test_symbol_count_bound),
 	T("LspDocumentSymbols:byte_bound", test_symbol_byte_bound),
@@ -357,6 +358,21 @@ def test_symbol_expression_bodies(t: Tester) {
 			checkPosition(t, r["end"], line, declaration.length);
 		}
 	}
+}
+
+def test_empty_lambda_bodies(t: Tester) {
+	var s = running(t);
+	var fields = "def a = fun ();, b = fun () -> int #no-inline;;";
+	var method = "def g() => fun () => fun ();;";
+	var id = "def id = fun (x: int) => x;";
+	s.documents.open(URI, "virgil", 1, Strings.format3("%s\n%s\n%s\ndef last() -> int;", fields, method, id));
+	var a = symbols(t, s);
+	t.asserti(5, a.length);
+	checkSymbol(t, a[0], "a", 8, 0, 0, 0, fields.length, 0, 4);
+	checkSymbol(t, a[1], "b", 8, 0, 0, 0, fields.length, 0, 17);
+	checkSymbol(t, a[2], "g", 6, 1, 0, 1, method.length, 1, 4);
+	checkSymbol(t, a[3], "id", 8, 2, 0, 2, id.length, 2, 4);
+	checkSymbol(t, a[4], "last", 6, 3, 0, 3, 18, 3, 4);
 }
 
 // A component whose fields, with it, are exactly the most symbols a reply may have.
