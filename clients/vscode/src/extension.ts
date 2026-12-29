@@ -502,7 +502,7 @@ async function resolveServer(): Promise<string> {
       output.info(`Server selection: virgil-lsp on PATH (no bundle and no explicit ${SERVER_PATH_SETTING})`);
     }
   }
-  const executable = await findExecutable(setting);
+  const executable = await findExecutable(setting, configured !== '');
   // The server finds the worker beside its resolved path, not beside a symlink.
   const resolved = await fs.realpath(executable);
   const worker = path.join(path.dirname(resolved), WORKER_NAME);
@@ -546,11 +546,12 @@ function resolveVirgilRoot(): string | undefined {
   return env === '' ? undefined : env;
 }
 
-async function findExecutable(setting: string): Promise<string> {
+async function findExecutable(setting: string, explicit: boolean): Promise<string> {
   if (path.isAbsolute(setting)) {
     if (await isExecutableFile(setting)) return setting;
+    const source = explicit ? `from ${SERVER_PATH_SETTING}` : 'bundled server';
     throw new StartupError(
-      `${setting} (from ${SERVER_PATH_SETTING}) is missing or not an executable file.`,
+      `${setting} (${source}) is missing or not an executable file.`,
     );
   }
   if (setting.includes(path.sep)) {

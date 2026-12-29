@@ -28,6 +28,10 @@ If the channel doesn't exist, the extension hasn't started. It starts when a `.v
 
 To go back to the bundled server, clear the setting. It is a machine setting, so set or clear it in user settings, or in the remote settings with Remote-SSH and Remote-WSL; workspace settings can't change it.
 
+### A missing bundled server
+
+`<path> (bundled server) is missing or not an executable file.` Reinstall the platform VSIX on the workspace host, or set `virgil.server.path` to a working server. The extension stops here even if another server is on `PATH`.
+
 ### A bundled server for another platform
 
 `This VSIX bundles a server for <target>, but the workspace extension host is <host>. Install the VSIX for the workspace host (including Remote-SSH or WSL), or set virgil.server.path.` The installed platform VSIX doesn't match the machine where the extension runs. VS Code may refuse to install such a VSIX in the first place. With Remote-SSH or Remote-WSL, that is the remote machine or the WSL distribution, not the computer showing the editor. Install the VSIX whose target matches that machine, `linux-x64`, `darwin-arm64`, or `darwin-x64`, in a window connected to it ([Installing from a VSIX](../clients/vscode/README.md#installing-from-a-vsix)). `Invalid bundled server metadata: <reason>. Reinstall the VSIX.` means that the VSIX's record of its target is damaged; reinstall the VSIX.
