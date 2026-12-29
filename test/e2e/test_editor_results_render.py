@@ -775,6 +775,22 @@ class MarkerTest(RenderTest):
         self.doc.write_text(text)
         return self.select(run_of("nvim"))
 
+    def test_marker_text_in_a_table_survives_the_next_render(self):
+        automated = run_of("nvim", command=["run.sh", "editor-results:probe"])
+        manual = manual_run()
+        manual[1]["note"] = "See editor-results: hover"
+        manual[0]["attestation"]["reviewUrl"] = "https://example.org/editor-results:review"
+        selection = self.select(automated, manual)
+        self.assertEqual(0, self.render(selection)[0])
+        written = self.doc.read_text()
+        for option in ("--check", "--write"):
+            status, _, err = self.render(selection, option)
+            self.assertEqual(status, 0, err)
+            self.assertEqual(self.doc.read_text(), written)
+        self.assertIn("See editor-results&#58; hover", written)
+        self.assertIn("<code>run.sh editor-results&#58;probe</code>", written)
+        self.assertIn("[review](https://example.org/editor-results&#58;review)", written)
+
     def test_marker_errors(self):
         begin = f"<!-- editor-results:{RELEASE}:runs:begin -->\n"
         end = f"<!-- editor-results:{RELEASE}:runs:end -->\n"
