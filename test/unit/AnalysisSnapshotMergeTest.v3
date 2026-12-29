@@ -372,10 +372,17 @@ def test_refusal_keeps_base(t: Tester) {
 	t.assert(tables != null && tables.matches(m), "the merged snapshot keeps its lookups");
 	t.assert(base.mergeTables == null, "its base keeps none");
 	t.assertl(retained, base.retainedBytes);
-	var r = q.with(A, "def f() -> int { var anotherUniqueName = 6; return anotherUniqueName; }\n");
+	// Grow both backing arrays before the final budget check refuses the merge.
+	var before = tables.strings.mark(), body = StringBuilder.new().puts("def f() -> int {\n");
+	for (i < 128) body.put1("var added%d = 6;\n", i);
+	var r = q.with(A, body.puts("return added0; }\n").extract());
 	refuses(t, AnalysisSnapshotMerge.merge(m, r.snapshot([A]), changes(q, r, [A]), 0), "the budget is exceeded");
+	t.assert_string("the merged snapshot exceeds the allocation budget", AnalysisSnapshotMerge.refusal);
 	t.assert(m.mergeTables == tables && tables.matches(m), "the lookups still match their snapshot");
-	t.asserti(-1, tables.strings.find("anotherUniqueName"));
+	var after = tables.strings.mark();
+	t.asserti(before.entries.length, after.entries.length);
+	t.asserti(before.slots.length, after.slots.length);
+	t.asserti(-1, tables.strings.find("added0"));
 	t.assertl(kept, m.retainedBytes);
 	var n = check(t, "after a refusal", m, q, r, [A], []);
 	t.assert(n != null && n.mergeTables == tables && m.mergeTables == null, "the next merged snapshot takes them over");
