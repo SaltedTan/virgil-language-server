@@ -71,7 +71,7 @@ case $version in
 esac
 
 target=$(scripts/v3c.sh -print-target)
-compiler=$(scripts/v3c.sh -print-compiler)
+compiler=$(scripts/v3c.sh -print-compiler-input)
 worker_heap=${WORKER_HEAP:-$(make -s --no-print-directory print-worker-heap)}
 
 # Virgil's bin/v3c launcher replaces itself with a symlink to a host compiler

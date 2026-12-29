@@ -105,8 +105,12 @@ class LibraryTest(unittest.TestCase):
         for path in ('scripts/package-release.sh', 'VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md'):
             shutil.copy2(ROOT / path, server / path)
         v3c = server / 'scripts/v3c.sh'
-        v3c.write_text('#!/bin/sh\nif [ "$1" = -print-target ]; then echo x86-64-linux; else echo compiler; fi\n')
+        v3c.write_text('#!/bin/sh\ncase "$1" in\n'
+                       '  -print-target) echo x86-64-linux ;;\n'
+                       '  -print-compiler) echo launcher ;;\n'
+                       '  -print-compiler-input) echo compiler ;;\nesac\n')
         v3c.chmod(0o755)
+        (server / 'launcher').write_bytes(b'launcher')
         (server / 'Makefile').write_text('all:\n\tmkdir -p "$(BUILD)"\n'
                                          '\ttouch "$(BUILD)/virgil-lsp" "$(BUILD)/virgil-lsp-worker"\n')
         compiler = server / 'compiler'
@@ -116,7 +120,8 @@ class LibraryTest(unittest.TestCase):
         good = self.root / 'good'
         subprocess.run([package, good], check=True, env=env, capture_output=True)
         manifest, = good.glob('*.manifest.json')
-        self.assertEqual(lib.sha(b'compiler'), json.loads(manifest.read_text())['compiler']['sha256'])
+        self.assertEqual({'path': str(compiler), 'sha256': lib.sha(b'compiler')},
+                         json.loads(manifest.read_text())['compiler'])
 
         compiler.unlink()
         bad = self.root / 'bad'

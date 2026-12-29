@@ -35,7 +35,7 @@ Each archive holds one directory, `virgil-lsp-<version>-<target>/`, with:
 | `virgilRevision` | The full commit SHA of the Virgil checkout compiled into the server |
 | `library` | `revision`, `files` (SHA-256s keyed by path relative to `virgil/`, of the library and runtime sources, `LICENSE`, and `REVISION`), and `treeSha256` |
 | `workerHeap` | The analysis worker's heap size, `WORKER_HEAP` in the `Makefile`: `384m` by default, and `256m` for a JVM archive |
-| `compiler` | `path`, the Aeneas binary that compiled the executables, relative to the Virgil checkout when inside it and otherwise absolute, and its `sha256` |
+| `compiler` | `path`, the compiler file reported by `scripts/v3c.sh -print-compiler-input`, relative to the Virgil checkout when inside it and otherwise absolute, and its `sha256`. For the pinned JAR compiler these identify `bin/stable/jar/Aeneas.jar`. For a native compiler they identify the executable. |
 | `sha256` | The SHA-256 of `virgil-lsp` and `virgil-lsp-worker`, and in a JVM archive also of `virgil-lsp.jar` and `virgil-lsp-worker.jar` |
 | `platform` | JVM archives only: where the archive runs, `arm64-darwin` |
 | `runtime` | JVM archives only: the bundled Java runtime. `backend` (`jvm`), `vendor` (`Eclipse Adoptium`), `distribution` (`Temurin`), `version` (such as `21.0.13+9`), `javaVersion`, `os` and `arch` (`Darwin`, `aarch64`), `modules` (`["java.base"]`), `jdk` (the `name` and `sha256` of the JDK archive whose modules were linked), `source` (the `name` and `sha256` of the runtime's source archive), `jlink` (the `name` and `sha256` of the JDK that ran `jlink`, and its `options`), `files` (SHA-256s keyed by path relative to `runtime/`), and `treeSha256`, computed as for the library |

@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A [project file](docs/configuration.md#configuration-diagnostics) with 100 expansion errors no longer receives a 101st diagnostic when a later project exceeds the workspace source-list capacity.
 - For contributors, the [nightly relaunch rate](docs/development.md#the-205-counted-exception) now includes the Linux and universal VSIX packaging jobs. A retry in either job could previously go uncounted.
 - For contributors, the [rollback rehearsal](docs/releasing.md#upgrade-and-rollback-rehearsal) now fails if the original installation is missing. It used to unpack a fresh copy and report that the original was intact.
+- For contributors, the [release manifest](docs/releasing.md#what-a-release-contains) and benchmark metadata now record the path and checksum of `Aeneas.jar` when the pinned JAR compiler builds the server. Previously they identified its shell launcher.
 - For contributors, [release packaging](docs/releasing.md#what-a-release-contains) now stops if hashing the compiler, server or worker fails. It could previously produce a manifest with an empty checksum.
 - The [analysis worker](docs/architecture.md#analysis-worker) now reports a request pipe read error and exits with status 1. It used to exit successfully if the error came between requests.
 - When a file is created or deleted on disk while it is open in the editor, syntax errors now reflect the [compiler flags](docs/configuration.md#compiler-flags) of the file's new active project without waiting for an edit.

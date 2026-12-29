@@ -40,7 +40,7 @@ On SIGTERM, SIGHUP, or SIGINT, the suite runner stops starting suites and forwar
 
 `make test` and `make test-unit` leave the build directory removable with a plain `rm -rf` or `git worktree remove`, even after a failing test or an interrupt, with no `make clean` or `chmod` first. Two fixture directories are unreadable only while the unit tests run; the [project fixtures](../test/fixtures/projects/README.md) describe how.
 
-Each executable is a single Aeneas invocation (see `Makefile` and [architecture.md](architecture.md#build-model)); follow the [README's executable placement guidance](../README.md#building). By default, `scripts/v3c.sh` selects the native host target and the pinned `bin/stable` compiler, and `scripts/v3c.sh -print-target` and `-print-compiler` print the target and the Aeneas binary it would use. It accepts these overrides:
+Each executable is a single Aeneas invocation (see `Makefile` and [architecture.md](architecture.md#build-model)); follow the [README's executable placement guidance](../README.md#building). By default, `scripts/v3c.sh` selects the native host target and the pinned `bin/stable` compiler, and `scripts/v3c.sh -print-target` and `-print-compiler` print the target and the selected Aeneas executable. `-print-compiler-input` prints the file whose digest goes into the release and benchmark metadata. For the pinned JAR launcher this is `Aeneas.jar`. The script accepts these overrides:
 
 | Variable | Purpose |
 | --- | --- |
