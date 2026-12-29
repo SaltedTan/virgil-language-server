@@ -826,6 +826,7 @@ class WorkspaceProjects(store: DocumentStore) {
 			}
 		}
 		for (ctx in c.contexts) {
+			if (diagnostics.length >= ProjectConfigParser.MAX_DIAGNOSTICS) break;
 			var expanded = ProjectExpansion.new(store, ProjectLimits.MAX_FILES, ProjectLimits.MAX_BYTES)
 				.expand(ProjectFiles.parent(c.path), virgilRoot, ctx.definition);
 			ctx.sources = expanded.sources;
