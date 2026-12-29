@@ -486,13 +486,13 @@ class Schema:
             elif keyword != "const" and type(value) is not str:
                 raise Unusable(f"the schema's {at} must be a string")
 
-    def errors(self, instance, refs=None):
-        """Returns the instance's errors, each a message that starts with its
-        location, in the order the schema finds them. If there are none, refs,
-        if given, gets a (pointer, path) pair for each $ref that described a
-        value: the JSON pointer of the schema it named, and the value's path."""
+    def errors(self, instance, refs=None, *, pointer=""):
+        """Returns errors in schema order, each with its location. The JSON
+        pointer selects a subschema and defaults to the document root.
+        If there are no errors, refs, if given, gets a (pointer, path) pair
+        for each $ref: the schema it named and the value's path."""
         found = []
-        errors = self._evaluate(self.document, instance, (), found)
+        errors = self._evaluate(self.schemas[pointer], instance, (), found)
         if refs is not None and not errors:
             refs += found
         return [f"{location(path)}: {message}" if path else message for path, message in errors]
