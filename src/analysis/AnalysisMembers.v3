@@ -522,7 +522,9 @@ class AnalysisMemberLookup(display: AnalysisDisplay, fileName: string, layouts: 
 					member(AnalysisDeclKind.FIELD, x, null, AnalysisMemberDetail.Typed(x.getType()), level);
 				}
 				x: VstVariantNameMember => if (implicit(mode)) member(AnalysisDeclKind.FIELD, x, null, AnalysisMemberDetail.Typed(x.getType()), level);
-				x: VstCaseMember => if (mode == AnalysisMemberModes.VARIANT_TYPE) member(AnalysisDeclKind.VARIANT_CASE, x, subst, AnalysisMemberDetail.Own, level);
+				x: VstCaseMember => if (mode == AnalysisMemberModes.VARIANT_TYPE && !x.isDefaultCase()) {
+					member(AnalysisDeclKind.VARIANT_CASE, x, subst, AnalysisMemberDetail.Own, level);
+				}
 				x: VstEnumCase => if (mode == AnalysisMemberModes.ENUM_TYPE) member(AnalysisDeclKind.ENUM_CASE, x, null, AnalysisMemberDetail.Own, level);
 				x: VstLayoutField => if (mode == AnalysisMemberModes.LAYOUT) member(AnalysisDeclKind.LAYOUT_FIELD, x, null, AnalysisMemberDetail.Own, level);
 				_ => ;
