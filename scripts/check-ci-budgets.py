@@ -561,12 +561,15 @@ def summarize_jobs(jobs, budgets):
             runs.setdefault(record["run"], []).append(record)
         verdicts = []
         for run, legs in runs.items():
-            first = min(leg["attempt"] for leg in legs)
-            legs = [leg for leg in legs if leg["attempt"] == first]
-            conclusions = [leg["conclusion"] for leg in legs]
-            if first > 1 or any(conclusion in FAILED for conclusion in conclusions):
+            # Copies have already been removed. A real rerun breaks the streak
+            # even if the first attempt passed. Ignore unexecuted retries.
+            legs = [leg for leg in legs if leg["attempt"] == 1
+                    or leg["conclusion"] not in ("cancelled", "skipped")]
+            if not legs:
+                continue
+            if any(leg["attempt"] > 1 or leg["conclusion"] in FAILED for leg in legs):
                 verdict = False
-            elif all(conclusion == "success" for conclusion in conclusions):
+            elif all(leg["conclusion"] == "success" for leg in legs):
                 verdict = all(leg["seconds"] <= budget for leg in legs)
             else:
                 continue  # cancelled or skipped: no credit, no break
