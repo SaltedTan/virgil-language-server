@@ -8,7 +8,7 @@
 // here, so that the protocol changes in one place; PROTOCOL_VERSION changes
 // with it. See docs/decisions/0004-analysis-worker-process.md.
 component AnalysisWire {
-	def PROTOCOL_VERSION = 20;
+	def PROTOCOL_VERSION = 21;
 	def MAX_RESULT_ALLOCATION = 16 * 1024 * 1024;
 	// The decoding budget of a query's result without occurrences, which
 	// has no diagnostics (encodeResultWithQuery) and so only the answer: at
@@ -277,10 +277,11 @@ component AnalysisWire {
 	// ProgramAnalysis.declarationSites) come first in the declarations, in
 	// files order, so a file sends its path index, then their first index and
 	// count. Then come its occurrences in source order, each its begin line,
-	// begin column, begin offset, length, and declaration index (complemented
-	// for a write); the occurrences whose use-site type differs from their
-	// declaration's, each as the difference from the previous one's occurrence index and the
-	// type's string index; its builtin uses, each a range as an
+	// begin column, begin offset, length (complemented for the receiver
+	// "this"), and declaration index (complemented for a write); the
+	// occurrences whose use-site type differs from their declaration's,
+	// each as the difference from the previous one's occurrence index and
+	// the type's string index; its builtin uses, each a range as an
 	// occurrence's and a string index; its sparse type targets (byte offset
 	// delta and target code, with an absolute offset every 32 records);
 	// and its calls (see encodeCalls). The
@@ -628,7 +629,7 @@ component AnalysisWire {
 				var useType = strings.add(u.useType);
 				if (!u.range.isTokenSpan()) continue;
 				typeEncoding.requireTarget(u.sourceType);
-				putSpan(encoded, u.range);
+				putSpan(encoded, u.range, false);
 				encoded.put_sleb32(useType);
 			}
 			typeEncoding.builtinUses[i] = encoded.take();
@@ -752,7 +753,7 @@ component AnalysisWire {
 					for (o in f.1) {
 						var r = o.range;
 						if (!r.isTokenSpan()) continue;
-						putSpan(w, r);
+						putSpan(w, r, o.isReceiver());
 						var target = typeEncoding.declaration(o.declaration);
 						w.put_sleb32(if(o.isWrite(), ~target, target));
 					}
@@ -1002,13 +1003,14 @@ component AnalysisWire {
 				if (!r.checkSites(declarations, path, siteEnd, first, sites)) break;
 				siteEnd = first + sites;
 				// Each occurrence retains three compact or four full-width
-				// range ints plus its declaration index and write bit.
+				// range ints including the receiver bit, plus its declaration
+				// index and write bit.
 				var encodedCount = r.readOccurrenceCount(), compact = encodedCount < 0;
 				var count = if(compact, -encodedCount, encodedCount), stride = if(compact, 3, 4);
 				var ranges = Array<int>.new(stride * count), targets = Array<int>.new(count), end = 0;
 				for (i = 0; i < count && r.ok(); i++) {
-					end = r.readOccurrenceSpan(ranges, stride * i, end, compact);
-					targets[i] = r.readOccurrenceTarget(declarations.length);
+					end = r.readSpan(ranges, stride * i, end, stride);
+					targets[i] = r.readOccurrenceTarget(declarations, ranges[stride * (i + 1) - 1] < 0);
 				}
 				// Occurrence index and type string index pairs.
 				var typed = Array<int>.new(2 * r.readCount(2, 8)), index = 0;
@@ -1022,7 +1024,7 @@ component AnalysisWire {
 				var builtins = Array<int>.new(5 * r.readCount(5, 20));
 				end = 0;
 				for (i = 0; i < builtins.length && r.ok(); i += 5) {
-					end = r.readSpan(builtins, i, end);
+					end = r.readSpan(builtins, i, end, 5);
 					builtins[i + 4] = r.readStringId(strings);
 				}
 				// A builtin use is never an occurrence, so a lookup by offset
@@ -1094,9 +1096,11 @@ component AnalysisWire {
 		else w.put_sleb32(s.length).puta(s);
 	}
 	// A token span is its begin line, column, and offset, and its length.
-	private def putSpan(w: DataWriter, r: AnalysisRange) {
+	// Complementing the receiver's length preserves its signed LEB128 size.
+	private def putSpan(w: DataWriter, r: AnalysisRange, receiver: bool) {
 		w.put_sleb32(r.beginLine).put_sleb32(r.beginColumn).put_sleb32(r.beginOffset);
-		w.put_sleb32(r.endOffset - r.beginOffset);
+		var length = r.endOffset - r.beginOffset;
+		w.put_sleb32(if(receiver, ~length, length));
 	}
 	private def putRange(w: DataWriter, r: AnalysisRange) {
 		w.put_sleb32(r.beginLine).put_sleb32(r.beginColumn).put_sleb32(r.endLine).put_sleb32(r.endColumn);
@@ -1381,13 +1385,14 @@ class AnalysisWireReader {
 	// A write is the complement of its declaration index on the wire. The
 	// snapshot packs the flag in the sign bit of the existing target int:
 	// the allocation bound limits declaration indexes well below 2^31.
-	def readOccurrenceTarget(declarations: int) -> int {
+	def readOccurrenceTarget(declarations: Array<AnalysisDeclaration>, receiver: bool) -> int {
 		var packed = readInt(), write = packed < 0;
 		var index = if(write, ~packed, packed);
-		if (u32.view(index) >= u32.view(declarations)) {
+		if (u32.view(index) >= u32.view(declarations.length)) {
 			r.fail("invalid declaration index");
 			return 0;
 		}
+		if (receiver && (write || declarations[index].kind != AnalysisDeclKind.CLASS)) r.fail("invalid receiver target");
 		return index | if(write, int.min);
 	}
 	// A source type's declaration ID plus one, or zero for no location.
@@ -1498,32 +1503,28 @@ class AnalysisWireReader {
 		if (n > r.available() / 5) { r.fail("invalid occurrence count"); return 0; }
 		return if(reserve(64 + n * if(encoded < 0, 16, 20)), encoded, 0);
 	}
-	def readOccurrenceSpan(a: Array<int>, i: int, end: int, compact: bool) -> int {
-		if (!compact) return readSpan(a, i, end);
-		var line = readInt(), column = readInt(), offset = readInt(), length = readInt();
-		if (line < 1 || line > 65535 || column < 1 || column > 65535 || offset < end
-				|| length < 1 || length > int.max - offset || length > int.max - column) {
-			r.fail("invalid compact use range"); return end;
-		}
-		a[i] = (line << 16) | column;
-		a[i + 1] = offset;
-		a[i + 2] = length;
-		return offset + length;
-	}
 	// Reads a use's line, column, byte offset, and length into {a} from
 	// index {i}, and returns its end offset. A use is a token span that
 	// starts at or after {end}, the end of the previous use, so that uses
 	// are in byte order without overlaps, as a binary search requires.
-	def readSpan(a: Array<int>, i: int, end: int) -> int {
+	// Stride 3 is a compact occurrence, 4 a full occurrence, 5 a builtin.
+	// Only a four-byte "this" occurrence can carry the receiver flag.
+	def readSpan(a: Array<int>, i: int, end: int, stride: int) -> int {
 		var line = readInt(), column = readInt(), offset = readInt(), length = readInt();
-		if (line < 1 || column < 1 || offset < end || length < 1 || length > int.max - offset || length > int.max - column) {
+		var receiver = stride != 5 && length == ~4;
+		if (receiver) length = ~length;
+		if (line < 1 || column < 1 || (stride == 3 && (line > 65535 || column > 65535)) || offset < end
+				|| length < 1 || length > int.max - offset || length > int.max - column) {
 			r.fail("invalid use range");
 			return end;
 		}
-		a[i] = line;
-		a[i + 1] = column;
-		a[i + 2] = offset;
-		a[i + 3] = length;
+		if (stride == 3) a[i++] = (line << 16) | column;
+		else {
+			a[i++] = line;
+			a[i++] = column;
+		}
+		a[i++] = offset;
+		a[i] = length | if(receiver, int.min);
 		return offset + length;
 	}
 	// Checks that no occurrence in {file} overlaps a

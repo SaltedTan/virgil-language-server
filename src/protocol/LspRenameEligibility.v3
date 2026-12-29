@@ -32,10 +32,12 @@ component LspRenameEligibility {
 		var s = at.snapshot, path = at.path();
 		var substitution = substitutionRefusal(at);
 		if (substitution != null) return (true, null, substitution);
-		var decl = s.definitionAtOffset(path, offset), begin: int, end: int, token: string;
-		if (decl != null) {
-			var o = s.occurrenceAtOffset(path, offset);
-			if (o == null) return (false, null, null);
+		var o = s.occurrenceAtOffset(path, offset), decl: AnalysisDeclaration, begin: int, end: int, token: string;
+		if (o != null) {
+			decl = o.declaration;
+			if (o.isReceiver()) {
+				return (true, null, Strings.format1("'this' is a navigation alias for the class '%s'; rename the class at its declaration", decl.name));
+			}
 			begin = o.range.beginOffset;
 			end = o.range.endOffset;
 			token = textAt(at.text, begin, end);
@@ -65,8 +67,8 @@ component LspRenameEligibility {
 	// The reason that {decl}, selected by the token {token} in {at}'s
 	// snapshot, cannot be renamed; or null if it can. {token} is the exact
 	// source spelling under the cursor: the declaration's name at its own
-	// name, or a use's bytes, which differ for navigation aliases such as
-	// "this" and a default "new".
+	// name, or a use's bytes. Selection already excluded the receiver, which
+	// can spell the class's name.
 	def check(at: LspSnapshotPosition, projects: WorkspaceProjects, decl: AnalysisDeclaration,
 			token: string) -> string {
 		var s = at.snapshot, name = decl.name, r = decl.range;
@@ -94,9 +96,6 @@ component LspRenameEligibility {
 		}
 		// A use can resolve to a declaration without spelling its name.
 		if (!Strings.equal(token, name)) {
-			if (Strings.equal(token, "this")) {
-				return Strings.format1("'this' is a navigation alias for the class '%s'; rename the class at its declaration", name);
-			}
 			if (Strings.equal(token, "new")) {
 				return Strings.format1("'new' is a navigation alias for the class '%s'; rename the class at its declaration", name);
 			}

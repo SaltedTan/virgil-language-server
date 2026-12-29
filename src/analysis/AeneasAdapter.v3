@@ -139,9 +139,10 @@ class AnalysisFlaggedDocumentedDeclaration extends AnalysisDocumentedDeclaration
 // {useType} is the text of the use's type where it differs from the
 // declaration's, as at a generic call, or null.
 class AnalysisOccurrence(range: AnalysisRange, declaration: AnalysisDeclaration) {
-	// The object's existing type tag carries the assignment flag without
-	// growing the transient occurrence object. Snapshots pack it in an int.
+	// The type tag distinguishes assignments and receivers without growing
+	// the transient occurrence object. Snapshots pack both flags in ints.
 	def isWrite() -> bool { return AnalysisWriteOccurrence.?(this); }
+	def isReceiver() -> bool { return AnalysisReceiverOccurrence.?(this); }
 	var useType: string;
 	// Worker display declaration ID plus one; zero means no source type.
 	var sourceType: int;
@@ -154,6 +155,12 @@ class AnalysisOccurrence(range: AnalysisRange, declaration: AnalysisDeclaration)
 
 // A write has the same fields and allocation size as an ordinary occurrence.
 class AnalysisWriteOccurrence extends AnalysisOccurrence {
+	new(range: AnalysisRange, declaration: AnalysisDeclaration) super(range, declaration) { }
+}
+
+// The synthetic receiver resolves to the enclosing class for navigation.
+// It never names that class, even if the class itself is named "this".
+class AnalysisReceiverOccurrence extends AnalysisOccurrence {
 	new(range: AnalysisRange, declaration: AnalysisDeclaration) super(range, declaration) { }
 }
 

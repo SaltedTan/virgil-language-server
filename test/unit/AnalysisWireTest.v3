@@ -20,6 +20,7 @@ def X = [
 	T("AnalysisWire:selected_parents", test_selected_parents),
 	T("AnalysisWire:result_matches_analysis", test_result_matches_analysis),
 	T("AnalysisWire:occurrence_write_bit", test_occurrence_write_bit),
+	T("AnalysisWire:receiver_occurrence", test_receiver_occurrence),
 	T("AnalysisWire:compact_coordinates", test_compact_coordinates),
 	T("AnalysisWire:type_targets", test_type_targets),
 	T("AnalysisWire:type_targets_selected_files", test_type_targets_selected_files),
@@ -1025,6 +1026,7 @@ def test_display_round_trip(t: Tester) {
 				t.assert(want[i].declaration.signature != null, "every declaration has a signature");
 				t.assert(Strings.equal(want[i].useType, got[i].useType), "use-site type");
 				t.assertz(want[i].isWrite(), got[i].isWrite());
+				t.assertz(want[i].isReceiver(), got[i].isReceiver());
 				if (got[i].useType != null) typed++;
 				t.assert(Strings.equal(got[i].useType, s.useTypeAtOffset(p, got[i].range.beginOffset)), "use-site type at an offset");
 			}
@@ -2318,6 +2320,24 @@ def test_occurrence_write_bit(t: Tester) {
 	for (target in [-2, int.min]) {
 		assertMalformed(t, file(declarations(1, 0, 0), 1).puta(OCCURRENCE).put_sleb32(target).puta(NO_DISPLAY), "invalid write target");
 	}
+}
+
+// The receiver bit lives in the length for both coordinate layouts.
+def test_receiver_occurrence(t: Tester) {
+	var kind = AnalysisDeclKind.CLASS.tag;
+	var span = DataWriter.new().puta("\x01\x01\x08").put_sleb32(~4).extract();
+	for (count in [1, -1]) {
+		var w = file(declaration(kind, 0), count).puta(span).put_sleb32(0).puta(NO_DISPLAY);
+		var r = decodedResult(result(0, w), 1, REQUEST);
+		if (r == null) return t.fail("valid receiver rejected");
+		var o = r.snapshot.occurrenceAtOffset("p.v3", 11);
+		t.assert(o != null && o.isReceiver() && o.declaration == r.snapshot.declarations[0], "receiver resolves to its class");
+		t.assert(r.snapshot.occurrenceAtOffset("p.v3", 12) == null, "receiver ends at byte 12");
+		assertMalformed(t, file(declaration(kind, 0), count).puta(span).put_sleb32(-1).puta(NO_DISPLAY), "receiver write");
+		assertMalformed(t, file(declaration(0, 0), count).puta(span).put_sleb32(0).puta(NO_DISPLAY), "receiver targeting a local");
+	}
+	assertMalformed(t, file(declaration(kind, 0), 1).puta("\x01\x01\x08").put_sleb32(~3).put_sleb32(0).puta(NO_DISPLAY), "short receiver");
+	assertMalformed(t, uses([], [(1, 1, 8, ~4)]), "receiver bit on a builtin");
 }
 
 // A located type is two compressed integers and one checkpoint, not an

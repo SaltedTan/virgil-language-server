@@ -212,7 +212,8 @@ component LspRenameBindings {
 	private def occurrenceSpans(a: AnalysisSnapshotFile, b: AnalysisSnapshotFile, cuts: Array<int>, edits: LspRenameEdits) -> int {
 		for (i < a.targets.length) {
 			var begin = a.occurrenceBegin(i), end = a.occurrenceEnd(i);
-			if (i >= b.targets.length || b.occurrenceBegin(i) != edits.shift(cuts, begin)
+			// A receiver and a use of its class name have the same target.
+			if (i >= b.targets.length || a.isReceiver(i) != b.isReceiver(i) || b.occurrenceBegin(i) != edits.shift(cuts, begin)
 					|| b.occurrenceEnd(i) != edits.shift(cuts, end)) return begin;
 		}
 		return if(b.targets.length > a.targets.length, edits.unshift(cuts, b.occurrenceBegin(a.targets.length)), -1);

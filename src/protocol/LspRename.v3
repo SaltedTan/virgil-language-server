@@ -131,8 +131,8 @@ class LspRename(store: DocumentStore, projects: WorkspaceProjects, requests: Lsp
 		if (ctx == null) return (true, fail("the document is not in a loaded project"));
 		// The edited tokens are the references with their names of the
 		// declaration's override family, which for anything but a method that
-		// overrides or is overridden is the declaration alone, less the uses
-		// that do not spell the name: "this" and a default ".new" resolve to
+		// overrides or is overridden is the declaration alone, less the
+		// navigation aliases: "this" and a default ".new" resolve to
 		// their class without naming it, and keep their spelling and their
 		// binding.
 		var family = s.overrideFamily(sel.decl);
@@ -145,7 +145,7 @@ class LspRename(store: DocumentStore, projects: WorkspaceProjects, requests: Lsp
 			if (text == null) return (true, fail(Strings.format1("the analyzed text of %s is no longer available", file.0)));
 			var spans = file.1, begins = Vector<int>.new();
 			for (k = 0; k < spans.length; k += 2) {
-				if (spells(text, spans[k], spans[k + 1], name)) begins.put(spans[k]);
+				if (LspReferences.namesDeclaration(s, file.0, text, spans[k], spans[k + 1], name)) begins.put(spans[k]);
 			}
 			if (begins.length == 0) continue;
 			var map = if(j == at.index, at.map, PositionMap.new(text, PositionEncoding.UTF16));
@@ -404,12 +404,6 @@ class LspRename(store: DocumentStore, projects: WorkspaceProjects, requests: Lsp
 			else high = mid;
 		}
 		return if(low < order.length && Strings.equal(paths[order[low]], path), order[low], -1);
-	}
-	// Whether the bytes from {begin} to {end} of {text} are {name}.
-	private def spells(text: Array<byte>, begin: int, end: int, name: string) -> bool {
-		if (begin < 0 || end > text.length || end - begin != name.length) return false;
-		for (i < name.length) if (text[begin + i] != name[i]) return false;
-		return true;
 	}
 }
 

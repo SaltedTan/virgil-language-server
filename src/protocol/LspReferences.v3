@@ -63,7 +63,7 @@ component LspReferences {
 				if (!at.maps(j, begin, end)) continue;
 				// "this" and a default ".new" resolve to their class, but do
 				// not name it.
-				if (!names(text, begin, end, name)) continue;
+				if (!namesDeclaration(s, file.0, text, begin, end, name)) continue;
 				if (locations.length == limit) {
 					var error = JsonRpcError.new(LspErrorCode.REQUEST_FAILED,
 						Strings.format2("the declaration %s has more than %d references", name, limit));
@@ -84,6 +84,14 @@ component LspReferences {
 	def declaration(at: LspSnapshotPosition, offset: int) -> AnalysisDeclaration {
 		var s = at.snapshot, path = at.path(), decl = s.definitionAtOffset(path, offset);
 		return if(decl != null, decl, s.declarationAtOffset(path, offset));
+	}
+	// A receiver can spell its class's name. Only that spelling needs a
+	// second lookup in the occurrence index. A declaration has no use there.
+	def namesDeclaration(s: AnalysisSnapshot, path: string, text: Array<byte>, begin: int, end: int, name: string) -> bool {
+		if (!names(text, begin, end, name)) return false;
+		if (!Strings.equal(name, "this")) return true;
+		var file = s.fileIndex(path), i = file.findOffset(begin);
+		return i < 0 || !file.isReceiver(i);
 	}
 	def names(text: Array<byte>, begin: int, end: int, name: string) -> bool {
 		return spells(text, begin, end, name)

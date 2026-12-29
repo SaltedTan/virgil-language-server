@@ -282,8 +282,8 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 	// it looked up by that name, or else the type it resolved the name to.
 	private def memoryType(mt: MemoryTypeRef) {
 		if (mt == null || mt.tname == null) return;
-		if (mt.mtlayout != null) record(mt.tname.name, make(AnalysisDeclKind.LAYOUT, mt.mtlayout.layoutDecl), null, false);
-		else record(mt.tname.name, typeDeclaration(mt.mttype), mt.mttype, false);
+		if (mt.mtlayout != null) record(mt.tname.name, make(AnalysisDeclKind.LAYOUT, mt.mtlayout.layoutDecl), null, null);
+		else record(mt.tname.name, typeDeclaration(mt.mttype), mt.mttype, null);
 	}
 	// A packing and its parameters are its own declarations; see packingExpr.
 	private def visitPacking(decl: VstPacking) {
@@ -306,7 +306,7 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 			App(p, args) => {
 				var target = packings.named(p.ident.name.image);
 				if (target == null) return;
-				record(p.ident.name, make(AnalysisDeclKind.PACKING, target), null, false);
+				record(p.ident.name, make(AnalysisDeclKind.PACKING, target), null, null);
 				var arity = if(target.pparams != null, target.pparams.length());
 				if (args != null && args.length() == arity) packingExprs(decl, args);
 			}
@@ -315,7 +315,7 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 				for (l = if(decl.pparams != null, decl.pparams.list); l != null; l = l.tail) {
 					if (Strings.equal(l.head.token.image, name.image)) param = l.head;
 				}
-				record(name, make(AnalysisDeclKind.PARAMETER, param), null, false);
+				record(name, make(AnalysisDeclKind.PARAMETER, param), null, null);
 			}
 			_ => ;
 		}
@@ -435,7 +435,7 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 			var x = NamedTypeRef.!(tref), c = ClassType.!(tref.binding).classDecl.variantCase;
 			if (x.left == null && c != null && c.decl.isSynthetic && c.isDefaultCase()) {
 				typeRefs(x.nested);
-				var o = record(x.name, make(AnalysisDeclKind.CLASS, c.receiver), null, false);
+				var o = record(x.name, make(AnalysisDeclKind.CLASS, c.receiver), null, null);
 				if (o != null) {
 					o.useType = display.superclassUseType(o.declaration, tref);
 					o.sourceType = sourceCode(o.declaration);
@@ -458,7 +458,7 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 				typeRef(x.left);
 				if (RefType.?(x.binding)) layoutArgument(RefType.!(x.binding), x.nested);
 				else typeRefs(x.nested);
-				record(x.name, typeDeclaration(x.binding), x.binding, false);
+				record(x.name, typeDeclaration(x.binding), x.binding, null);
 			}
 			x: FuncTypeRef => {
 				typeRef(x.paramType);
@@ -475,7 +475,7 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 		if (NamedTypeRef.?(arg) && decl != null) {
 			var x = NamedTypeRef.!(arg);
 			if (x.left == null && x.nested == null && Strings.equal(x.name.image, decl.token.image)) {
-				record(x.name, make(AnalysisDeclKind.LAYOUT, decl), null, false);
+				record(x.name, make(AnalysisDeclKind.LAYOUT, decl), null, null);
 				return;
 			}
 		}
@@ -538,13 +538,13 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 			// bypass ordinary name resolution in the verifier.
 			if (ve.expr != null || ve.varbind.ok()) continue;
 			if (pat.variantCase != null) {
-				var o = record(ve.ident.name, make(AnalysisDeclKind.VARIANT_CASE, pat.variantCase), null, false);
+				var o = record(ve.ident.name, make(AnalysisDeclKind.VARIANT_CASE, pat.variantCase), null, null);
 				if (o != null) o.sourceType = sourceCode(o.declaration);
 			} else if (pat.val != null && EnumType.?(matchType)) {
 				// Enum patterns retain only their resolved case value; look up
 				// the declaration in the verified scrutinee's enum.
 				var member = EnumType.!(matchType).lookupCase(ve.ident.name.image);
-				record(ve.ident.name, make(AnalysisDeclKind.ENUM_CASE, member), matchType, false);
+				record(ve.ident.name, make(AnalysisDeclKind.ENUM_CASE, member), matchType, null);
 			}
 		}
 		stmt(c.stmt);
@@ -581,7 +581,7 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 			if (VstField.?(member)) decl = make(AnalysisDeclKind.FIELD, member);
 		}
 		if (decl != null) {
-			var o = record(e.ident.name, decl, e.exactType, e == writeTarget);
+			var o = record(e.ident.name, decl, e.exactType, e);
 			if (o != null && VarBinding.Type.?(e.varbind)) o.sourceType = sourceCode(decl);
 		} else builtin(e.ident.name, e.varbind, e.exactType);
 	}
@@ -591,14 +591,20 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 	// manufactured where the source doesn't spell it would not be, and is
 	// skipped, since neither its compiler span nor its byte span would locate it.
 	// Returns the occurrence, or null if nothing was recorded.
-	private def record(token: Token, decl: AnalysisDeclaration, t: Type, write: bool) -> AnalysisOccurrence {
+	private def record(token: Token, decl: AnalysisDeclaration, t: Type, expr: Expr) -> AnalysisOccurrence {
 		if (decl == null || token.beginLine <= 0 || !Strings.equal(token.fileName, fileName)) return null;
 		var range = sources.range(token);
 		if (!range.isTokenSpan()) {
 			skipped++;
 			return null;
 		}
-		var o: AnalysisOccurrence = if(write, AnalysisWriteOccurrence.new(range, decl), AnalysisOccurrence.new(range, decl));
+		// Only the synthetic receiver binds as a local and resolves to a
+		// class, including when a lambda captures it (see declarationOf).
+		var o: AnalysisOccurrence;
+		if (decl.kind == AnalysisDeclKind.CLASS && VarExpr.?(expr) && VarBinding.Local.?(VarExpr.!(expr).varbind)) {
+			o = AnalysisReceiverOccurrence.new(range, decl);
+		} else if (expr != null && expr == writeTarget) o = AnalysisWriteOccurrence.new(range, decl);
+		else o = AnalysisOccurrence.new(range, decl);
 		if (t != null) o.useType = display.useType(decl, t);
 		var d = AnalysisWorkerDeclaration.!(decl);
 		if (isTypeName(d.kind) && (ClassType.?(t) || EnumType.?(t) || TypeParamType.?(t))) o.sourceType = sourceCode(d);
@@ -1055,7 +1061,7 @@ class OccurrenceCollector(sources: AnalysisSourceMaps, display: AnalysisDisplay,
 		}
 		var src = e.exprs.src;
 		if (decl == null || src == null) return;
-		var o = record(Token.new(src.fileName, "[", src.beginLine, src.beginColumn), decl, null, e == writeTarget);
+		var o = record(Token.new(src.fileName, "[", src.beginLine, src.beginColumn), decl, null, e);
 		if (o != null) o.sourceType = resolvedSourceType(e.exactType);
 		match (b) {
 			CallObjectMethod(receiver, member, typeArgs) => {

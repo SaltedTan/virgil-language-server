@@ -13,6 +13,8 @@ def X = [
 	T("LspRename:locals_and_parameters", test_locals_and_parameters),
 	T("LspRename:fields_and_methods", test_fields_and_methods),
 	T("LspRename:classes_and_components", test_classes_and_components),
+	T("LspRename:receiver_named_this", test_receiver_named_this),
+	T("LspRename:receiver_preflight", test_receiver_preflight),
 	T("LspRename:enums_and_variants", test_enums_and_variants),
 	T("LspRename:layouts_and_type_parameters", test_layouts_and_type_parameters),
 	T("LspRename:shared_name_tokens", test_shared_name_tokens),
@@ -552,6 +554,72 @@ def test_classes_and_components(t: Tester) {
 	roundTrip(t, s, "Kinds.v3", "class Holder", 6, "Holder", "Box", join([
 		doc(s, "Kinds.v3", KINDS, [("class Holder", 6)], 6),
 		doc(s, "Uses.v3", USES, [("Holder<", 0)], 6)]));
+	s.server.close();
+}
+// Replacing the receiver in this.x with Foo.x still verifies and binds to
+// the same field, but changes y from int to Foo -> int.
+def test_receiver_named_this(t: Tester) {
+	var cases = [
+		("class this { var x: int; def f(p: this) { var y = this.x; var g = fun() => this.x; } }",
+			"class Foo { var x: int; def f(p: Foo) { var y = this.x; var g = fun() => this.x; } }", "this.x"),
+		("type this { case A; def f(p: this) { void(this); } }",
+			"type Foo { case A; def f(p: Foo) { void(this); } }", "this);")
+	];
+	for (c in cases) {
+		var s = RenameTestSession.new("rename-edits", [(".virgil-lsp.json", single("P.v3")), ("P.v3", c.0)], true, null, t);
+		s.open("P.v3", 1, c.0);
+		s.settle();
+		var receiver = at(c.0, c.2, 0), params = s.params("P.v3", receiver.line, receiver.character);
+		var alias = "'this' is a navigation alias for the class 'this'; rename the class at its declaration";
+		var prepare = s.send(t, "textDocument/prepareRename", params);
+		s.settle();
+		expectFailed(t, s, prepare, alias);
+		s.refused(t, "P.v3", c.2, 0, "Foo", alias);
+		// Navigation from the receiver still selects the declaration and its
+		// genuine type use. Neither list should include the receiver itself.
+		var context = Strings.newMap<JsonValue>();
+		context["includeDeclaration"] = JsonValue.Bool(true);
+		for (method in ["textDocument/documentHighlight", "textDocument/references"]) {
+			if (Strings.equal(method, "textDocument/references")) params["context"] = JsonValue.JObject(context);
+			var id = s.send(t, method, params);
+			s.settle();
+			var spots = array(s.result(t, id));
+			t.asserti(2, spots.length);
+			if (spots.length != 2) continue;
+			t.asserti(at(c.0, "this", 0).character, intAt(member(member(spots[0], "range"), "start"), "character"));
+			t.asserti(at(c.0, "p: this", 3).character, intAt(member(member(spots[1], "range"), "start"), "character"));
+		}
+		var edit = s.renamed(t, "P.v3", "p: this", 3, "Foo");
+		s.apply(t, edit, "Foo");
+		t.assert_string(c.1, s.text("P.v3"));
+		s.server.close();
+	}
+	var local = "component C { def f() { var this = 1; void(this); } }";
+	var s = RenameTestSession.new("rename-edits", [(".virgil-lsp.json", single("P.v3")), ("P.v3", local)], true, null, t);
+	s.open("P.v3", 1, local);
+	s.settle();
+	s.apply(t, s.renamed(t, "P.v3", "void(this)", 5, "x"), "x");
+	t.assert_string("component C { def f() { var x = 1; void(x); } }", s.text("P.v3"));
+	s.server.close();
+}
+// Give the preflight the old, unsafe edit directly. Both programs verify,
+// and the receiver and the replacement resolve to the same class.
+def test_receiver_preflight(t: Tester) {
+	var source = "class this { var x: int; def f() { var y = this.x; } }";
+	var s = RenameTestSession.new("rename-edits", [(".virgil-lsp.json", single("P.v3")), ("P.v3", source)], true, null, t);
+	s.open("P.v3", 1, source);
+	s.settle();
+	var before = s.supervisor.snapshot, path = s.path("P.v3");
+	var edit = s.renamed(t, "P.v3", "class this", 6, "Foo");
+	t.assert_string("P.v3@1: 0:6-10", render(s, edit, 0, false));
+	s.change("P.v3", 2, "class Foo { var x: int; def f() { var y = Foo.x; } }");
+	s.settle();
+	var after = s.supervisor.snapshot;
+	t.assert(before.verified && after.verified, "both versions verify");
+	var edits = LspRenameEdits.new("this", "Foo", [(path, [6, 43])]);
+	var reason = LspRenameBindings.compare(before, after, [before.declarationAtOffset(path, 6)], edits,
+		fun (p: string, offset: int) => Strings.format1("byte %d", offset));
+	t.assert_string("renaming 'this' to 'Foo' would change the uses at byte 43", Strings.nonnull(reason));
 	s.server.close();
 }
 def test_enums_and_variants(t: Tester) {

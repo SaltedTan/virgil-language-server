@@ -185,7 +185,8 @@ class AnalysisSnapshotDescriber(s: AnalysisSnapshot) {
 		}
 		for (o in s.occurrences(path)) {
 			var r = o.range;
-			buf.put3("O %d:%d @%d", r.beginLine, r.beginColumn, r.beginOffset).put2("+%d%s ", r.endOffset - r.beginOffset, if(o.isWrite(), " W", ""));
+			var flag = if(o.isReceiver(), " this", if(o.isWrite(), " W", ""));
+			buf.put3("O %d:%d @%d", r.beginLine, r.beginColumn, r.beginOffset).put2("+%d%s ", r.endOffset - r.beginOffset, flag);
 			ref(buf, o.declaration);
 			if (o.useType != null) buf.puts(" ut=").puts(o.useType);
 			typeOf(buf, path, r.beginOffset);
