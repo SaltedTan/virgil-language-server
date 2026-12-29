@@ -3872,7 +3872,10 @@ source, in order. The checker matches the full URI of each source relative to
 the snapshot's project file, including any escaped characters. State and session
 snapshots, including session-oracle steps, must have a current project
 configuration and current documents with an explicit null or non-boolean integer
-version; session snapshots must include every queried document. Every negative
+version. Each session step must record the inventory's query count and the same
+ordered list of distinct file positions in the oracle and both measured modes.
+The definition, hover and references samples must name those same positions
+in order. Session snapshots must include every queried document. Every negative
 control and designated session-oracle step must carry a rejected injection with
 every answer its oracle has.
 
