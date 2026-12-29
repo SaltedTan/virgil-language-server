@@ -1717,7 +1717,8 @@ function publishLogs(run) {
     let text = fs.readFileSync(path.join(run.evidence, name), 'latin1');
     for (const token of run.tokens) text = text.replaceAll(token, '<redacted>');
     fs.mkdirSync(path.dirname(path.join(out, name)), { recursive: true });
-    fs.writeFileSync(path.join(out, name), text, 'latin1');
+    // The output directory started empty, but --results may already be here.
+    fs.writeFileSync(path.join(out, name), text, { encoding: 'latin1', flag: 'wx' });
   }
 }
 
@@ -1965,15 +1966,17 @@ async function main() {
   // first, so that the manifest, last, has the result that its failure makes;
   // if the manifest fails, the summary is written again, with that result.
   const unwritten = [];
-  const write = (name, text) => {
+  const write = (name, text, flag = 'wx') => {
     const file = path.join(values.out, name);
     try {
-      fs.writeFileSync(file, text);
+      fs.writeFileSync(file, text, { flag });
       return true;
     } catch (error) {
       reasons.push(`could not write ${name} into ${values.out}: ${error.message}`);
       unwritten.push(`could not write ${name}: ${error.message}`);
       if (status === STATUS.PASS) [result, status] = ['INFRA', STATUS.INFRA];
+      // An existing file may be the result stream through another path.
+      if (error.code === 'EEXIST') return false;
       try {
         fs.rmSync(file, { force: true });
       } catch {
@@ -1986,7 +1989,7 @@ async function main() {
   Object.assign(run.manifest, {
     result, exitStatus: status, reasons, info: run.notes, interrupted: run.interrupted ?? null, finished: new Date().toISOString(),
   });
-  if (!write('manifest.json', `${JSON.stringify(run.manifest, null, 2)}\n`) && summaryWritten) write('summary.txt', `${summary()}\n`);
+  if (!write('manifest.json', `${JSON.stringify(run.manifest, null, 2)}\n`) && summaryWritten) write('summary.txt', `${summary()}\n`, 'w');
   console.log(`== summary\n${summary()}\nresults: ${values.out}\nRESULT: ${result}`);
   if (results !== undefined && run.interrupted !== undefined) {
     results.abandon();
