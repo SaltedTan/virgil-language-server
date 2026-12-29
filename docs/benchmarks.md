@@ -5100,6 +5100,7 @@ builds add these server probes for the soak:
 | Metric | Meaning |
 | --- | --- |
 | `admit_replaces`, `admit_incoming_bytes`, `admit_retained_bytes`, `admit_latest_bytes`, `admit_pinned_bytes`, `admit_protected_bytes` | One admission's kind (1 for an analysis that replaces the context's snapshot), its reservation, the charge of every retained snapshot, of the latest and a rename's pinned original, and what admission may not free. |
+| `admit_base_freed_bytes` | Each base released before evicting snapshots. The soak sums these charges per admission, separately from inactive snapshot evictions. |
 | `admit_own_freed_bytes`, `admit_evicted_bytes`, `admit_outcome`, `admit_after_bytes` | The context's own snapshot freed, each other context's snapshot evicted, the outcome (0 refused, 1 fit, 2 freed), and the retained charge after freeing. |
 | `snapshot_bytes` | A completed automatic analysis's snapshot charge. |
 | `text_cache_offered_bytes`, `text_cache_evicted_bytes`, `text_cache_bytes` | A completed analysis's parseable texts offered to the cache, the charge it evicted for them, and its total charge after. |

@@ -342,11 +342,13 @@ def admissions(text):
     records = []
     for metric, value in server_probes(text):
         if metric == "admit_replaces":
-            records.append({"replaces": bool(value), "evicted_bytes": [], "own_freed_bytes": None})
+            records.append({"replaces": bool(value), "base_freed_bytes": 0, "evicted_bytes": [], "own_freed_bytes": None})
         elif metric.startswith("admit_") and records:
             key = metric.removeprefix("admit_")
             if key == "evicted_bytes":
                 records[-1][key].append(value)
+            elif key == "base_freed_bytes":
+                records[-1][key] += value
             else:
                 records[-1][key] = value
     return records
@@ -375,7 +377,7 @@ def admission_findings(admission, budget=SNAPSHOT_BUDGET):
     if admission["outcome"] == 0 and admission["protected_bytes"] <= limit:
         found.append("refused although freeing snapshots would make room")
     if admission["outcome"] == 2:
-        freed = sum(admission["evicted_bytes"]) + (admission["own_freed_bytes"] or 0)
+        freed = admission["base_freed_bytes"] + sum(admission["evicted_bytes"]) + (admission["own_freed_bytes"] or 0)
         if admission["after_bytes"] > limit:
             found.append("admitted over the budget after eviction")
         if freed == 0 or admission["retained_bytes"] - freed != admission["after_bytes"]:
