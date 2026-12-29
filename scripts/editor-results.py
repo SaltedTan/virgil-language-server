@@ -1279,6 +1279,9 @@ def text(value):
 
 def code(value):
     """value as a code span in a table cell, in which GitHub reads \\| as |."""
+    if MARKER_NAME in value:
+        # Backtick spans would display the character reference from table() literally.
+        return f"<code>{text(value)}</code>"
     value = visible(value).replace("|", "\\|")
     fence = "`" * (max((len(run) for run in re.findall("`+", value)), default=0) + 1)
     pad = " " if value[:1] in ("`", " ") or value[-1:] in ("`", " ") else ""
@@ -1437,7 +1440,8 @@ def table(header, rows):
     """A Markdown table, with a blank line before and after it."""
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     lines += ["| " + " | ".join(row) + " |" for row in rows]
-    return "\n" + "\n".join(lines) + "\n\n"
+    # A generated row must never look like a marker to the next render.
+    return "\n" + "\n".join(lines).replace(MARKER_NAME, "editor-results&#58;") + "\n\n"
 
 
 def version_order(version):

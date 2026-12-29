@@ -264,6 +264,8 @@ Only the lines between each pair change: they become a blank line, the table, an
 - a marker of another release in the section;
 - a line with `editor-results:` that isn't a marker of its own, in the section or naming the release.
 
+The renderer writes the colon in `editor-results:` as `&#58;` in generated tables. This keeps notes, commands and links readable without creating a marker on the next render.
+
 ### The runs table
 
 The automated runs table has a row for each selected automated run, sorted by the manifest's order of the runs' setups, then by suite, lane, editor version, with its numbers compared as numbers, and run ID. Its columns come from the run-start and the run-end, and the stream holds the detail:
