@@ -2148,12 +2148,13 @@ worker `allocated_bytes`, `result_bytes`, `gc_count`, and
 `heap_after_handle_bytes` probe. The four must carry one transaction's
 analysis number, and that transaction, identified by its server process, its
 worker process, and the number, must belong to no other sample, so that probes
-from different transactions can't make a set look complete. Every required
-scenario must be measured in both builds for every project. Anything missing
-or mismatched fails qualification, and
-nothing is compared. If both builds have the metadata but it differs, as for a
-Virgil pin, heap, or path layout change, the comparison is incomparable: the
-table shows no change, no relative check runs, and a warning says which fields
+from different transactions can't make a set look complete. A repeated
+transaction fails qualification even if the entire sample, including its
+iteration number, is identical. Every required scenario must be measured in
+both builds for every project. Anything missing or mismatched fails
+qualification, and nothing is compared. If both builds have the metadata
+but it differs, as for a Virgil pin, heap, or path layout change, the table
+shows no change, no relative check runs, and a warning says which fields
 differ.
 
 **Checks.** For each project and policy scenario, the step compares the median

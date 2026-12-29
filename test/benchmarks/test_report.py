@@ -368,6 +368,17 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(self.check(), before)
         self.assertEqual(before[1], [("warn", "absolute baseline pending")])
 
+    def test_repeating_a_whole_sample_cannot_count_its_worker_transaction_twice(self):
+        block = next(b for b in self.result["blocks"] if b["build"] == 1 and b["project"] == "aeneas")
+        first, second = [s for s in block["samples"] if s["scenario"] == "reused_analysis" and not s["warmup"]]
+        second.update(first)  # Keep the sample count, copying even the iteration number.
+        result = self.cli(self.result, mode="enforce")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Qualification failed", result.stdout)
+        self.assertIn("also belongs to ('aeneas', 'reused_analysis', 1)", result.stdout)
+        with self.assertRaisesRegex(ValueError, "worker transaction"):
+            report.resource_baseline(self.result, self.policy)
+
     def test_worker_probes_must_be_one_transactions_own(self):
         def sample(result, project, scenario, iteration, build=1):
             block = next(b for b in result["blocks"] if b["build"] == build and b["project"] == project)
