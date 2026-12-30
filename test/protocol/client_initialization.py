@@ -227,12 +227,20 @@ def replay(exe, directory):
         s.close()
 
 
+def captures(root):
+    names = ("messages.json", "fixture.json")
+    directories = sorted(path for path in root.iterdir()
+                         if path.is_dir() and any((path / name).exists() for name in names))
+    for directory in directories:
+        for name in names:
+            assert (directory / name).is_file(), f"missing capture file: {directory / name}"
+    assert directories, f"{root}: no client fixtures"
+    return directories
+
+
 def main():
     exe = Path(sys.argv[1]).resolve()
-    directories = sorted(path for path in CLIENTS.iterdir()
-                         if path.is_dir() and (path / "messages.json").is_file())
-    assert directories, f"{CLIENTS}: no client fixtures"
-    for directory in directories:
+    for directory in captures(CLIENTS):
         try:
             metadata = replay(exe, directory)
         except BaseException:
