@@ -1741,6 +1741,15 @@ local function main_checks()
   record({ kind = "fact", fact = "neovimBuiltinLspCommand", value = builtin_lsp })
   local restart_command = builtin_lsp and "lsp restart" or "LspRestart"
 
+  local expected_clients
+  local function check_running()
+    for id in pairs(expected_clients) do
+      local c = vim.lsp.get_client_by_id(id)
+      assert(not O.exits[id] and c and not c:is_stopped(),
+        "client " .. id .. " stopped prematurely: " .. vim.inspect(O.exits[id]))
+    end
+  end
+
   -- Returns the new client on words/Words.v3. Neovim itself only warns when
   -- code ~= 0 or signal is neither 0 nor 15 (vim/lsp.lua), so strict asks
   -- for code 0 and signal 0. A bare :lsp restart must leave the other
@@ -1748,6 +1757,7 @@ local function main_checks()
   local function restart(command, strict)
     assert(builtin_lsp or vim.fn.exists(":LspRestart") == 2,
       "neither Neovim's :lsp nor nvim-lspconfig's :LspRestart exists")
+    if expected_clients then check_running() end
     vim.api.nvim_set_current_buf(words_buf)
     local old, others = {}, {}
     local current_only = command == "lsp restart"
@@ -1783,24 +1793,22 @@ local function main_checks()
     -- Each restarted client gets its own replacement once it has exited, and
     -- on a slow host the library file's can start after Words.v3's. Wait for
     -- all of them, so that a later step sees every client.
-    wait_for("a new client for each restarted one", function()
-      local n = 0
+    local replacements = wait_for("a new client for each restarted one", function()
+      local ids = {}
       for _, c in ipairs(virgil_clients()) do
         if not old[c.id] and not others[c.id] then
           if not c.initialized then return false end
-          n = n + 1
+          ids[c.id] = true
         end
       end
-      return n == vim.tbl_count(old)
+      return ids[new.id] and vim.tbl_count(ids) == vim.tbl_count(old) and ids
     end, 20000)
+    expected_clients = vim.tbl_extend("error", replacements, others)
     wait_for("the TypeError from the new client", function()
       local list = O.published[words_uri]
       return type_error_published(before)() and list[#list].client_id == new.id
     end, 40000)
-    for id in pairs(others) do
-      local c = vim.lsp.get_client_by_id(id)
-      assert(not O.exits[id] and c and not c:is_stopped(), "client " .. id .. " of another buffer was stopped")
-    end
+    check_running()
     client = new
     return string.format("old clients exited (%s); new client %d re-attached, TypeError republished%s",
       table.concat(statuses, "; "), new.id,
@@ -1820,11 +1828,16 @@ local function main_checks()
   end)
 
   step("lazyvim.shutdown.clean", function()
-    local ids = {}
+    local stopping = {}
     for _, c in ipairs(virgil_clients()) do
-      ids[#ids + 1] = c.id
-      c:stop()
+      if not O.exits[c.id] and not c:is_stopped() then
+        stopping[c.id] = true
+        c:stop()
+      end
     end
+    assert(expected_clients and vim.deep_equal(stopping, expected_clients),
+      "expected clients " .. vim.inspect(expected_clients) .. " at shutdown, got " .. vim.inspect(stopping))
+    local ids = vim.tbl_keys(expected_clients)
     wait_for("server exit", function()
       for _, id in ipairs(ids) do
         if not O.exits[id] then return false end
