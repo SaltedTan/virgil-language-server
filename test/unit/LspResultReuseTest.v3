@@ -68,25 +68,30 @@ def write(t: Tester, s: PartialScheduler, name: string, text: string) {
 	System.fileWriteK(fd, text, 0, text.length);
 	System.fileClose(fd);
 }
+def lastPublication(messages: Vector<HashMap<string, JsonValue>>, uri: string) -> HashMap<string, JsonValue> {
+	for (i = messages.length - 1; i >= 0; i--) {
+		var m = messages[i];
+		if (!JsonValue.String.?(m["method"]) || !Strings.equal("textDocument/publishDiagnostics", JsonValue.String.!(m["method"]).v)) continue;
+		var params = JsonValue.JObject.!(m["params"]).v;
+		if (Strings.equal(uri, JsonValue.String.!(params["uri"]).v)) return params;
+	}
+	return null;
+}
 // The number of diagnostics last published for {uri}, or -1.
 def errors(messages: Vector<HashMap<string, JsonValue>>, uri: string) -> int {
-	for (i = messages.length - 1; i >= 0; i--) {
-		if (!JsonValue.JObject.?(messages[i]["params"])) continue;
-		var params = JsonValue.JObject.!(messages[i]["params"]).v;
-		if (!params.has("diagnostics") || !Strings.equal(uri, JsonValue.String.!(params["uri"]).v)) continue;
-		return JsonValue.JArray.!(params["diagnostics"]).v.length;
-	}
-	return -1;
+	var params = lastPublication(messages, uri);
+	return if(params != null, JsonValue.JArray.!(params["diagnostics"]).v.length, -1);
 }
-// The document version of the last diagnostics published for {name}, or -1.
-def publishedVersion(s: PartialScheduler, name: string) -> int {
-	for (i = s.messages.length - 1; i >= 0; i--) {
-		if (!JsonValue.JObject.?(s.messages[i]["params"])) continue;
-		var params = JsonValue.JObject.!(s.messages[i]["params"]).v;
-		if (!params.has("uri") || !Strings.equal(s.uri(name), JsonValue.String.!(params["uri"]).v)) continue;
-		return if(params.has("version"), JsonValue.Int.!(params["version"]).v, -1);
-	}
-	return -1;
+def expectErrorA(t: Tester, s: PartialScheduler, version: int) {
+	var params = lastPublication(s.messages, s.uri("A.v3"));
+	if (params == null) return t.fail("no diagnostics published for A.v3");
+	t.assert(params["version"] == JsonValue.Int(version), "the publication carries the new version");
+	var list = JsonValue.JArray.!(params["diagnostics"]).v;
+	t.asserti(1, list.length);
+	if (list.length != 1) return;
+	var error = JsonValue.JObject.!(list[0]).v;
+	t.assert_string("UnresolvedIdentifier", JsonValue.String.!(error["code"]).v);
+	t.assert_string("identifier \"missing\" cannot be found", JsonValue.String.!(error["message"]).v);
 }
 
 // A save, and a change that leaves the text, analyze nothing; the snapshot is
@@ -100,7 +105,7 @@ def test_same_bytes(t: Tester) {
 	t.assertz(false, current(s));
 	t.asserti(0, run(s));
 	t.assertz(true, current(s));
-	t.asserti(2, publishedVersion(s, "A.v3"));
+	expectErrorA(t, s, 2);
 	var edited = Strings.format1("%s\n", ERROR_A);
 	s.change(t, "A.v3", 3, edited);
 	t.asserti(1, run(s));
@@ -111,7 +116,7 @@ def test_same_bytes(t: Tester) {
 	s.change(t, "A.v3", 6, ERROR_A);
 	t.asserti(0, run(s));
 	t.assertz(true, current(s));
-	t.asserti(6, publishedVersion(s, "A.v3"));
+	expectErrorA(t, s, 6);
 	s.close();
 }
 
@@ -198,7 +203,7 @@ def test_undo_after_failure(t: Tester) {
 	s.change(t, "A.v3", 3, ERROR_A);
 	t.asserti(0, run(s));
 	t.assert(s.context().snapshot == snapshot && current(s), "the result stands");
-	t.asserti(3, publishedVersion(s, "A.v3"));
+	expectErrorA(t, s, 3);
 	s.projects.snapshotBudget = budget;
 	s.change(t, "A.v3", 4, Strings.format1("%s\n", ERROR_A));
 	t.asserti(1, run(s));
