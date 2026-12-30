@@ -464,11 +464,15 @@ def test_running_analysis_answers_its_requests(t: Tester) {
 	}
 	t.asserti(0, s.replies.length);
 	// Poll until the running analysis ends.
-	var fds = Array<int>.new(4), generation = s.context().snapshot.generation;
-	while (s.context().snapshot.generation == generation) {
+	var fds = Array<int>.new(4), ctx = s.context(), before = ctx.snapshot;
+	while (s.server.analyzing() && ctx.snapshot == before) {
 		var count = s.supervisor.pollFds(fds, 0);
 		HostOs.poll(fds, count, s.server.pollTimeout());
 		s.server.onPoll();
+	}
+	if (before == null || ctx.snapshot == null || ctx.snapshot.generation == before.generation) {
+		s.server.close();
+		return t.fail("the running analysis ended without a new snapshot");
 	}
 	// Its result is stale, since Decl.v3 changed after it started.
 	t.asserti(1, s.replies.length);

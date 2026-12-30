@@ -2949,7 +2949,11 @@ def test_partial_idle_evicted(t: Tester) {
 	t.assertz(false, semantic.busy());
 	var listener = s.listener();
 	t.assert(semantic.whenAnalyzed(ctx, listener, false) == listener, "a demand analysis is scheduled");
-	while (!listener.fired) s.poll();
+	while (!listener.fired && semantic.busy()) s.poll();
+	if (!listener.fired || ctx.snapshot == null) {
+		s.close();
+		return t.fail("expected a listener notification and a new snapshot after demand analysis");
+	}
 	t.asserti(before + 1, ctx.snapshot.generation);
 	t.assert(!ctx.snapshot.complete && LspAnalysisCapture.current(s.store, ctx, ctx.snapshot), "the demand analysis rebuilt a current partial snapshot");
 	t.assertz(true, s.supervisor.busy());
