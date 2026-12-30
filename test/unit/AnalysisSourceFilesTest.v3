@@ -17,9 +17,18 @@ def test_bounded_reads(t: Tester) {
 	t.assert(AnalysisSourceFiles.load(path, 0) == null, "zero budget");
 	t.assert(AnalysisSourceFiles.load(path, -1) == null, "negative budget");
 	t.assert(AnalysisSourceFiles.load("/nonexistent/source.v3", 10) == null, "missing file");
-	// Each rejected read must close its descriptor.
+	// A successful read alone would miss a leak below the descriptor limit.
+	var before = nextDescriptor(path);
+	if (before < 0) return t.fail("cannot open the fixture to check descriptor reuse");
 	for (i < 100) t.assert(AnalysisSourceFiles.load(path, 0) == null, "rejected repeatedly");
+	t.asserti(before, nextDescriptor(path));
 	t.assert_string(text, AnalysisSourceFiles.load(path, text.length));
+}
+
+def nextDescriptor(path: string) -> int {
+	var fd = HostOs.openRead(path);
+	if (fd >= 0) HostOs.close(fd);
+	return fd;
 }
 
 class BoundedReaderFake {
