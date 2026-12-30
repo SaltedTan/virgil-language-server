@@ -1355,6 +1355,38 @@ class StandIn(unittest.TestCase):
                         self.assertTrue(text.startswith(prefix))
                 self.assertEqual(sm.bounded(value), value)
 
+    def test_nested_worker_traces_fit_failure_and_replay_reserves(self):
+        limits = sm.resolve_limits({"requests": 15})
+        requests = [dict(single_case("")["steps"][0]["requests"][0], id=n) for n in range(2, 9)]
+        record = single_case("component Mutant {}\n", requests, limits=limits)
+        result, transcript, _ = self.run_fake("restoration-failure", record=record)
+        self.assertEqual(len(record["restore_followups"]), 2)
+        self.assertEqual(sm.request_count(record), limits["requests"])
+        trace = ("Exception in thread \"main\" java.lang.StackOverflowError\n" +
+                 "\tat example.Parser.parseExpression(Parser.java:42)\n" * 128) * 25
+        trace += "virgil-lsp: warning: analysis worker 7 crashed during an analysis; it ended with exit status 1\n"
+        deaths = sm.worker_deaths(trace.encode(), [(None, [])], jvm=True)
+        result.update(outcome="worker-failure", error="unclassified worker death", worker_deaths=deaths)
+        reserve = sm.failure_reserve(record)
+        budget = reserve + sm.RUN_BYTES
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = sm.Artifacts(Path(directory), budget, reserve)
+            saved = sm.save_case(artifacts, record, result, transcript, range(len(transcript)), trace)
+            sm.write_run(artifacts, {"replay": str(saved), "result": result})
+            self.assertEqual(json.loads(saved.read_text()), record)
+            path = saved.with_name("result.json")
+            run = Path(directory) / "run.json"
+            for summary in (json.loads(path.read_text()), json.loads(run.read_text())["result"]):
+                self.assertEqual(summary["outcome"], "worker-failure")
+                self.assertEqual(summary["error"], result["error"])
+                death, = summary["worker_deaths"]
+                self.assertEqual(death["pid"], 7)
+                self.assertEqual(len(death["exceptions"]) + death.get("exceptions_omitted", 0), 25)
+                self.assertEqual(death["exceptions"][0]["exception"], "java.lang.StackOverflowError")
+            self.assertLessEqual(path.stat().st_size, sm.RESULT_BYTES)
+            self.assertLessEqual(run.stat().st_size, sm.RUN_BYTES)
+            self.assertLessEqual(tree_size(Path(directory)), budget)
+
     def test_large_duplicate_reply_keeps_failure_summaries(self):
         with tempfile.TemporaryDirectory() as directory:
             exe = fake_server(directory, "large-duplicate")

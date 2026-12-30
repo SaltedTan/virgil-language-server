@@ -538,8 +538,10 @@ didn't fit, that one stays and `result.json` has `"record_saved": false`. A cut 
 `{"truncated": true, ...}` line, a cut log with a `[truncated: ...]` line, and
 the case's `result.json` has `"evidence_complete": false`: that evidence is
 partial, and replay's evidence is subject to the saved artifact budget too.
-Lists in `run.json` and `result.json` keep their first 32 entries and count
-the rest.
+Lists in `run.json` and `result.json` keep up to the first 32 entries and count
+the rest under `<key>_omitted`. If the encoded summary exceeds 64 KiB, the
+runner halves this limit across all lists, including nested Java traces,
+until the summary fits.
 Diagnostic strings in those summaries, including replay's nested result,
 are limited to 2,048 UTF-8 bytes on a character boundary, including an
 explicit ` ... [truncated, N bytes total]` marker when cut. Full replies

@@ -1504,14 +1504,14 @@ def barrier(s, root_uri, k):
 # ---------------------------------------------------------------------------
 # Artifacts: a bounded budget, with markers wherever anything is cut.
 
-# A failing case's result, and run.json, are bounded; see bounded().
+# A failing case's result, and run.json, are bounded by summary_bytes().
 RESULT_BYTES = 64 * KIB
 RUN_BYTES = 64 * KIB
 LIST_ITEMS = 32
 DIAGNOSTIC_BYTES = 2048
 
 
-def bounded(value):
+def bounded(value, items=LIST_ITEMS):
     """Bound summary strings and lists, marking truncated strings and counting
     omitted list entries under "<key>_omitted" in their containing objects."""
     if isinstance(value, str):
@@ -1521,16 +1521,27 @@ def bounded(value):
         marker = " ... [truncated, %d bytes total]" % len(data)
         return data[:DIAGNOSTIC_BYTES - len(marker)].decode("utf-8", errors="ignore") + marker
     if isinstance(value, list):
-        return [bounded(item) for item in value[:LIST_ITEMS]]
+        return [bounded(item, items) for item in value[:items]]
     if not isinstance(value, dict):
         return value
     out = {}
     for key, item in value.items():
-        if isinstance(item, list) and len(item) > LIST_ITEMS:
-            out[key], out[key + "_omitted"] = bounded(item), len(item) - LIST_ITEMS
-        else:
-            out[key] = bounded(item)
+        out[key] = bounded(item, items)
+        if isinstance(item, list) and len(item) > items:
+            out[key + "_omitted"] = len(item) - items
     return out
+
+
+def summary_bytes(value, limit):
+    """Charge the whole JSON envelope, including nested JVM traces and omission counts."""
+    items = LIST_ITEMS
+    while True:
+        data = dump(bounded(value, items))
+        if len(data) <= limit:
+            return data
+        if not items:
+            raise ValueError("summary exceeds its reserve even without list entries")
+        items //= 2
 
 
 def failure_reserve(record):
@@ -1621,24 +1632,18 @@ def save_case(artifacts, record, result, transcript, stamps, log):
     """Save a case's evidence; a failing case's record and result always fit."""
     tier = "passing" if result["outcome"] in PASSING else "failure"
     base = "cases/%s/" % record["id"]
-    result = bounded(result)
     saved = artifacts.whole(base + "case.json", dump(record), tier)
     complete = artifacts.transcript(base + "transcript.jsonl", transcript, stamps, tier, RESULT_BYTES)
     complete = artifacts.cut(base + "stderr.txt", log.encode(), tier, RESULT_BYTES) and complete
-    result.update(evidence_complete=complete, record_saved=saved)
-    artifacts.whole(base + "result.json", dump(result), tier)
+    summary = dict(result, evidence_complete=complete, record_saved=saved)
+    artifacts.whole(base + "result.json", summary_bytes(summary, RESULT_BYTES), tier)
     return artifacts.directory / base / "case.json"
 
 
 def write_run(artifacts, run):
-    run = bounded(dict(run, artifact_bytes_used=artifacts.used, artifacts_truncated=artifacts.truncated,
-                       artifacts_omitted=artifacts.omitted))
-    data = dump(run)
-    if len(data) > RUN_BYTES:
-        run = {k: v for k, v in run.items() if not isinstance(v, list)}
-        run["lists_omitted"] = "run.json would exceed %d bytes" % RUN_BYTES
-        data = dump(run)
-    artifacts.whole("run.json", data, "final")
+    summary = dict(run, artifact_bytes_used=artifacts.used, artifacts_truncated=artifacts.truncated,
+                   artifacts_omitted=artifacts.omitted)
+    artifacts.whole("run.json", summary_bytes(summary, RUN_BYTES), "final")
 
 
 def build_info(exe):
@@ -1717,7 +1722,7 @@ def replay(args, exe, validator):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     case_path = save_case(artifacts, record, result, transcript, stamps, log)
-    write_run(artifacts, {"replay": str(args.replay), **build_info(exe), "result": bounded(result)})
+    write_run(artifacts, {"replay": str(args.replay), **build_info(exe), "result": result})
     if result["outcome"] not in PASSING:
         report_failure(exe, record, result, case_path)
         return 1
