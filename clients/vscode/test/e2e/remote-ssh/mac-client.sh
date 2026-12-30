@@ -51,7 +51,10 @@ node "$here/host.cjs" --listen "$listen" --host-name "$host_name" --allow-from "
 host_pid=$!
 exec 7> "$hold"
 rm -f "$hold"
-mac_pidfile="$study/results/$stamp.pid"
+# A timestamp alone can point two drivers at the same key, results and client PID.
+stamp="$stamp-${bundle##*/}"
+mac_pidfile="$study/bundles/$stamp/client.pid"
+ssh_pid=
 stop_host() {
   local host_wait_status
   exec 7>&-
@@ -65,6 +68,7 @@ interrupted=
 # shellcheck disable=SC2329 # Invoked by the traps below.
 on_signal() {
   interrupted=$1
+  [ -n "${ssh_pid:-}" ] || return 0
   # Stop run.cjs on the Mac by the PID that it recorded, which runs its own
   # teardown, then the host.
   ssh -o BatchMode=yes "$mac" "pid=\$(cat '$mac_pidfile' 2>/dev/null) && kill -TERM \"\$pid\"" || true
@@ -99,7 +103,7 @@ evidence_failure() {
 }
 mac_bundle="$study/bundles/$stamp"
 if [ -z "$interrupted" ]; then
-  if ! ssh -o BatchMode=yes "$mac" "mkdir -p '$mac_bundle' && chmod 700 '$mac_bundle'"; then
+  if ! ssh -o BatchMode=yes "$mac" "mkdir -p '$study/results' '$study/bundles' && mkdir -m 700 '$study/results/$stamp' && mkdir -m 700 '$mac_bundle'"; then
     evidence_failure 'could not prepare the Mac bundle'
   elif [ -z "$interrupted" ]; then
     scp -q "$bundle/target.json" "$bundle/client" "$mac:$mac_bundle/" || evidence_failure 'could not copy the target bundle to the Mac'
@@ -125,6 +129,7 @@ if [ "$status" -eq 0 ] && [ -z "$interrupted" ]; then
     status=$?
     kill -0 "$ssh_pid" 2>/dev/null || break
   done
+  ssh_pid=
   wait "$tail_pid"
   if [ "$status" -eq 255 ]; then
     echo "INFRA: SSH to $mac failed"
