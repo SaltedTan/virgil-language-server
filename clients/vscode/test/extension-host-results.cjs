@@ -573,6 +573,34 @@ test('a failed scenario fails the launch, and the checks that did not run are sk
   assert.equal(stream.at(-1).status, 'fail');
 });
 
+test('download failures report whether the process group was cleaned up', (t) => {
+  const root = scratch(t);
+  const server = fakeServer(root);
+  const file = path.join(root, 'results.jsonl');
+  const preload = path.join(root, 'preload.cjs');
+  fs.writeFileSync(preload, `
+const fs = require('node:fs');
+const exists = fs.existsSync;
+fs.existsSync = (file) => !String(file).endsWith('/is-complete') && exists(file);
+require(${JSON.stringify(require.resolve('./e2e/processes.cjs'))}).startGroup = (cmd, args, { onExit }) => {
+  require('node:assert').equal(require('node:path').basename(args[0]), 'download.cjs');
+  queueMicrotask(() => onExit({ code: 1 }));
+  return { pid: 50, stdout: null, stderr: null, look: () => ({ empty: true }), release: async () => process.env.GONE === 'yes' };
+};
+`);
+  for (const gone of ['no', 'yes']) {
+    const result = spawnSync(process.execPath, ['-r', preload, path.join(__dirname, 'e2e/run.cjs'), '--results', file, server],
+      { env: { ...process.env, GONE: gone }, encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /could not download VS Code/);
+    const end = events(file).at(-1);
+    assert.equal(end.status, 'unavailable');
+    assert.equal(end.cleanup, gone === 'yes' ? 'verified' : 'failed');
+    assert.equal(end.issues.some((issue) => issue.includes('SIGKILL')), gone === 'no');
+    if (python) assert.equal(validate(file).status, 1);
+  }
+});
+
 test('a failed preflight leaves the run unavailable, with every other check skipped', { skip: !python && 'needs Python 3.9+' }, (t) => {
   const root = scratch(t);
   const file = path.join(root, 'stream.jsonl');
