@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
 const { reporter } = require('./observations.cjs');
-const { fromShutdown } = require('./shutdown.cjs');
+const { fromShutdown, runs } = require('./shutdown.cjs');
 
 // Each check begins with checks.begin(id) and ends with checks.passed(), and a
 // failure belongs to the check that began last (see observations.cjs).
@@ -1463,22 +1463,6 @@ function groupProcesses() {
     const [, pid, ppid, pgid, args] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
     return Number(pgid) === group ? [{ pid: Number(pid), ppid: Number(ppid), args }] : [];
   });
-}
-
-// Whether a process runs executable: its arguments start with that path. The
-// JVM build's launcher replaces itself with its bundled runtime's java, so
-// that process's arguments start with the java beside the launcher's
-// physical path instead, and name the launcher in -Dvirgil.lsp.executable.
-function runs(entry, executable) {
-  if (entry.args === executable || entry.args.startsWith(`${executable} `)) return true;
-  let real;
-  try {
-    real = fs.realpathSync(executable);
-  } catch {
-    return false;
-  }
-  return entry.args.startsWith(`${path.join(path.dirname(real), 'runtime', 'bin', 'java')} `)
-    && entry.args.includes(` -Dvirgil.lsp.executable=${real} `);
 }
 
 // Kills the server with PID pid, after checking that it is the one that
