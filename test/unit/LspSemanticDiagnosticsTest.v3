@@ -1115,6 +1115,22 @@ def test_unchanged_demand_sends_no_refresh(t: Tester) {
 	t.asserti(0, s.hintRefreshes);
 	s.server.close();
 }
+// The type reference in Use.v3's "var shape: Shape;" is at (3, 12).
+def shapeToken(result: JsonValue) -> int {
+	if (!JsonValue.JObject.?(result)) return -1;
+	var data = field(result, "data");
+	if (!JsonValue.JArray.?(data)) return -1;
+	var values = JsonValue.JArray.!(data).v;
+	if (values.length % 5 != 0) return -1;
+	var line = 0, column = 0;
+	for (i = 0; i < values.length; i += 5) {
+		var delta = JsonValue.Int.!(values[i]).v;
+		line += delta;
+		column = if(delta == 0, column) + JsonValue.Int.!(values[i + 1]).v;
+		if (line == 3 && column == 12 && values[i + 2] == JsonValue.Int(5)) return JsonValue.Int.!(values[i + 3]).v;
+	}
+	return -1;
+}
 // The case of the review of #330: the client project's analysis after an edit
 // fails, and the server's analysis then evicts the client's stale snapshot.
 // Since #373 that edit's analysis may free the client's own stale snapshot,
@@ -1130,8 +1146,8 @@ def test_demand_refreshes_changed_documents(t: Tester) {
 	s.settle();
 	var client = s.context(program), server = s.context(names[0]);
 	t.assert(s.supervisor.snapshot == server.snapshot, "the server's snapshot is the latest");
-	var tokens = rendered(s.result(s.tokens(use))), hints = rendered(s.result(s.hints(use)));
-	t.assert(tokenData(s.result(s.tokens(use))) > 0, "Use.v3 has tokens");
+	t.asserti(LspSemanticLegend.CLASS, shapeToken(s.result(s.tokens(use))));
+	var hints = rendered(s.result(s.hints(use)));
 	t.assert(contains(hints, "\"label\":\"width:\""), "Use.v3 labels area's argument");
 	var budget = AnalysisWire.MAX_RESULT_ALLOCATION
 		+ int.view(server.snapshot.retainedBytes + client.snapshot.retainedBytes) - 1;
@@ -1155,7 +1171,7 @@ def test_demand_refreshes_changed_documents(t: Tester) {
 	t.assert(hovered(s.result(hover)), "the hover is answered from the demand analysis");
 	t.asserti(1, s.tokenRefreshes);
 	t.asserti(1, s.hintRefreshes);
-	t.assert(!Strings.equal(tokens, rendered(s.result(s.tokens(use)))), "Use.v3's tokens changed");
+	t.asserti(LspSemanticLegend.ENUM, shapeToken(s.result(s.tokens(use))));
 	t.assert(contains(rendered(s.result(s.hints(use))), "\"label\":\"size:\""), "Use.v3's hint changed");
 	// Each round also hovers Use.v3 where it has no Greeting, so only the
 	// work counts.
