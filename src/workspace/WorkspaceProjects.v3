@@ -123,7 +123,7 @@ class DocumentProjects(configPath: string, contexts: Array<ProjectContext>, acti
 
 class WorkspaceProjects(store: DocumentStore) {
 	def parseableText = ParseableTextCache.new();
-	def FILE = ".virgil-lsp.json";
+	def FILE = ProjectFiles.CONFIG_FILE;
 	def MAX_CONFIGS = 128;
 	def MAX_PROJECTS = 128;
 	def MAX_RETAINED_BYTES = 4 * 1024 * 1024;

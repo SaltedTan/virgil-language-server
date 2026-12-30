@@ -29,7 +29,7 @@ Each release supports exactly one Virgil revision, the one in this table. To fin
 
 ## Support policy
 
-[ADR-0014](decisions/0014-compatibility-and-support-policy.md) records this policy and why. The [project file's stability contract](configuration.md#stability-and-evolution) covers `.virgil-lsp.json` itself, and this section doesn't change it.
+[ADR-0014](decisions/0014-compatibility-and-support-policy.md) records this policy and why. [ADR-0027](decisions/0027-init.md) adds `init` to the public command line. The [project file's stability contract](configuration.md#stability-and-evolution) covers `.virgil-lsp.json` itself, and this section doesn't change it.
 
 ### What a release supports
 
@@ -55,7 +55,7 @@ Routine fixes go into the next release of the current minor line only. There are
 - a new pinned Virgil revision, with the old and the new one;
 - a language option that a new pin removes or changes, by name ([Language options follow the compiler pin](configuration.md#language-options-follow-the-compiler-pin));
 - a higher minimum editor version, which may come in a minor release;
-- a change to the public command line (`--stdio`, its `--max-message-bytes` option, `--version`, and `--help`), the documented initialization options, the client settings, or the advertised capabilities.
+- a change to the public command line (`--stdio`, its `--max-message-bytes` option, [`init`](configuration.md#start-with-one-program), `--version`, and `--help`), the documented initialization options, the client settings, or the advertised capabilities.
 
 The project already adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as `CHANGELOG.md` says, and that needs a declared public API. ADR-0014 declares it: the server's public command line above and its documented initialization options, and the extension's client settings; the project file has its own [contract](configuration.md#stability-and-evolution). So, from 1.0, an intentional incompatible change to the command line or the initialization options needs a new server major version, and one to a client setting a new major version of the extension. Before 1.0, a prerelease may make one, and its notes say so. A change to the advertised capabilities is announced in `CHANGELOG.md`, but isn't part of the declared API.
 

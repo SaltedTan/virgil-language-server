@@ -22,18 +22,20 @@ This is an unofficial community project, independent of the Virgil maintainers.
 
 Open the folder containing your program. Syntax checks work as soon as you open a `.v3` file. **Hover, type checking and navigation need a `.virgil-lsp.json` that includes the file.**
 
-If the `.v3` files in that folder form one program, save this as `.virgil-lsp.json` beside them.
+If you're using a standalone server built from `main`, run `virgil-lsp init` in that folder. It creates the file below and leaves any existing file alone.
+
+**Using release 1.2.0 or just the VS Code extension?** Save this as `.virgil-lsp.json` yourself.
 
 ```json
 {
   "version": 1,
   "projects": [
-    { "name": "app", "sources": ["*.v3"] }
+    { "name": "app", "sources": ["*.v3", "src/**/*.v3"] }
   ]
 }
 ```
 
-For files under `src/`, use `"sources": ["src/**/*.v3"]`. Paths are relative to the folder containing the project file. If you build several programs, [give each its own entry](docs/configuration.md#example).
+This treats the `.v3` files beside the project file and under `src/` as one program. [Edit `sources`](docs/configuration.md#start-with-one-program) to match your build. If you build several programs, [give each its own entry](docs/configuration.md#example).
 
 Open a saved source file and hover over a call to one of your functions. In Neovim or LazyVim, put the cursor on its name and press `K`. You should see the function signature. If the signature is missing, [check which files the project selects](docs/troubleshooting.md#no-diagnostics-or-navigation-in-a-file).
 

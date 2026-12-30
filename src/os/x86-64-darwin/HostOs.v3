@@ -10,6 +10,7 @@
 // returns negated. See docs/decisions/0004-analysis-worker-process.md.
 component HostOs {
 	def EINTR = -4;
+	def EEXIST = -17;
 	def ELOOP = -62;
 	def EAGAIN = -35;
 	def SIGKILL = 9;
@@ -44,6 +45,7 @@ component HostOs {
 	private def SYS_getdirentries64 = 0x2000158;
 	private def SYS_openat = 0x20001CF;
 	private def SYS_getentropy = 0x20001F4;
+	private def SYS_link = 0x2000009;
 	private def SYS_unlink = 0x200000A;
 	private def SYS_fchown = 0x200007B;
 	private def SYS_fchmod = 0x200007C;
@@ -326,6 +328,13 @@ component HostOs {
 	// Sets the permission bits, including set-ID and sticky bits, of the file open as {fd}.
 	def setMode(fd: int, mode: int) -> int {
 		return sys(SYS_fchmod, (fd, mode & 0xFFF));
+	}
+	def createText(path: string, text: string) -> int {
+		return FileReplacement.new(path).createNew(text);
+	}
+	def link(from: string, to: string) -> int {
+		var a = Arrays.concat(from, "\x00"), b = Arrays.concat(to, "\x00");
+		return sys(SYS_link, (Pointer.atContents(a), Pointer.atContents(b)));
 	}
 	def rename(from: string, to: string) -> int {
 		var a = Arrays.concat(from, "\x00"), b = Arrays.concat(to, "\x00");

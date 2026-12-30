@@ -34,6 +34,8 @@ In an editor session, the server keeps its state in memory and writes only to:
 - its standard error, its log, which the editor collects (see [Logs](#logs));
 - the pipes to its worker.
 
+Running `virgil-lsp init` yourself creates a [starter project file](docs/configuration.md#start-with-one-program) in the current directory. It writes a temporary file there and links it to `.virgil-lsp.json` only if that name is free. It reads no source files.
+
 On native builds, `virgil-lsp format --write` uses temporary files beside the named inputs to replace files whose formatting changes. See the [command reference](docs/development.md#running) for replacement and cleanup behavior.
 
 ## Which processes start

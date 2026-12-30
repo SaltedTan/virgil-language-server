@@ -30,5 +30,6 @@ Short records of durable technical decisions. Each one states the context, the d
 | [0024](0024-heap-policy.md) | Collect early and return free heap pages | Accepted; amends [0004](0004-analysis-worker-process.md) |
 | [0025](0025-receiver-occurrences.md) | Distinguish receiver uses from references to a class name | Proposed |
 | [0026](0026-release-merge-texts.md) | Release cached merge texts to admit a replacement analysis | Proposed |
+| [0027](0027-init.md) | Create a starter project with `virgil-lsp init` | Proposed |
 
 To add one, copy [0000-template.md](0000-template.md) to the next number and open a pull request.

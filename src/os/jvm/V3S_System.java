@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -70,6 +71,8 @@ import java.util.regex.Pattern;
  * <li>{@code null}: a descriptor that reads as empty, as /dev/null.
  * <li>{@code openRead path}: a regular file opened for reading, following
  *     symlinks; EISDIR for a directory, EINVAL for other kinds of file.
+ * <li>{@code createText path text}: write UTF-8 text and publish it as a new
+ *     file, failing with EEXIST if any entry already has that name.
  * <li>{@code openDirectory path}: a directory, following symlinks. The macOS
  *     path fallback can return ESTALE (116) when an identity check finds a
  *     replaced directory.
@@ -141,7 +144,7 @@ public class V3S_System {
 
     // Linux errno values, which the bridge reports on every host.
     static final int ENOENT = 2, ESRCH = 3, EIO = 5, EBADF = 9, ECHILD = 10, EAGAIN = 11,
-        EACCES = 13, ENOTDIR = 20, EISDIR = 21, EINVAL = 22, ENFILE = 23, EMFILE = 24,
+        EACCES = 13, EEXIST = 17, ENOTDIR = 20, EISDIR = 21, EINVAL = 22, ENFILE = 23, EMFILE = 24,
         ENOSPC = 28, EROFS = 30, EPIPE = 32, ENAMETOOLONG = 36, ENOSYS = 38, ELOOP = 40,
         ENOTSUP = 95, ESTALE = 116;
     // Bits of poll's events and revents.
@@ -615,6 +618,7 @@ public class V3S_System {
     static int errno(Exception e) {
         if (e instanceof UnsupportedOperationException) return ENOTSUP;
         if (e instanceof NoSuchFileException) return ENOENT;
+        if (e instanceof FileAlreadyExistsException) return EEXIST;
         if (e instanceof AccessDeniedException) return EACCES;
         if (e instanceof NotDirectoryException) return ENOTDIR;
         if (e instanceof FileSystemLoopException) return ELOOP;
@@ -659,7 +663,7 @@ public class V3S_System {
             case 10: return ECHILD;
             case 12: return 12;
             case 13: return EACCES;
-            case 17: return 17;
+            case 17: return EEXIST;
             case 20: return ENOTDIR;
             case 21: return EISDIR;
             case 22: return EINVAL;
@@ -674,6 +678,35 @@ public class V3S_System {
             case 66: return 39;
             default: return EIO;
         }
+    }
+
+    // Like native init, write through the channel that created the temporary
+    // file and link it into place only after the entire text is on disk.
+    static int createText(Path path, String text) throws IOException {
+        Path tmp = path.resolveSibling(".virgil-lsp-" + UUID.randomUUID() + ".tmp");
+        Set<StandardOpenOption> options = EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        try (FileChannel out = FileChannel.open(tmp, options,
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))) {
+            Object key = regularFileKey(tmp);
+            if (key == null) return -ENOTSUP;
+            try {
+                ByteBuffer bytes = StandardCharsets.UTF_8.encode(text);
+                while (bytes.hasRemaining()) {
+                    if (out.write(bytes) == 0) return -EIO;
+                }
+                out.force(true);
+                if (!key.equals(regularFileKey(tmp))) return -ESTALE;
+                Files.createLink(path, tmp);
+                return 0;
+            } finally {
+                if (key.equals(regularFileKey(tmp))) Files.delete(tmp);
+            }
+        }
+    }
+
+    static Object regularFileKey(Path path) throws IOException {
+        BasicFileAttributes a = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        return a.isRegularFile() ? a.fileKey() : null;
     }
 
     // The file type bits and size of {path}, or a negated errno and -1.
@@ -1243,6 +1276,7 @@ public class V3S_System {
                     case "pipe": count(a, 0); return pipe();
                     case "null": count(a, 0); return add(new Null());
                     case "openRead": count(a, 1); return openRead(path(a[1]));
+                    case "createText": count(a, 2); return createText(path(a[1]), a[2]);
                     case "openDirectory": count(a, 1); return openDirectoryPath(path(a[1]));
                     case "openAt": {
                         count(a, 3);
