@@ -3,10 +3,10 @@
 -- Load the documented configuration verbatim, adding only a lifecycle observer
 -- before Neovim opens the fixture and starts its client.
 dofile(vim.env.VIRGIL_NVIM_CONFIG)
-local exited
+local exits = {}
 vim.lsp.config("virgil_lsp", {
-  on_exit = function(code, signal)
-    exited = { code = code, signal = signal }
+  on_exit = function(code, signal, client_id)
+    exits[client_id] = { code = code, signal = signal }
   end,
 })
 local bufnr
@@ -949,7 +949,8 @@ local function check()
   -- Graceful stop sends shutdown and exit; do not force-kill the success path.
   begin("nvim.shutdown.clean")
   client:stop()
-  wait_for("server exit", function() return exited ~= nil end)
+  wait_for("project server exit", function() return exits[client.id] ~= nil end)
+  local exited = exits[client.id]
   assert(exited.code == 0 and exited.signal == 0,
     "server did not exit cleanly: " .. vim.inspect(exited))
   wait_for("client removal", function() return vim.lsp.get_client_by_id(client.id) == nil end)
