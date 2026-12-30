@@ -951,6 +951,10 @@ class EvictionSession {
 		var r = reply(id);
 		return if(r != null && r.has("result"), r["result"], JsonValue.Null);
 	}
+	def nullResult(id: int) -> bool {
+		var r = reply(id);
+		return r != null && !r.has("error") && r.has("result") && r["result"] == JsonValue.Null;
+	}
 	def errorCode(id: int) -> int {
 		var r = reply(id);
 		if (r == null || !r.has("error")) return 0;
@@ -1191,12 +1195,12 @@ def test_failed_demand_not_retried(t: Tester) {
 	s.server.projects.snapshotBudget = 0;
 	var hover = s.hover(name);
 	t.asserti(before + 1, s.analyses());
-	t.assert(s.reply(hover) != null && s.result(hover) == JsonValue.Null, "the failed analysis answers the hover with null");
+	t.assert(s.nullResult(hover), "the failed analysis answers the hover with null");
 	t.assertz(false, ctx.evicted);
 	s.server.projects.snapshotBudget = s.server.projects.MAX_SNAPSHOT_BYTES;
 	var tokens = s.tokens(name), again = s.hover(name);
 	t.asserti(LspErrorCode.CONTENT_MODIFIED, s.errorCode(tokens));
-	t.assert(s.reply(again) != null && s.result(again) == JsonValue.Null, "the next hover is answered at once");
+	t.assert(s.nullResult(again), "the next hover is answered at once");
 	t.assertz(false, s.server.analyzing());
 	s.settle();
 	t.asserti(before + 1, s.analyses());
@@ -1219,7 +1223,7 @@ def test_failed_analysis_no_demand(t: Tester) {
 	t.assert(ctx.snapshot == null && !ctx.evicted, "the project has neither a snapshot nor an eviction");
 	s.server.projects.snapshotBudget = s.server.projects.MAX_SNAPSHOT_BYTES;
 	var hover = s.hover(name), tokens = s.tokens(name);
-	t.assert(s.reply(hover) != null && s.result(hover) == JsonValue.Null, "the hover is answered at once");
+	t.assert(s.nullResult(hover), "the hover is answered at once");
 	t.asserti(LspErrorCode.CONTENT_MODIFIED, s.errorCode(tokens));
 	t.assertz(false, s.server.analyzing());
 	t.asserti(failures, s.analyses());
