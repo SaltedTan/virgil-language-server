@@ -149,15 +149,29 @@ function workspaceRecoveryChecks(results) {
   return passes(results, 'workspace').filter((entry) => WORKSPACE_RECOVERY.has(entry.id));
 }
 
-function passingRun(t, options = {}) {
+// A run whose single-file launch passed.
+function singleFilePassed(t, options = {}) {
   const run = begin(t, options);
   const { results, root } = run;
   launch(results, root, 'single-file', { ...options, observations: passes(results, 'single-file'), server: options.bundled ? run.server : undefined });
   results.launch('single-file');
   // As run.cjs does, once the installation has found a bundled server.
   results.start();
+  return run;
+}
+
+// A run whose single-file and workspace launches passed.
+function workspacePassed(t, options = {}) {
+  const run = singleFilePassed(t, options);
+  const { results, root } = run;
   launch(results, root, 'workspace', { ...options, observations: workspaceMain(results) });
   results.launch('workspace');
+  return run;
+}
+
+function passingRun(t, options = {}) {
+  const run = workspacePassed(t, options);
+  const { results, root } = run;
   launch(results, root, 'workspace-recovery', { ...options, observations: workspaceRecoveryChecks(results) });
   results.launch('workspace-recovery');
   launch(results, root, 'recovery-close', { ...options });
@@ -263,11 +277,8 @@ test('a passing VSIX run with a bundled server plans the vsix checks, and valida
 });
 
 test('combined workspace launcher checks exclude inter-launch time from durations and report both launches', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t, { vsix: true });
+  const { root, file, results } = singleFilePassed(t, { vsix: true });
   const base = Date.now() - 200000;
-  launch(results, root, 'single-file', { vsix: true, observations: passes(results, 'single-file') });
-  results.launch('single-file');
-  results.start();
   launch(results, root, 'workspace', {
     vsix: true,
     observations: workspaceMain(results),
@@ -307,9 +318,7 @@ test('combined workspace launcher checks exclude inter-launch time from duration
 });
 
 test('a workspace launch that fails reports its launcher checks and skips the recovery launch', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
+  const { root, file, results } = singleFilePassed(t);
   launch(results, root, 'workspace', { exit: false, observations: workspaceMain(results) });
   results.launch('workspace');
   // run.cjs starts workspace-recovery only when the workspace launch passed.
@@ -327,11 +336,7 @@ test('a workspace launch that fails reports its launcher checks and skips the re
 });
 
 test('a failed recovery scenario fails its check in the workspace profile', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
-  launch(results, root, 'workspace', { observations: workspaceMain(results) });
-  results.launch('workspace');
+  const { root, file, results } = workspacePassed(t);
   const recovery = workspaceRecoveryChecks(results);
   const failed = recovery.findIndex((entry) => entry.id === 'vscode.recovery.restart');
   launch(results, root, 'workspace-recovery', {
@@ -352,11 +357,7 @@ test('a failed recovery scenario fails its check in the workspace profile', { sk
 });
 
 test('a workspace-recovery launch that exits with an error fails the combined launch check', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
-  launch(results, root, 'workspace', { observations: workspaceMain(results) });
-  results.launch('workspace');
+  const { root, file, results } = workspacePassed(t);
   launch(results, root, 'workspace-recovery', { exit: false });
   results.launch('workspace-recovery');
   assert.equal(results.end({ exitCode: 1, cleanup: 'verified' }), 1);
@@ -370,11 +371,8 @@ test('a workspace-recovery launch that exits with an error fails the combined la
 });
 
 test('a workspace-recovery installation that fails uses its own timestamps and fails the combined install check', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t, { vsix: true });
+  const { root, file, results } = singleFilePassed(t, { vsix: true });
   const base = Date.now() - 100000;
-  launch(results, root, 'single-file', { vsix: true, observations: passes(results, 'single-file') });
-  results.launch('single-file');
-  results.start();
   launch(results, root, 'workspace', {
     vsix: true,
     observations: workspaceMain(results),
@@ -400,12 +398,7 @@ test('a workspace-recovery installation that fails uses its own timestamps and f
 
 test('a workspace-recovery exception before installation or launch fails the right check and skips the rest', { skip: !python && 'needs Python 3.9+' }, (t) => {
   // VSIX run: exception before --install-extension runs fails vsix-install.
-  const vsixRun = begin(t, { vsix: true });
-  launch(vsixRun.results, vsixRun.root, 'single-file', { vsix: true, observations: passes(vsixRun.results, 'single-file') });
-  vsixRun.results.launch('single-file');
-  vsixRun.results.start();
-  launch(vsixRun.results, vsixRun.root, 'workspace', { vsix: true, observations: workspaceMain(vsixRun.results) });
-  vsixRun.results.launch('workspace');
+  const vsixRun = workspacePassed(t, { vsix: true });
   vsixRun.results.attempt('workspace-recovery', path.join(vsixRun.root, 'workspace-recovery-1'));
   vsixRun.results.launch('workspace-recovery', new Error('mkdir failed'));
   assert.equal(vsixRun.results.end({ exitCode: 1, cleanup: 'verified' }), 1);
@@ -417,11 +410,7 @@ test('a workspace-recovery exception before installation or launch fails the rig
   assert.equal(checkOf(vsixStream, 'vscode.shutdown.window-close').status, 'skip');
 
   // Source run: exception before VS Code starts fails launch.
-  const srcRun = begin(t);
-  launch(srcRun.results, srcRun.root, 'single-file', { observations: passes(srcRun.results, 'single-file') });
-  srcRun.results.launch('single-file');
-  launch(srcRun.results, srcRun.root, 'workspace', { observations: workspaceMain(srcRun.results) });
-  srcRun.results.launch('workspace');
+  const srcRun = workspacePassed(t);
   srcRun.results.attempt('workspace-recovery', path.join(srcRun.root, 'workspace-recovery-1'));
   srcRun.results.launch('workspace-recovery', new Error('settings write failed'));
   assert.equal(srcRun.results.end({ exitCode: 1, cleanup: 'verified' }), 1);
@@ -433,11 +422,7 @@ test('a workspace-recovery exception before installation or launch fails the rig
 });
 
 test('a server left running after workspace-recovery fails both launch and shutdown with servers-left', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
-  launch(results, root, 'workspace', { observations: workspaceMain(results) });
-  results.launch('workspace');
+  const { root, file, results } = workspacePassed(t);
   launch(results, root, 'workspace-recovery', { observations: workspaceRecoveryChecks(results), serverExitFailed: true });
   results.launch('workspace-recovery');
   assert.equal(results.end({ exitCode: 1, cleanup: 'verified' }), 1);
@@ -450,12 +435,7 @@ test('a server left running after workspace-recovery fails both launch and shutd
 });
 
 test('a VSIX run where only workspace-recovery is retried records the retry on install and launch', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t, { vsix: true });
-  launch(results, root, 'single-file', { vsix: true, observations: passes(results, 'single-file') });
-  results.launch('single-file');
-  results.start();
-  launch(results, root, 'workspace', { vsix: true, observations: workspaceMain(results) });
-  results.launch('workspace');
+  const { root, file, results } = workspacePassed(t, { vsix: true });
   launch(results, root, 'workspace-recovery', { vsix: true, exit: false });
   launch(results, root, 'workspace-recovery', { vsix: true, observations: workspaceRecoveryChecks(results) });
   results.launch('workspace-recovery');
@@ -469,11 +449,7 @@ test('a VSIX run where only workspace-recovery is retried records the retry on i
 });
 
 test('unreadable recovery evidence fails the combined shutdown check', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
-  launch(results, root, 'workspace', { observations: workspaceMain(results) });
-  results.launch('workspace');
+  const { root, file, results } = workspacePassed(t);
   launch(results, root, 'workspace-recovery', {
     observations: workspaceRecoveryChecks(results),
     close: { problem: "could not read the output channel's log after the window closed: EACCES", unreadable: true },
@@ -488,9 +464,7 @@ test('unreadable recovery evidence fails the combined shutdown check', { skip: !
 });
 
 test('the combined workspace launcher checks record which launch was retried', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
+  const { root, file, results } = singleFilePassed(t);
   launch(results, root, 'workspace', { exit: false });
   launch(results, root, 'workspace', { observations: workspaceMain(results) });
   results.launch('workspace');
@@ -507,9 +481,7 @@ test('the combined workspace launcher checks record which launch was retried', {
 });
 
 test('a check that both workspace launches report is an issue that fails the run', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
+  const { root, file, results } = singleFilePassed(t);
   launch(results, root, 'workspace', {
     observations: [...workspaceMain(results), { id: 'vscode.recovery.restart' }],
   });
@@ -525,11 +497,7 @@ test('a check that both workspace launches report is an issue that fails the run
 });
 
 test('a workspace launch that defers its checks never passes without the recovery launch', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
-  launch(results, root, 'workspace', { observations: workspaceMain(results) });
-  results.launch('workspace');
+  const { root, file, results } = workspacePassed(t);
   // run.cjs starts workspace-recovery only after the workspace launch passed,
   // so a run that stops here has no launcher checks for the workspace profile.
   assert.equal(results.end({ exitCode: 0, cleanup: 'verified' }), 1);
@@ -657,9 +625,7 @@ test('malformed or unplanned observations are issues that fail the run', { skip:
 });
 
 test('a planned check that the suite never reported is an issue that fails the run', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = begin(t);
-  launch(results, root, 'single-file', { observations: passes(results, 'single-file') });
-  results.launch('single-file');
+  const { root, file, results } = singleFilePassed(t);
   const workspace = workspaceMain(results).filter((entry) => entry.id !== 'vscode.formatting.save');
   launch(results, root, 'workspace', { observations: workspace });
   results.launch('workspace');
