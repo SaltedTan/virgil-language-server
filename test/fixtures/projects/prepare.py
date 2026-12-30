@@ -106,8 +106,9 @@ def _parse_handshake(frame):
 def _encode_handshake(protocol, version, revision, heap):
     payload = bytearray([1])
     payload += _sleb(protocol)
-    payload += _sleb(len(version)) + version.encode("utf-8")
-    payload += _sleb(len(revision)) + revision.encode("utf-8")
+    for field in (version, revision):
+        encoded = field.encode("utf-8")
+        payload += _sleb(len(encoded)) + encoded
     payload += _sleb(heap)
     return struct.pack("<I", len(payload)) + bytes(payload)
 

@@ -6,6 +6,7 @@ being removed, after passing and failing test runs."""
 from contextlib import contextmanager
 import json
 import os
+import runpy
 import shlex
 import shutil
 import stat
@@ -184,6 +185,22 @@ class FixtureCleanupTest(unittest.TestCase):
                         for directory in restricted:
                             if directory.exists():
                                 directory.chmod(0o700)
+
+    def test_fake_handshake_preserves_multibyte_identity(self):
+        with self.build_directory("project-hello-") as build:
+            self.prepare(build)
+            # HELLO, protocol 19, version "vé", revision "releasé", heap 1.
+            identity = b"\x03v\xc3\xa9\x08releas\xc3\xa9\x01"
+            header = (2 + len(identity)).to_bytes(4, "little") + b"\x01"
+            frame = build / "hello"
+            frame.write_bytes(header + b"\x13" + identity)
+            worker = build / "virgil-lsp-worker"
+            worker.write_text(f"#!/bin/sh\nexec cat {shlex.quote(str(frame))} >&4\n", encoding="utf-8")
+            worker.chmod(0o755)
+
+            self.assertEqual(0, self.run_consumer(build, 0).returncode)
+            fake = runpy.run_path(str(build / "worker-fakes/handshake-protocol.py"))
+            self.assertEqual(header + b"\x14" + identity, fake["FRAME"])
 
     def test_run_leaves_build_removable(self):
         with self.build_directory("project-run-") as build:
