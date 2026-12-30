@@ -51,7 +51,8 @@ class PayloadTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def fixture(self, target='linux-x64', revision=None, revision_file=None, *, library=DEFAULT_LIBRARY):
+    def fixture(self, target='linux-x64', revision=None, revision_file=None, *, library=DEFAULT_LIBRARY,
+                symlink=False):
         revision = self.revision if revision is None else revision
         revision_file = self.revision if revision_file is None else revision_file
         library = {'revision': self.revision} if library is DEFAULT_LIBRARY else library
@@ -71,6 +72,10 @@ class PayloadTests(unittest.TestCase):
                 member = tarfile.TarInfo('release/' + name)
                 member.size, member.mode = len(data), mode
                 t.addfile(member, io.BytesIO(data))
+            if symlink:
+                link = tarfile.TarInfo('release/server-link')
+                link.type, link.linkname = tarfile.SYMTYPE, 'virgil-lsp'
+                t.addfile(link)
         entries = {'extension/server/' + n: (d, m) for n, (d, m) in files.items()}
         entries['extension/server-target.json'] = (json.dumps({'target': target}).encode(), 0o644)
         entries['extension.vsixmanifest'] = (self.xml(target), 0o644)
@@ -332,17 +337,16 @@ class PayloadTests(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.check(entries, 'darwin-arm64-jvm', archive)
 
-    def test_wrong_archive_target_and_symlink_are_rejected(self):
+    def test_wrong_archive_target_is_rejected(self):
         archive, entries = self.fixture('darwin-arm64')
         entries['extension.vsixmanifest'] = (self.xml('linux-x64'), 0o644)
         entries['extension/server-target.json'] = (b'{"target":"linux-x64"}', 0o644)
-        with self.assertRaises(SystemExit):
+        with self.assertRaisesRegex(SystemExit, 'archive target does not match linux-x64'):
             self.check(entries, 'linux-x64', archive)
-        with tarfile.open(archive, 'w:gz') as t:
-            link = tarfile.TarInfo('release/virgil-lsp')
-            link.type, link.linkname = tarfile.SYMTYPE, '/external/server'
-            t.addfile(link)
-        with self.assertRaises(SystemExit):
+
+    def test_archive_symlink_is_rejected(self):
+        archive, entries = self.fixture(symlink=True)
+        with self.assertRaisesRegex(SystemExit, 'archive entry is not a regular file: release/server-link'):
             self.check(entries, 'linux-x64', archive)
 
     def test_payload_failure_fails_release_runner(self):
