@@ -5,8 +5,8 @@
 
 Reads the capture directories that research produced (each with a decoded
 client.json) and writes test/protocol/clients/<name>/messages.json plus
-fixture.json. Not part of `make test`: it only runs when a client is captured
-again, so the fixtures stay reviewable diffs instead of machine-specific bytes.
+fixture.json. Only this command updates fixtures. The tests normalize
+temporary examples so the checked-in captures stay reviewable.
 
 Usage, from the repository root:
 
@@ -98,48 +98,49 @@ def span(messages):
     return kept
 
 
-def replacements(initialize):
-    """Machine paths in this capture, longest first, with their placeholders."""
+def normalize_roots(initialize):
+    """Normalize folder labels and return the path replacements, longest first."""
     params = initialize["params"]
     roots = set()
     for path in (params.get("rootPath"), params.get("rootUri")):
         if isinstance(path, str):
-            roots.add(path.removeprefix("file://"))
+            roots.add(path.removeprefix("file://").rstrip("/"))
     for folder in params.get("workspaceFolders") or []:
         uri = folder.get("uri") if isinstance(folder, dict) else None
         if isinstance(uri, str):
-            roots.add(uri.removeprefix("file://"))
+            root = uri.removeprefix("file://").rstrip("/")
+            roots.add(root)
+            if root and folder.get("name") == root.rsplit("/", 1)[-1]:
+                folder["name"] = "project"
     roots.discard(PROJECT)
-    mapping = [(root.rstrip("/"), PROJECT) for root in roots]
+    mapping = [(root, PROJECT) for root in roots if root]
     options = params.get("initializationOptions")
     virgil = options.get("virgilRoot") if isinstance(options, dict) else None
-    if isinstance(virgil, str):
+    if isinstance(virgil, str) and virgil.rstrip("/"):
         mapping.append((virgil.rstrip("/"), VIRGIL))
     mapping.sort(key=lambda pair: -len(pair[0]))
-    return mapping, {root.rsplit("/", 1)[-1]: "project" for root in roots}
+    return mapping
 
 
-def rewrite(value, mapping, names):
+def rewrite(value, mapping):
     if isinstance(value, str):
         for old, new in mapping:
             value = value.replace(old, new)
-        value = names.get(value, value)
         if MACHINE_PATH.search(value):
             raise ValueError(f"uncovered machine path {value!r}")
         return value
     if isinstance(value, list):
-        return [rewrite(item, mapping, names) for item in value]
+        return [rewrite(item, mapping) for item in value]
     if isinstance(value, dict):
-        return {key: rewrite(item, mapping, names) for key, item in value.items()}
+        return {key: rewrite(item, mapping) for key, item in value.items()}
     return value
 
 
 def normalize(capture, out):
     messages = json.loads((capture / "client.json").read_text(encoding="utf-8"))
     kept = span(messages)
-    initialize = kept[0]
-    mapping, names = replacements(initialize)
-    normalized = rewrite(kept, mapping, names)
+    mapping = normalize_roots(kept[0])
+    normalized = rewrite(kept, mapping)
     # Keep an absent or null processId as it was.
     if normalized[0]["params"].get("processId") is not None:
         normalized[0]["params"]["processId"] = PROCESS_ID

@@ -16,6 +16,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import client_initialization  # noqa: E402
+from clients import normalize  # noqa: E402
 import reply_shapes  # noqa: E402
 from reply_shapes import ReplyValidator, ShapeError, UnsupportedModelPath  # noqa: E402
 import shapes  # noqa: E402
@@ -296,6 +297,40 @@ class Acceptance(unittest.TestCase):
 
 
 class Integration(unittest.TestCase):
+    def test_capture_normalization_only_changes_matching_folder_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            capture, out = Path(tmp) / "vscode-workspace", Path(tmp) / "normalized"
+            capture.mkdir()
+            for name in ("initialize", "markdown", "plaintext"):
+                with self.subTest(name=name):
+                    uri = "file:///tmp/" + name
+                    folders = [{"uri": uri, "name": name}, {"uri": "file:///tmp/other", "name": name}]
+                    params = {"workspaceFolders": folders, "rootUri": uri,
+                              "capabilities": {"textDocument": {"hover": {"contentFormat": ["markdown", "plaintext"]}}}}
+                    messages = [{"method": "initialize", "params": params}, {"method": "initialized"},
+                                {"id": name, "result": None}]
+                    (capture / "client.json").write_text(json.dumps(messages))
+                    normalize.normalize(capture, out)
+                    params["rootUri"] = "file:///work/project"
+                    for folder in folders:
+                        folder["uri"] = params["rootUri"]
+                    folders[0]["name"] = "project"
+                    self.assertEqual(json.loads((out / "messages.json").read_text()), messages)
+
+    def test_capture_root_never_replaces_the_empty_string(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            capture, out = Path(tmp) / "vscode-workspace", Path(tmp) / "normalized"
+            capture.mkdir()
+            params = {"rootUri": "file:///", "rootPath": "/", "initializationOptions": {"virgilRoot": ""}}
+            messages = [{"method": "initialize", "params": params}, {"method": "initialized"}]
+            (capture / "client.json").write_text(json.dumps(messages))
+            normalize.normalize(capture, out)
+            self.assertEqual(json.loads((out / "messages.json").read_text()), messages)
+            params["other"] = "/home/person/private"
+            (capture / "client.json").write_text(json.dumps(messages))
+            with self.assertRaisesRegex(ValueError, "uncovered machine path"):
+                normalize.normalize(capture, out)
+
     def test_editor_captures_require_both_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
