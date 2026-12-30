@@ -51,6 +51,10 @@ FAKE_SERVER = textwrap.dedent("""\
     shift 2
     rc=0
     for f in "$@"; do
+        if [[ "$f" == -* ]]; then
+            echo "stand-in: unexpected option: $f" >&2
+            exit 2
+        fi
         if grep -q 'UNFORMATTED' -- "$f" 2>/dev/null; then
             echo "$f:1: not formatted" >&2
             rc=1
@@ -161,10 +165,13 @@ class PreCommitTests(unittest.TestCase):
         self.assertIn("a file.v3", result.stderr)
 
     def test_filename_starting_with_dash(self):
+        self.stage("-dash.v3", "ok\n")
+        result = self.run_hook()
+        self.assertEqual(0, result.returncode, result.stderr)
         self.stage("-dash.v3", "UNFORMATTED\n")
         result = self.run_hook()
         self.assertEqual(1, result.returncode, result.stderr)
-        self.assertIn("-dash.v3", result.stderr)
+        self.assertIn("./-dash.v3:1: not formatted", result.stderr.splitlines())
 
     def test_non_v3_file_does_not_invoke_make(self):
         bin_dir = self.repo / "fake-bin"
