@@ -499,16 +499,14 @@ def aeneas_sources(corpus):
     return {str(Path(p).relative_to(VIRGIL)): corpus.remember(p) for p in states.repair.aeneas_files()}
 
 
-def build(corpus):
+def build(corpus, aeneas):
     """The inventory: each history resolved, with the text of every small or
     seed file version and the hash of every Aeneas file it reads."""
     histories, texts = [], {}
-    aeneas = None
     definitions = list(seed_histories(corpus)) + list(small_histories()) + list(aeneas_histories())
     stale = third_body("add", "right")
     for history in definitions + [stale]:
         if history["origin"] == "aeneas":
-            aeneas = aeneas or aeneas_sources(corpus)
             sources = aeneas
         else:
             sources = history["initial"]
@@ -1042,7 +1040,8 @@ def main():
     os.chdir(ROOT)
     if args.write_inventory:
         with tempfile.TemporaryDirectory() as temp:
-            inventory = build(states.Corpus(None, Path(temp)))
+            corpus = states.Corpus(None, Path(temp))
+            inventory = build(corpus, aeneas_sources(corpus))
         INVENTORY.write_text(pretty(json.loads(json.dumps(inventory))) + "\n")
         return
     args.exe = args.exe.resolve()
@@ -1064,10 +1063,12 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="cursor-", dir=args.work_dir.resolve()) as temp:
             corpus = states.Corpus(args.exe, Path(temp))
-            inventory = frozen(build(corpus))
+            # Keep the bytes whose hashes the inventory checks. Reading them
+            # again would also replace the digests used by verify_inputs.
+            aeneas = aeneas_sources(corpus)
+            inventory = frozen(build(corpus, aeneas))
             result["virgil_revision"] = inventory["virgil_revision"]
             check(inventory["virgil_revision"] == bench.corpus.git_revision(VIRGIL, "rev-parse", "HEAD"), "compiler pin changed")
-            aeneas = aeneas_sources(corpus)
             histories = [h for h in inventory["histories"] if not args.smoke or h["id"] in SMOKE]
             check(len(histories) == (2 if args.smoke else 17), "history selection changed")
             work = Path(temp)

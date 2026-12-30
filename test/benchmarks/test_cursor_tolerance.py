@@ -35,7 +35,7 @@ VENDORED = (cursor.VIRGIL / "aeneas/src/vst/Verifier.v3").exists()
 def build(corpus_type=None):
     with tempfile.TemporaryDirectory() as temp:
         corpus = (corpus_type or cursor.states.Corpus)(None, Path(temp))
-        return json.loads(json.dumps(cursor.build(corpus)))
+        return json.loads(json.dumps(cursor.build(corpus, cursor.aeneas_sources(corpus))))
 
 
 def item(label, kind, detail=None):
@@ -198,6 +198,40 @@ class Inventory(unittest.TestCase):
                 return text + "\n" if str(path).endswith(changed) else text
         with self.assertRaisesRegex(AssertionError, "cursor histories changed"):
             cursor.frozen(build(Changed))
+
+    def test_projects_use_the_same_compiler_bytes_as_the_frozen_inventory(self):
+        pinned.skip_away_from_pin(self, cursor.bench.corpus)
+        rel = "aeneas/src/arm64/Arm64Linux.v3"
+        source = cursor.VIRGIL / rel
+        original = source.read_bytes()
+        read = Path.read_bytes
+        frozen = cursor.frozen
+        changed = False
+
+        def freeze(inventory):
+            nonlocal changed
+            checked = frozen(inventory)
+            changed = True
+            return checked
+
+        def read_bytes(path):
+            return original + b"\n" if changed and path == source else read(path)
+
+        # Stop before any server launch and inspect both physical projects.
+        with tempfile.TemporaryDirectory() as temp:
+            def inspect(*args):
+                for history in INVENTORY["histories"]:
+                    if history["origin"] == "aeneas":
+                        project = next(Path(temp).glob("cursor-*/" + history["id"]))
+                        self.assertEqual(read(project / rel), original)
+                raise RuntimeError("inspected both projects")
+
+            argv = ["bench-cursor-tolerance.py", "--cpu", "none", "--work-dir", temp]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(Path, "read_bytes", read_bytes), \
+                    mock.patch.object(cursor.bench, "binary_info", return_value={}), \
+                    mock.patch.object(cursor, "frozen", freeze), mock.patch.object(cursor, "check_parses"), \
+                    mock.patch.object(cursor, "replay", inspect), self.assertRaisesRegex(RuntimeError, "inspected both projects"):
+                cursor.main()
 
     def test_real_histories_pin_the_compiler_and_its_sources(self):
         pinned.skip_away_from_pin(self, cursor.bench.corpus)
