@@ -569,6 +569,16 @@ class SelectionTest(RenderTest):
         stream_path.write_bytes(stream_path.read_bytes().replace(b'"observed"', b'"Observed"', 1))
         self.assertMalformed(selection, f"{stream_path}: its SHA-256 is ")
 
+    def test_release_build_metadata(self):
+        for release in ("1.2.3-rc.1+linux.5", "1.0.0+001"):
+            with self.subTest(release):
+                self.doc.write_text(document(release))
+                selection = self.select(run_of("nvim", release=release), release=release)
+                for mode in ("--write", "--check"):
+                    status, _, err = self.render(selection, mode)
+                    self.assertEqual(status, 0, err)
+                self.assertIn(f"<!-- editor-results:{release}:runs:begin -->", self.doc.read_text())
+
     def test_release_mismatch(self):
         self.assertMalformed(self.select(run_of("nvim", release="0.1.0-alpha.5")),
                              'its release is "0.1.0-alpha.5", not the selection\'s "0.1.0-alpha.4"')
@@ -731,6 +741,7 @@ class SelectionTest(RenderTest):
              'has the member "policy"'),
             ("no streams", {"version": 1, "release": RELEASE, "streams": []}, "fewer than 1"),
             ("release", {"version": 1, "release": "alpha", "streams": [good]}, "release"),
+            ("empty build identifier", {"version": 1, "release": "1.0.0+linux..5", "streams": [good]}, "release"),
             ("release with a colon", {"version": 1, "release": "1.0.0-a:b", "streams": [good]}, "release"),
             ("parent path", {"version": 1, "release": RELEASE, "streams": [dict(good, path="../x.jsonl")]},
              "streams[0].path"),
