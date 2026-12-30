@@ -372,8 +372,8 @@ function runProcesses({ work, sockets, marker, started }) {
   }
   // The identities of the servers that start() started and that still run.
   const known = started.flatMap(({ child, identity }) => {
-    const entry = identity === undefined ? undefined : table.get(identity.pid);
-    return child.exitCode === null && child.signalCode === null && entry?.start === identity.start ? [identity] : [];
+    if (identity === undefined || child.exitCode !== null || child.signalCode !== null) return [];
+    return table.get(identity.pid)?.start === identity.start ? [identity] : [];
   });
   // A parent is the run's only if it started no later than its child, so that
   // a PID given to another process after the real parent exited doesn't
