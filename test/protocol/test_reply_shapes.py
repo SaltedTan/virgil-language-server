@@ -330,6 +330,17 @@ class Integration(unittest.TestCase):
         with self.assertRaisesRegex(ShapeError, prefix + r': Location: missing required property "range"'):
             replies.result("workspace/symbol", [{"name": "C", "kind": 5, "location": {"uri": URI}}])
 
+    def test_method_sweep_rejects_internal_errors(self):
+        method = "textDocument/definition"
+        model = Model()
+        model.requests = {method: model.requests[method]}
+        s = self.session({}, {"jsonrpc": "2.0", "id": 1, "error": {"code": -32603, "message": "failed"}})
+        s.next_id = 1
+        with mock.patch.object(shapes, "Model", return_value=model), mock.patch.object(s, "start"), \
+                mock.patch.object(s, "raw"):
+            with self.assertRaisesRegex(AssertionError, "undocumented error"):
+                shapes.request_method_coverage(s)
+
     def test_reply_kinds(self):
         self.assertEqual([shapes.reply_kind(v) for v in (None, [], {"isIncomplete": False, "items": []},
                                                          {"uri": URI, "diagnostics": []}, [ITEM],
