@@ -302,6 +302,15 @@ class RenameTestSession {
 		t.assert(r != null, "the request was answered");
 		if (r == null) return JsonValue.Null;
 		if (r.has("error")) t.fail1("the request failed: %s", stringAt(r["error"], "message"));
+		// Check the wire identity before render() shortens the URI or apply() advances the version.
+		for (change in array(member(r["result"], "documentChanges"))) {
+			var doc = member(change, "textDocument"), target = stringAt(doc, "uri");
+			var name = relative(target);
+			t.assert_string(uri(name), target);
+			var version = file(name).version;
+			t.assert(member(doc, "version") == if(version >= 0, JsonValue.Int(version), JsonValue.Null),
+				Strings.format1("wrong document version for %s", name));
+		}
 		return r["result"];
 	}
 	// Renames at {skip} bytes into {needle} in {name} and returns the
