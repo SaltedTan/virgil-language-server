@@ -41,7 +41,7 @@ def EMPTY = "{\"version\":1,\"projects\":[]}";
 def ERROR_A = Strings.format1("%scomponent Broken { def value() -> int { return missing; } }\n", PARTIAL_A);
 def session(t: Tester) -> PartialScheduler { return sessionWith(t, PARTIAL_A); }
 def sessionWith(t: Tester, a: string) -> PartialScheduler {
-	var s = PartialScheduler.new(t, PARTIAL_C);
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0);
 	s.open(t, "A.v3", a);
 	run(s);
 	return s;
@@ -124,6 +124,7 @@ def test_same_bytes(t: Tester) {
 // is analyzed. A complete one has them.
 def test_open_and_close(t: Tester) {
 	var s = session(t);
+	t.assertz(false, s.hasData("B.v3"));
 	s.open(t, "B.v3", PARTIAL_B);
 	t.asserti(1, run(s));
 	t.assertz(true, s.hasData("B.v3"));
@@ -304,6 +305,7 @@ def test_evicted_gains_file(t: Tester, open: bool) {
 // event's own analysis isn't needed.
 def test_idle_after_failure(t: Tester) {
 	var s = session(t).idleCompletion(IDLE_MS), ctx = s.context(), budget = s.projects.snapshotBudget;
+	s.semantic.ticksMs = fun () => 0;
 	t.asserti(0, run(s));
 	t.asserti(1, s.semantic.idleCount());
 	s.projects.snapshotBudget = 0;

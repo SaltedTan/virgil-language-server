@@ -136,6 +136,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	var parser: LspParserDiagnostics;
 	// See "Semantic diagnostics" in docs/architecture.md for the measurements.
 	def DEBOUNCE_MS = 200;
+	// Tests can hold scheduling time still while a worker runs. The
+	// supervisor continues to enforce its own real-time deadlines.
+	var ticksMs = System.ticksMs;
 	// How often one start looks up the projects' files again. More files can
 	// be deleted between a lookup and the reads that follow it.
 	def MAX_RELISTS = 3;
@@ -247,7 +250,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		if (!closed && configurationChanged) return 0;
 		var timeout = supervisor.pollTimeout();
 		if (closed || supervisor.busy()) return timeout;
-		var now = System.ticksMs();
+		var now = ticksMs();
 		for (i < waiting.length) {
 			var remaining = Ints.max(0, waiting[i].due - now);
 			if (timeout < 0 || remaining < timeout) timeout = remaining;
@@ -409,7 +412,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// unless it has one, and returns {w}'s listener.
 	private def hurry(w: LspSemanticWait, candidate: LspSnapshotWaiters) -> LspSnapshotWaiters {
 		w.urgent = true;
-		w.due = System.ticksMs();
+		w.due = ticksMs();
 		if (w.listener == null) w.listener = candidate;
 		return w.listener;
 	}
@@ -432,7 +435,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			else dropped.put(w);
 		}
 		waiting = current;
-		var now = System.ticksMs(), due = now + if(debounce, DEBOUNCE_MS);
+		var now = ticksMs(), due = now + if(debounce, DEBOUNCE_MS);
 		for (ctx in contexts) {
 			if (!ctx.config.current) continue;
 			// An event ends a latched completion failure, and one during an
@@ -470,7 +473,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		while (!closed) {
 			pruneIdle(null);
 			if (supervisor.busy()) return;
-			var now = System.ticksMs(), next = nextDue(now);
+			var now = ticksMs(), next = nextDue(now);
 			if (next == null && jobs.length == 0) {
 				// Idle completion comes last, and leaves the turns of jobs
 				// and due contexts as they were.
@@ -479,7 +482,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				reconcile();
 				if (closed || supervisor.busy()) return;
 				pruneIdle(null);
-				now = System.ticksMs();
+				now = ticksMs();
 				next = nextDue(now);
 				if (next == null && jobs.length == 0) {
 					var ctx = nextIdle(now);
@@ -1089,7 +1092,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		w.complete = true;
 		if (unmerged) w.unmerged = true;
 		w.urgent = true;
-		w.due = System.ticksMs();
+		w.due = ticksMs();
 		if (w.listener != null) w.listener.append(listener);
 		else w.listener = listener;
 	}
@@ -1220,7 +1223,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		if (ctx.snapshot != null && LspAnalysisCapture.current(store, ctx, ctx.snapshot)) return;
 		for (i < waiting.length) { if (waiting[i].context == ctx) return; }
 		var recovery = LspSemanticWait.new(ctx);
-		recovery.due = System.ticksMs();
+		recovery.due = ticksMs();
 		waiting.put(recovery);
 	}
 	private def warnFailed(ctx: ProjectContext, reason: string) {
