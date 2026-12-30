@@ -90,8 +90,7 @@ component SyntheticAnalysisWorker {
 	// null if it collects the occurrences of a source that spells
 	// {COLLECTED_TOO_LARGE}.
 	private def analyze(request: AnalysisWorkerRequest) -> Range<byte> {
-		var analysis = if(request.scope() != null, AeneasAdapter.analyzeForScope(request.sources, request.options, request.target, false),
-			AeneasAdapter.analyzeProgram(request.sources, request.options, request.target, false));
+		var analysis = request.analyze(false);
 		var files: Array<(string, Array<AnalysisOccurrence>)>;
 		if ((request.flags & AnalysisWire.WANT_OCCURRENCES) != 0) {
 			files = request.occurrences(analysis);

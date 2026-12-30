@@ -1163,6 +1163,18 @@ class AnalysisWorkerRequest(id: int, flags: int, timeoutMs: int, options: Array<
 	def scope() -> AnalysisScopeRequest {
 		return null;
 	}
+	// Only a query needs to keep the program. Without occurrences it
+	// needs the bodies of just the file at the cursor.
+	def analyze(stats: bool) -> ProgramAnalysis {
+		var checked = checkedPaths();
+		if (checked != null) return AeneasAdapter.analyzeChecking(sources, options, target, stats, checked);
+		var query = scope();
+		if (query == null) return AeneasAdapter.analyzeProgram(sources, options, target, stats);
+		if ((flags & AnalysisWire.WANT_OCCURRENCES) == 0) {
+			return AeneasAdapter.analyzeForScopeAt(sources, options, target, stats, sources[query.file].path);
+		}
+		return AeneasAdapter.analyzeForScope(sources, options, target, stats);
+	}
 	// The answer to the scope query from {analysis}, if there is one and the
 	// program parsed: see ProgramAnalysis.scopeAt.
 	def scopeAnswer(analysis: ProgramAnalysis) -> AnalysisScopeAnswer {
