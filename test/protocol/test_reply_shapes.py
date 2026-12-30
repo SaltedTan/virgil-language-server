@@ -4,12 +4,14 @@
 """The reply-shape validator on hand-written JSON, independent of the generator."""
 from pathlib import Path
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import client_initialization  # noqa: E402
 import reply_shapes  # noqa: E402
 from reply_shapes import ReplyValidator, ShapeError, UnsupportedModelPath  # noqa: E402
 import shapes  # noqa: E402
@@ -272,6 +274,25 @@ class Acceptance(unittest.TestCase):
 
 
 class Integration(unittest.TestCase):
+    def test_editor_captures_require_both_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "__pycache__").mkdir()
+            for editor in ("existing", "new"):
+                directory = root / editor
+                directory.mkdir()
+                (directory / "fixture.json").touch()
+                (directory / "messages.json").touch()
+            self.assertEqual(client_initialization.captures(root), [root / "existing", root / "new"])
+            for name in ("messages.json", "fixture.json"):
+                with self.subTest(missing=name):
+                    missing = root / "new" / name
+                    missing.unlink()
+                    with self.assertRaises(AssertionError) as error:
+                        client_initialization.captures(root)
+                    self.assertIn(str(missing), str(error.exception))
+                    missing.touch()
+
     def test_types_come_from_the_model_entries(self):
         for method in reply_shapes.RESULTS:
             self.assertIn("result", MODEL.entries[method], method)
