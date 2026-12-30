@@ -486,6 +486,31 @@ def alive(pid):
     return True
 
 
+class DiagnosticsTranscriptTest(unittest.TestCase):
+    def test_json_types_and_array_order_must_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            server = root / "server"
+            server.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo "server 1"; else cat reply; fi\n')
+            server.chmod(0o755)
+            expected = {"id": 1, "result": [{"enabled": True}, 0]}
+            (root / "case.jsonl").write_text(json.dumps({"recv": expected}))
+            runner = SUITES.parent / "diagnostics" / "run.py"
+            for reply, matches in [({"result": expected["result"], "id": 1}, True),
+                                   (dict(expected, id=True), False),
+                                   (dict(expected, result=[{"enabled": 1}, 0]), False),
+                                   (dict(expected, result=[{"enabled": True}, False]), False),
+                                   (dict(expected, result=expected["result"][::-1]), False)]:
+                with self.subTest(reply=reply):
+                    body = json.dumps(reply).encode()
+                    (root / "reply").write_bytes(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+                    result = subprocess.run([sys.executable, runner, server, root / "case"], cwd=root,
+                                            capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 0 if matches else 1, result.stderr)
+                    if not matches:
+                        self.assertIn(b"unexpected message", result.stderr)
+
+
 class ShardsTest(unittest.TestCase):
     """--shard, --times, --list, and --times-from, and the Makefile's list."""
 

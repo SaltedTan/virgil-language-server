@@ -135,7 +135,10 @@ def run(exe, path, version):
                 session.send(substitute(value, names))
             elif kind == "recv":
                 got = session.receive()
-                assert got == substitute(value, names), ("unexpected message", got)
+                expected = substitute(value, names)
+                # Python equates True with 1 and False with 0, even inside lists and objects.
+                assert json.dumps(got, sort_keys=True) == json.dumps(expected, sort_keys=True), (
+                    "unexpected message", got, "expected", expected)
             elif kind == "write":
                 file = tmpdir / value[0]
                 file.parent.mkdir(parents=True, exist_ok=True)
