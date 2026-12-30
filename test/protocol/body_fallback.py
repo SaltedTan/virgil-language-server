@@ -110,6 +110,9 @@ def warm(exe, root):
         c.open('B.v3')
         initial = c.snapshot()
         assert not substitutions(initial)
+        # The cursor just before the closing parenthesis is inside A.target().
+        signature = c.query('signatureHelp', needle=');')
+        assert signature['signatures'][0]['label'] == 'def target() -> int', signature
         target, = c.symbols('target')
         assert target['name'] == 'target' and target['location'] == {
             'uri': c.uri('A.v3'), 'range': span(A, 'target', A.index('def target'))}, target
@@ -154,7 +157,7 @@ def warm(exe, root):
             reply = c.s.reply(c.s.send('textDocument/' + method,
                                       c.params('B.v3', 'target', **({'newName': 'renamed'} if method == 'rename' else {}))))
             assert reply['error']['code'] == -32803 and 'substitutes a method body' in reply['error']['message'], reply
-        assert c.query('signatureHelp') is None
+        assert c.query('signatureHelp', needle=');') is None
         assert c.snapshot()['generation'] == snap['generation']
         # A second damaged generation still uses the original parseable text;
         # a header error then drops fallback and clears independent type errors.
@@ -171,6 +174,7 @@ def warm(exe, root):
         assert not substitutions(c.snapshot())
         assert len(c.query('references')) == 4
         assert c.symbols('target') == [target]
+        assert c.query('signatureHelp', needle=');') == signature
         repaired = BROKEN.replace('var bad = ;', 'var bad = 1;')
         c.change(repaired)
         assert not substitutions(c.snapshot())
