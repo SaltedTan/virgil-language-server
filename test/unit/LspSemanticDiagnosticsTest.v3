@@ -566,44 +566,13 @@ def test_ownership_version_only(t: Tester) {
 	s.server.close();
 }
 def test_closed_shared_owner(t: Tester) {
-	var supervisor = AnalysisSupervisor.new(WorkerProcesses.defaultPath(), AnalysisWorkerLimits.new());
-	var server = LspServer.new(DocumentLimits.MAX_BYTES).withAnalysis(supervisor).idleCompletion(0);
-	var base = ProjectFiles.join(ProjectFiles.parent(HostOs.executablePath()), "project-fixtures/closed-shared");
-	var sharedUri = ProjectFiles.uri(ProjectFiles.join(base, "shared/Greeting.v3"));
-	var clientPath = ProjectFiles.join(base, "client/Program.v3"), clientUri = ProjectFiles.uri(clientPath);
-	var messages = Vector<HashMap<string, JsonValue>>.new();
-	server.sendNotification = fun (bytes: Array<byte>) -> void {
-		messages.put(JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v);
-	};
-	HostOs.ignoreSigpipe();
-	var initialize = Strings.newMap<JsonValue>();
-	initialize["rootUri"] = JsonValue.String(ProjectFiles.uri(base));
-	server.handle(JsonRpcMessage.Request(JsonRpcId.Int(0), "initialize", JsonRpcParams.ByName(initialize)).encode());
-	var doc = Strings.newMap<JsonValue>(), open = Strings.newMap<JsonValue>();
-	doc["uri"] = JsonValue.String(clientUri);
-	doc["languageId"] = JsonValue.String("virgil");
-	doc["version"] = JsonValue.Int(1);
-	doc["text"] = JsonValue.String(System.fileLoad(clientPath));
-	open["textDocument"] = JsonValue.JObject(doc);
-	server.handle(JsonRpcMessage.Notification("textDocument/didOpen", JsonRpcParams.ByName(open)).encode());
-	var fds = Array<int>.new(4);
-	while (server.analyzing()) {
-		var count = supervisor.pollFds(fds, 0);
-		HostOs.poll(fds, count, server.pollTimeout());
-		server.onPoll();
-	}
-	var received = messages.extract(), errors = published(received, sharedUri);
-	t.assert(server.documents.overlay(sharedUri) == null, "shared source remains closed");
-	t.assert(errors != null && errors.length > 0, "opening only the client publishes closed shared errors");
-	if (errors != null && errors.length > 0) {
-		t.assert_string("UnresolvedIdentifier", JsonValue.String.!(field(errors[0], "code")).v);
-	}
-	var clientErrors = published(received, clientUri);
+	var s = OwnershipTestSession.new("closed-shared"), client = "client/Program.v3";
+	s.open(client, 1, System.fileLoad(s.path(client)));
+	s.settle();
+	s.expectOwner(t, "server");
+	var clientErrors = published(s.messages.extract(), s.uri(client));
 	t.assert(clientErrors != null && clientErrors.length == 0, "shared errors are grouped separately");
-	var owner = server.projects.forDocument(sharedUri).active;
-	t.assert_string("server", owner.definition.name);
-	t.assert(owner.snapshot != null, "the selected owner was analyzed");
-	server.close();
+	s.server.close();
 }
 class OwnershipTestSession extends LspTestSession {
 	def messages = Vector<HashMap<string, JsonValue>>.new();
