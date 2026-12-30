@@ -12,6 +12,7 @@
 // Linux's. See docs/decisions/0004-analysis-worker-process.md.
 component HostOs {
 	def EINTR = -4;
+	def EEXIST = -17;
 	def ELOOP = -40;
 	def EAGAIN = -11;
 	def SIGKILL = 9;
@@ -153,6 +154,11 @@ component HostOs {
 	def directoryTypeOffset = 18;
 	def directoryRecordOffset = 16;
 
+	// Create a new UTF-8 text file. Neither argument may contain NUL.
+	def createText(path: string, text: string) -> int {
+		return run(command("createText").putc('\x00').puts(path).putc('\x00').puts(text));
+	}
+
 	// The bridge has no descriptor metadata, rename, or extended attributes,
 	// so format --write refuses here before opening any file
 	// (docs/decisions/0019-formatter.md, decision 6). These members match the
@@ -168,6 +174,7 @@ component HostOs {
 	def linkExtendedAttributes(path: string) -> int { return ENOSYS; }
 	def setGroup(fd: int, gid: int) -> int { return ENOSYS; }
 	def setMode(fd: int, mode: int) -> int { return ENOSYS; }
+	def link(from: string, to: string) -> int { return ENOSYS; }
 	def rename(from: string, to: string) -> int { return ENOSYS; }
 	def unlink(path: string) -> int { return ENOSYS; }
 

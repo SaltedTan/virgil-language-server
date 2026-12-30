@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Run [`virgil-lsp init`](docs/configuration.md#start-with-one-program) in your project folder to create a `.virgil-lsp.json` for the `.v3` files there and under `src/`. It leaves existing files untouched.
+
 ### Changed
 
 - The [quick start](README.md#quick-start) now shows how to set up your editor and enable hover in an existing project. You can also [create a two-file example](docs/first-project.md) in one step and check that diagnostics and navigation work.

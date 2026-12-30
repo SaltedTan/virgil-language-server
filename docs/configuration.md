@@ -4,7 +4,17 @@ A `.virgil-lsp.json` project file says which source files form each program in a
 
 ## Start with one program
 
-Save `.virgil-lsp.json` in the folder you open in your editor. If you compile `src/Main.v3` and `src/Greeter.v3` together, list both files in the same project.
+With a standalone server built from `main`, open a terminal in your project folder and run
+
+```sh
+virgil-lsp init
+```
+
+This creates `.virgil-lsp.json` with one project named `app`. Its `sources` are `["*.v3", "src/**/*.v3"]`, so you can start with an empty folder, save files there or under `src/`, and open them in your editor. The command writes the same starter file in every folder. It never scans your code or overwrites an existing file.
+
+If you have release 1.2.0, only have the VS Code extension, or your filesystem doesn't support hard links, [create the file by hand](../README.md#use-your-own-project).
+
+Adjust `sources` to match what you compile together. For example, if your program uses only `src/Main.v3` and `src/Greeter.v3`, you can list just those two files.
 
 ```json
 {

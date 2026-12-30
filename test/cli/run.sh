@@ -133,6 +133,7 @@ if section basics; then
 expect "version" 0 '^virgil-lsp [0-9]+\.[0-9]+\.[0-9]+' "" -- --version
 expect "version reports virgil revision" 0 'virgil revision: [0-9a-f]{40}' "" -- --version
 expect "help" 0 'Usage: virgil-lsp' "" -- --help
+expect "help lists init" 0 '^  init +.*\.virgil-lsp\.json' "" -- --help
 expect "help lists format as a command" 0 '^  format \[options\] <file\.v3>\.\.\.$' "" -- --help
 # The default analysis time limit is the target's: 30 s on the JVM, which runs
 # the Aeneas sources several times slower than native (HostRuntime).

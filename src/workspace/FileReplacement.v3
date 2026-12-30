@@ -46,7 +46,8 @@ class FileStatus {
 // file's name still names it, and a failure removes the new file only after
 // the same confirmation. Both descriptors stay open until close(), so no
 // other file can take the device and inode recorded for either. Nothing is
-// locked: a save between the last check and the rename is lost.
+// locked: a save between the last check and the rename is lost. Native init
+// uses createNew() instead of open() and replace() to publish a new file.
 class FileReplacement(path: string) {
 	// The input's descriptor, and its metadata when it was opened, which
 	// every later check compares with the path's.
@@ -99,9 +100,7 @@ class FileReplacement(path: string) {
 	// reporting why it couldn't, leaving the file as it is.
 	def replace(text: Array<byte>) -> bool {
 		if (!create()) return refuse("a new file can't be created in its directory");
-		var created = FileStatus.new();
-		if (HostOs.status(tempFd, created) < 0) return discard("its new file's metadata can't be read");
-		temp = created;
+		if (temp == null) return discard("its new file's metadata can't be read");
 		if (FormatHook.enabled) FormatHook.temporary(temp);
 		if (temp.uid != input.uid) return discard("its new file would have another owner");
 		var a = HostOs.extendedAttributes(tempFd);
@@ -124,6 +123,19 @@ class FileReplacement(path: string) {
 		tempPath = null;
 		return true;
 	}
+	// For init, publish the complete file only if the destination is free.
+	// Unlike rename, link fails with EEXIST even for a dangling symlink.
+	def createNew(text: string) -> int {
+		if (!create()) return -1;
+		var result = -1;
+		var written = temp != null && writeAll(text) && HostOs.syncFile(tempFd) >= 0;
+		if (verifyTempName()) {
+			if (written) result = HostOs.link(tempPath, path);
+			cleanup();
+		}
+		close();
+		return result;
+	}
 	// Closes both descriptors.
 	def close() {
 		if (tempFd >= 0) HostOs.close(tempFd);
@@ -134,7 +146,6 @@ class FileReplacement(path: string) {
 	// The same on Linux and Darwin.
 	private def EPERM = -1;
 	private def EACCES = -13;
-	private def EEXIST = -17;
 	private def EISDIR = -21;
 	private def ETXTBSY = -26;
 	private def EROFS = -30;
@@ -147,6 +158,7 @@ class FileReplacement(path: string) {
 		return r;
 	}
 	// Creates the new file with a random name in the path's directory.
+	// Leave temp null if the file was created but its identity is unknown.
 	private def create() -> bool {
 		var slash = path.length - 1;
 		while (slash >= 0 && path[slash] != '/') slash--;
@@ -157,9 +169,11 @@ class FileReplacement(path: string) {
 			if (r >= 0) {
 				tempPath = name;
 				tempFd = r;
+				var created = FileStatus.new();
+				temp = if(HostOs.status(r, created) >= 0, created);
 				return true;
 			}
-			if (r != EEXIST) return false;
+			if (r != HostOs.EEXIST) return false;
 		}
 		return false;
 	}
@@ -200,11 +214,14 @@ class FileReplacement(path: string) {
 	private def discard(reason: string) -> bool {
 		refuse(reason);
 		if (FormatHook.enabled) FormatHook.at(FormatHook.CLEANUP, path, tempPath);
+		cleanup();
+		return false;
+	}
+	private def cleanup() {
 		if (verifyTempName() && HostOs.unlink(tempPath) < 0) {
 			Log.error1("cannot remove '%s'", tempPath);
 		}
 		tempPath = null;
-		return false;
 	}
 	private def refuse(reason: string) -> bool {
 		Log.error2("cannot write '%s': %s", path, reason);

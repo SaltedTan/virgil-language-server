@@ -14,6 +14,7 @@ component VirgilLsp {
 		if (Strings.equal(cmd, "--version")) return version();
 		if (Strings.equal(cmd, "--help") || Strings.equal(cmd, "-h")) return usage(0);
 		if (Strings.equal(cmd, "--stdio")) return stdio(Arrays.range(args, 1, args.length));
+		if (Strings.equal(cmd, "init")) return init(Arrays.range(args, 1, args.length));
 		if (Strings.equal(cmd, "format")) return format(Arrays.range(args, 1, args.length));
 		if (Strings.equal(cmd, "parse")) return parse(Arrays.range(args, 1, args.length));
 		if (Strings.equal(cmd, "analyze")) return analyze(Arrays.range(args, 1, args.length));
@@ -29,6 +30,7 @@ component VirgilLsp {
 		buf.puts("    --max-message-bytes=<n>\n");
 		buf.put1("                     Skip incoming messages larger than n bytes (default %d).\n", LspFraming.DEFAULT_MAX_PAYLOAD);
 		buf.put1("                     n can be at most %d.\n", LspFraming.MAX_SUPPORTED_PAYLOAD);
+		buf.put1("  init               Create %s here if it does not exist.\n", ProjectFiles.CONFIG_FILE);
 		buf.puts("  format [options] <file.v3>...\n");
 		buf.puts("                     Print one file's formatted text to standard output.\n");
 		buf.puts("    --check          Instead, print 'path:line: not formatted' for each file that\n");
@@ -81,6 +83,27 @@ component VirgilLsp {
 		buf.put1("  virgil revision: %s\n", BuildInfo.VIRGIL_REVISION);
 		System.puts(buf.toString());
 		return 0;
+	}
+	def init(args: Array<string>) -> int {
+		if (args.length != 0) {
+			Log.error1("init takes no arguments. Run '%s init' in your project directory.", BuildInfo.NAME);
+			return 2;
+		}
+		HostOs.ignoreSigpipe();
+		HostOs.ignoreSigxfsz();
+		var path = ProjectFiles.CONFIG_FILE;
+		var text = StringBuilder.new();
+		text.puts("{\n  \"version\": 1,\n  \"projects\": [\n");
+		text.puts("    { \"name\": \"app\", \"sources\": [\"*.v3\", \"src/**/*.v3\"] }\n");
+		text.puts("  ]\n}\n");
+		var r = HostOs.createText(path, text.extract());
+		if (r < 0) {
+			if (r == HostOs.EEXIST) Log.error1("'%s' already exists. No changes made.", path);
+			else Log.error1("cannot create '%s' here. Check directory permissions and hard link support.", path);
+			return 1;
+		}
+		var message = Strings.format1("Created %s for .v3 files here and under src/.\nEdit \"sources\" if your files are elsewhere.\n", path);
+		return if(writeAll(message), 0, 1);
 	}
 	def stdio(args: Array<string>) -> int {
 		var maxPayload = LspFraming.DEFAULT_MAX_PAYLOAD;

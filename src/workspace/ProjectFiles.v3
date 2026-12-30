@@ -10,6 +10,7 @@ class ProjectDirectory(names: Array<string>, types: Array<byte>, examined: int, 
 // No realpath: lexical document identity and no symlink traversal. Descriptors
 // anchor each path component, so renaming/replacing it cannot redirect a walk.
 component ProjectFiles {
+	def CONFIG_FILE = ".virgil-lsp.json";
 	def REGULAR = 0x8000;
 	def DIRECTORY = 0x4000;
 	def join(dir: string, name: string) -> string {
