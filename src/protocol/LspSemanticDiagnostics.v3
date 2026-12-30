@@ -155,6 +155,8 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// For tests: what admission reserved for the last automatic analysis's
 	// result, which must cover what its snapshot retains.
 	def var lastReservation: long;
+	// Tests inspect the path index and the retained URIs before the maps go out of scope.
+	var inspectPublication: (OrderedStringMap<int>, OrderedStringMap<bool>) -> void;
 	var warn: string -> void;
 	var info: string -> void;
 	var development: LspDevelopmentAnalysis;
@@ -1185,6 +1187,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			if (owners[i] != ctx || !keep.add(run.keys[i], true)) continue;
 			lists.semantic(run.keys[i], ctx, inputs.versions, if(found[i] != null, found[i].extract(), []));
 		}
+		if (inspectPublication != null) inspectPublication(index, keep);
 		lists.clearOwned(ctx, keep);
 		if (ctx.analyzed != null && ctx.analyzed.versions == inputs.versions) {
 			var owned = Array<bool>.new(owners.length);

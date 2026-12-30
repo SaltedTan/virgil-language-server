@@ -247,8 +247,15 @@ def developmentRequest(t: Tester, n: int) {
 // {n} files.
 class CollidingProgramSession extends LspTestSession {
 	def messages = Vector<HashMap<string, JsonValue>>.new();
+	var publicationPaths: int;
+	var publicationUris: int;
 	new(n: int) super(ProjectTestFiles.fixture(Strings.format1("colliding-diagnostics/%d", n))) {
 		initialize(receive, JsonValue.Null);
+		server.rename.scheduler.inspectPublication = inspect;
+	}
+	def inspect(paths: OrderedStringMap<int>, uris: OrderedStringMap<bool>) {
+		publicationPaths = paths.length;
+		publicationUris = uris.length;
 	}
 	def receive(bytes: Array<byte>) {
 		messages.put(JsonValue.JObject.!(JsonRpcJsonParser.new(bytes).parseDocument()).v);
@@ -257,8 +264,6 @@ class CollidingProgramSession extends LspTestSession {
 // The fixture's sizes are fixed, so this test does not use scales().
 def test_semantic_publication(t: Tester) {
 	var small = cost(semanticPublication(t, _), 256), large = cost(semanticPublication(t, _), 512);
-	added(t, "a semantic publication", 256, 2, small.1);
-	added(t, "a semantic publication", 512, 2, large.1);
 	if (small.0 <= 0 || large.0 > 2 * small.0 + 2L * 32 * 512) {
 		t.fail3("a semantic publication compared %d keys at 512, against %d at %d", large.0, small.0, 256);
 	}
@@ -281,6 +286,9 @@ def semanticPublication(t: Tester, n: int) {
 	params["textDocument"] = JsonValue.JObject(doc);
 	s.server.handle(JsonRpcMessage.Notification("textDocument/didOpen", JsonRpcParams.ByName(params)).encode());
 	s.settle();
+	// Each map gets the colliding files and main.v3.
+	t.asserti(n + 1, s.publicationPaths);
+	t.asserti(n + 1, s.publicationUris);
 	var semantic = Vector<string>.new();
 	for (i < s.messages.length) {
 		var m = s.messages[i];
