@@ -447,6 +447,12 @@ local function main_checks()
     return string.format("lib/util/StringBuilder.v3:%d:7", class_line + 1)
   end)
 
+  local library_buf, library_id
+  local function library_client()
+    local attached = virgil_clients({ bufnr = library_buf })
+    return #attached == 1 and attached[1].initialized and attached[1]
+  end
+
   step("lazyvim.definition.gd", function()
     -- LazyVim maps gd for the buffer on LspAttach; a user can't press it sooner.
     wait_for("LazyVim's gd mapping", function()
@@ -460,10 +466,10 @@ local function main_checks()
     end)
     local cursor = vim.api.nvim_win_get_cursor(0)
     -- The library file is in the Virgil checkout, so it gets its own client.
-    local library_buf = vim.api.nvim_get_current_buf()
-    local other = wait_for("a client for the library file", function()
-      return virgil_clients({ bufnr = library_buf })[1]
-    end)
+    library_buf = vim.api.nvim_get_current_buf()
+    local other = wait_for("a client for the library file", library_client)
+    assert(other.id ~= client.id, "StringBuilder.v3 shares the project client")
+    library_id = other.id
     info("library file client %d, root %s", other.id, tostring(other.config.root_dir))
     vim.api.nvim_set_current_buf(words_buf)
     return string.format("jumped to %d:%d", cursor[1], cursor[2] + 1)
@@ -1756,6 +1762,10 @@ local function main_checks()
     for _, c in ipairs(virgil_clients()) do
       if current_only and not current[c.id] then others[c.id] = true else old[c.id] = true end
     end
+    assert(old[client.id], "project client missing before " .. command)
+    local library_group = current_only and others or old
+    assert(library_group[library_id] and vim.lsp.buf_is_attached(library_buf, library_id),
+      "library client missing or in the wrong restart group before " .. command)
     info("%s with clients %s%s", command, table.concat(vim.tbl_keys(old), ","),
       next(others) and (", leaving " .. table.concat(vim.tbl_keys(others), ",")) or "")
     local before = #O.published[words_uri]
@@ -1802,6 +1812,14 @@ local function main_checks()
       assert(not O.exits[id] and c and not c:is_stopped(), "client " .. id .. " of another buffer was stopped")
     end
     client = new
+    local other = wait_for("a client on StringBuilder.v3 after " .. command, library_client)
+    assert(other.id ~= client.id, "StringBuilder.v3 shares the restarted project client")
+    if current_only then
+      assert(other.id == library_id, "bare :lsp restart replaced the library client")
+    else
+      assert(not old[other.id], command .. " did not replace the library client")
+    end
+    library_id = other.id
     return string.format("old clients exited (%s); new client %d re-attached, TypeError republished%s",
       table.concat(statuses, "; "), new.id,
       next(others) and ("; clients of other buffers kept running (" .. table.concat(vim.tbl_keys(others), ",") .. ")") or "")
