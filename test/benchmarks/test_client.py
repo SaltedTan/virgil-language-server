@@ -49,9 +49,10 @@ class ValidationTest(unittest.TestCase):
             self.block.request = lambda *args: None
             with self.assertRaises(AssertionError):
                 self.block.snapshot(result)
-        for field, value in (("version", 0), ("current", False)):
+        for field, value in (("version", 0), ("version", True), ("version", 1.0), ("current", False), ("current", 1)):
             stale = copy.deepcopy(self.snapshot)
-            stale["documentVersions"][0][field] = value
+            current = next(d for d in stale["documentVersions"] if d["uri"] == self.block.uri)
+            current[field] = value
             with self.assertRaises(AssertionError):
                 self.block.snapshot(stale)
 
@@ -208,9 +209,12 @@ class ValidationTest(unittest.TestCase):
         self.block.validate_rename(good)
         missing = copy.deepcopy(good)
         missing["documentChanges"][0]["edits"].pop()
-        stale = copy.deepcopy(good)
-        stale["documentChanges"][0]["textDocument"]["version"] = 0
-        for result in (None, {"documentChanges": []}, missing, stale):
+        for version in (0, True, 1.0):
+            stale = copy.deepcopy(good)
+            stale["documentChanges"][0]["textDocument"]["version"] = version
+            with self.subTest(version=version), self.assertRaises(AssertionError):
+                self.block.validate_rename(stale)
+        for result in (None, {"documentChanges": []}, missing):
             with self.assertRaises(AssertionError):
                 self.block.validate_rename(result)
 
@@ -218,7 +222,8 @@ class ValidationTest(unittest.TestCase):
         good = {"uri": self.block.uri, "version": 1,
                 "diagnostics": [self.project["edits"]["semantic"]["expected"]]}
         self.block.validate_diagnostic("semantic", good)
-        for result in ({**good, "version": 0}, {**good, "diagnostics": []},
+        for result in ({**good, "version": 0}, {**good, "version": True}, {**good, "version": 1.0},
+                       {**good, "diagnostics": []},
                        {**good, "diagnostics": [self.project["edits"]["syntax"]["expected"]]}):
             with self.assertRaises(AssertionError):
                 self.block.validate_diagnostic("semantic", result)
@@ -257,7 +262,7 @@ class ValidationTest(unittest.TestCase):
         expected = self.project["edits"]["semantic"]["expected"]
         good = {"uri": self.block.uri, "version": 1, "diagnostics": [expected]}
         earlier = ({**good, "diagnostics": []}, {**good, "version": 2}, {**good, "version": None},
-                   {**good, "uri": self.block.uris[1]},
+                   {**good, "version": True}, {**good, "version": 1.0}, {**good, "uri": self.block.uris[1]},
                    {**good, "diagnostics": [self.project["edits"]["syntax"]["expected"]]},
                    {**good, "diagnostics": [{**expected, "range": self.project["query"]["range"]}]},
                    {**good, "diagnostics": [expected, expected]})
@@ -278,10 +283,11 @@ class ValidationTest(unittest.TestCase):
         self.block.version = 3
         good = {"uri": self.block.uri, "version": 3, "diagnostics": [expected]}
         # The parser's empty list and a configuration change's clearing come first.
-        earlier = ({**good, "diagnostics": []}, {**good, "version": 2}, {**good, "uri": self.block.uris[1]})
+        earlier = ({**good, "diagnostics": []}, {**good, "version": 2}, {**good, "version": 3.0},
+                   {**good, "uri": self.block.uris[1]})
         queue = [{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": p} for p in (*earlier, good)]
         self.block.s = mock.Mock(receive=lambda deadline: queue.pop(0))
-        self.assertEqual(self.block.publication(), good)
+        self.assertIs(self.block.publication(), good)
         self.block.s = mock.Mock(receive=lambda deadline: {"jsonrpc": "2.0", "id": 1, "method": "workspace/configuration"})
         with self.assertRaisesRegex(AssertionError, "unexpected pending request"):
             self.block.publication()
