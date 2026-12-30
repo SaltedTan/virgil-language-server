@@ -18,6 +18,8 @@ def make(t: Tester, text: string, verified: bool) -> AnalysisSnapshot {
 	if (verified) {
 		for (d in a.diagnostics) t.fail1("unexpected diagnostic: %s", d.toString());
 		t.assert(a.verified, "fixture verifies");
+	} else {
+		t.assert(a.parsed && !a.verified, "fixture parses with semantic errors");
 	}
 	var sized = AnalysisWire.encodeResultWithQueryCounted(1, 1, 1, a, 0, 0, [(PATH, a.occurrences(PATH))], null, null, null);
 	t.assertl(sized.1, long.view(sized.0.end()));
@@ -32,9 +34,19 @@ def find(text: string, needle: string) -> int {
 	for (i = 0; i + needle.length <= text.length; i++) if (Strings.equal(Arrays.range(text, i, i + needle.length), needle)) return i;
 	return -1;
 }
+def expectError(t: Tester, s: AnalysisSnapshot, text: string, needle: string, kind: string) {
+	var begin = find(text, needle);
+	if (begin < 0) return t.fail1("missing fixture text: %s", needle);
+	for (d in s.diagnostics) if (d.beginOffset == begin && Strings.equal(d.kind, kind)) return;
+	t.fail2("missing %s at %s", kind, needle);
+}
 def hint(t: Tester, s: AnalysisSnapshot, text: string, needle: string, label: string, local: bool) {
 	var begin = find(text, needle), c = s.fileIndex(PATH).hintCursor();
 	if (begin < 0) return t.fail1("missing fixture text: %s", needle);
+	if (local && label == null) {
+		var d = s.declarationAtOffset(PATH, begin);
+		if (d == null || d.kind != AnalysisDeclKind.LOCAL || d.range.beginOffset != begin) return t.fail1("missing local at %s", needle);
+	}
 	while (c.next()) {
 		if (c.begin != begin) continue;
 		t.assert((c.local > 0) == local, "hint kind");
@@ -68,6 +80,9 @@ def errors(t: Tester) {
 	var text = "component Bad { def run() { var missing = absent; var wrong: Unknown = null; var error = absent(); } }";
 	var s = make(t, text, false);
 	if (s == null) return;
+	expectError(t, s, text, "absent;", "UnresolvedIdentifier");
+	expectError(t, s, text, "Unknown", "UnresolvedType");
+	expectError(t, s, text, "absent()", "UnresolvedIdentifier");
 	for (name in ["missing =", "wrong:", "error ="]) hint(t, s, text, name, null, true);
 }
 def bounds(t: Tester) {
@@ -89,7 +104,9 @@ def elided_errors(t: Tester) {
 	for (name in ["deep-unknown", "wide-unknown"]) {
 		var text = System.fileLoad(Strings.format1("test/fixtures/analysis/inlay-hints/%s.v3", name));
 		var s = make(t, text, false);
-		if (s != null) hint(t, s, text, "bad =", null, true);
+		if (s == null) continue;
+		expectError(t, s, text, "Unknown", "UnresolvedType");
+		hint(t, s, text, "bad =", null, true);
 	}
 }
 def wire_utf8(t: Tester) {
