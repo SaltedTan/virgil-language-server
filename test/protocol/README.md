@@ -118,8 +118,8 @@ these steps to add a client:
    include only the new or refreshed captures in `CAPTURES_DIR`.
    The [normalizer's docstring](clients/normalize.py) owns the selection and
    normalization rules. Review the output for machine paths even when the
-   path guard passes. The normalizer is not run by `make test`, so rerun it
-   only to add or refresh a capture.
+   path guard passes. `make test` exercises normalization on temporary
+   examples. Run the command above only to add or refresh a capture.
 7. Keep raw logs out of the repository: they contain source text and machine
    paths. Commit only the normalized `messages.json` and `fixture.json`.
 
