@@ -372,16 +372,14 @@ class CoverageTest(unittest.TestCase):
             if fact not in defined:
                 continue
             allowed = possible[fact]
-            covered = []
             for key, values in sides.items():
                 for value in values:
                     if not any(RESULTS.same(value, option) for option in allowed):
                         problems.append(f"condition {key}: {json.dumps(value)} is not a value of fact {fact}")
-            for key, values in sides.items():
                 other = self.conditions[key]["alternative"]
                 if key > other:
                     continue
-                theirs = used.get(fact, {}).get(other)
+                theirs = sides.get(other)
                 if theirs is None:
                     problems.append(f"condition {key}: its alternative {other} doesn't name the fact {fact}")
                     continue
@@ -389,14 +387,23 @@ class CoverageTest(unittest.TestCase):
                     if any(RESULTS.same(value, mine) for mine in theirs):
                         problems.append(f"condition {key} and its alternative {other} both take "
                                         f"{json.dumps(value)}")
-                    covered.append(value)
-                covered += theirs
-            missing = [value for value in allowed
-                       if not any(RESULTS.same(value, mine) for mine in covered)]
-            if missing:
-                problems.append(f"fact {fact}: no side takes "
-                                + ", ".join(json.dumps(value) for value in missing))
+                covered = values + theirs
+                missing = [value for value in allowed
+                           if not any(RESULTS.same(value, mine) for mine in covered)]
+                if missing:
+                    problems.append(f"conditions {key} and {other}, fact {fact}: no side takes "
+                                    + ", ".join(json.dumps(value) for value in missing))
         self.assertEqual([], problems)
+
+    def test_each_pair_must_cover_its_fact_even_when_another_pair_uses_it(self):
+        mutant = CoverageTest("test_a_fact_decides_each_alternative")
+        mutant.manifest = copy.deepcopy(self.manifest)
+        mutant.conditions = by_id(mutant.manifest["conditions"])
+        # The file-watching pair handles null. The restart pair handles only true and false.
+        for key in ("builtin-lsp-command", "lspconfig-restart-command"):
+            mutant.conditions[key]["decidedBy"]["fact"] = "didChangeWatchedFilesDynamicRegistration"
+        with self.assertRaisesRegex(AssertionError, "builtin-lsp-command.*no side takes null"):
+            mutant.test_a_fact_decides_each_alternative()
 
     def test_a_condition_always_holds_only_in_suites_that_run_its_checks(self):
         for changes, message in (
