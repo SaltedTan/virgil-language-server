@@ -969,6 +969,17 @@ def bounds(result, smoke):
     }
 
 
+def verify_compiler_inputs(inputs):
+    # Compare the bytes used to build the fixture, without reading the
+    # checkout again. verify_inputs checks for later edits at the end.
+    files = json.loads(bench.corpus.MANIFEST.read_text())["projects"]["aeneas"]["files"]
+    expected = {f["path"]: f["sha256"] for f in files}
+    actual = {path: digest for path, digest in inputs.items() if path.startswith("vendor/virgil/")}
+    if expected != actual:
+        changed = sorted(p for p in expected.keys() | actual.keys() if expected.get(p) != actual.get(p))
+        raise Finding(("Aeneas sources differ from the benchmark corpus", changed))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, default=ROOT / "build/bench/virgil-lsp")
@@ -1016,6 +1027,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="soak-", dir=args.work_dir.resolve()) as temp:
             corpus = states.Corpus(args.exe, Path(temp))
             project, _, queries, charge = sessions.pressure_project(corpus, states, CONTEXTS, "soak")
+            verify_compiler_inputs(corpus.inputs)
             (project["base"] / ".virgil-lsp.json").write_text(json.dumps(project["config"]))
             inputs = input_bounds(project)
             result["fixture"] = {"sha256": fixture_hash(project["base"]), "cache_charge_bytes": charge,

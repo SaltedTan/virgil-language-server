@@ -61,6 +61,21 @@ def admission(retained, incoming, latest, pinned=0, protected=None, outcome=1, b
 
 
 class ScheduleTest(unittest.TestCase):
+    def test_soak_rejects_changed_compiler_input_before_start(self):
+        original = Path.read_bytes
+        program = ROOT / "vendor/virgil/aeneas/src/core/Program.v3"
+
+        def changed(path):
+            return original(path) + (b"\n// changed\n" if path == program else b"")
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(Path, "read_bytes", changed), \
+                patch.object(sys, "argv", ["bench-memory-soak.py", "--smoke", "--work-dir", temp, "--cpu", "none"]), \
+                patch.object(soak, "default_max_analyses", return_value=100), \
+                patch.object(soak.bench, "binary_info", return_value={}), \
+                patch.object(soak, "Soak", side_effect=AssertionError("started with changed input")):
+            with self.assertRaisesRegex(soak.Finding, "Program.v3"):
+                soak.main()
+
     def test_full_plan_counts(self):
         counts = soak.expected_counts(soak.plan(False))
         self.assertEqual(counts, {"measured.analyze": 240, "measured.temporary": 80, "measured.reopen": 8,
@@ -490,6 +505,7 @@ print("    Replace the analysis worker after n analyses (default 100).")
                                     "--exe", str(exe), "--work-dir", temp), \
                         patch.object(soak.states, "Corpus", return_value=Mock(inputs={})), \
                         patch.object(soak.sessions, "pressure_project", return_value=(project, None, [], 0)), \
+                        patch.object(soak, "verify_compiler_inputs"), \
                         patch.object(soak, "input_bounds", return_value={}), patch.object(soak, "bounds", return_value=bounds), \
                         patch.object(soak.Soak, "__init__", init), patch.object(soak.Soak, "start"), \
                         patch.object(soak.Soak, "cycle"), contextlib.redirect_stderr(io.StringIO()), \
