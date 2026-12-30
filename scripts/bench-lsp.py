@@ -789,6 +789,11 @@ def parse_work_inputs(name, project):
             "member_sha256": corpus.sha256(member.read_bytes()), "option": PARSE_WORK_OPTION}
 
 
+def matches_version(value, expected):
+    # JSON true and 1.0 compare equal to 1 in Python. Disk documents require null.
+    return type(value) is type(expected) and value == expected
+
+
 class Block:
     def __init__(self, exe, project, args, row, mover=None, protocol=None):
         self.exe, self.p, self.args, self.row, self.mover = exe, project, args, row, mover
@@ -824,9 +829,12 @@ class Block:
         if result is None:
             result = self.request("virgil-lsp/snapshot")
         check(result is not None and result["diagnostics"] == (diagnostics or []), result)
-        check(result["documentVersions"] == [
-            {"uri": uri, "version": self.version if uri == self.uri else None, "current": True}
-            for uri in self.uris], result)
+        versions = result["documentVersions"]
+        check(isinstance(versions, list) and len(versions) == len(self.uris), result)
+        for uri, document in zip(self.uris, versions):
+            check(isinstance(document, dict) and set(document) == {"uri", "version", "current"} and
+                  document["uri"] == uri and document["current"] is True and
+                  matches_version(document["version"], self.version if uri == self.uri else None), result)
         check(not complete or self.snapshot_complete(result), ("snapshot is not complete", result))
         return result
 
@@ -878,6 +886,10 @@ class Block:
         self.definition(self.request("textDocument/definition", self.query))
         self.snapshot()
 
+    def current_diagnostics(self, params):
+        return (params["uri"] == self.uri and matches_version(params.get("version"), self.version)
+                and bool(params["diagnostics"]))
+
     def diagnostic(self, kind, extra=""):
         self.change(self.text + self.p["edits"][kind]["append"] + extra)
         deadline = time.monotonic() + 60
@@ -885,13 +897,13 @@ class Block:
             msg = self.s.receive(deadline)
             check("id" not in msg, ("unexpected pending request", msg))
             params = msg["params"]
-            if params["uri"] == self.uri and params.get("version") == self.version and params["diagnostics"]:
+            if self.current_diagnostics(params):
                 return params
 
     def validate_diagnostic(self, kind, result, expected=None):
         expected = expected or self.p["edits"][kind]["expected"]
-        check(result == {"uri": self.uri, "version": self.version,
-                         "diagnostics": [expected]}, (kind, result))
+        check(isinstance(result, dict) and set(result) == {"uri", "version", "diagnostics"} and
+              self.current_diagnostics(result) and result["diagnostics"] == [expected], (kind, result))
 
     def validate_completion(self, result):
         check(isinstance(result, dict) and any(item["label"] == self.p["completion_label"] and
@@ -1021,8 +1033,7 @@ class Block:
             if "id" not in msg:
                 check(msg.get("method") == "textDocument/publishDiagnostics", ("editor notification", msg))
                 params = msg["params"]
-                if (final_change_sent() and params["uri"] == self.uri and
-                        params.get("version") == self.version and params["diagnostics"]):
+                if final_change_sent() and self.current_diagnostics(params):
                     self.validate_diagnostic("semantic", params, inputs["expected"])
                     if diagnostic_ns is None:
                         diagnostic_ns = received
@@ -1203,8 +1214,7 @@ class Block:
             if "id" in msg:
                 check(msg["id"] in ids, ("unexpected burst reply", msg))
                 replies[msg["id"]] = (msg, elapsed)
-            elif (msg["params"]["uri"] == self.uri and
-                  msg["params"].get("version") == self.version and msg["params"]["diagnostics"]):
+            elif self.current_diagnostics(msg["params"]):
                 self.validate_diagnostic("semantic", msg["params"])
                 diagnostic_ms = elapsed
         for id in ids[:-1]:
@@ -1235,7 +1245,7 @@ class Block:
         actual = []
         for change in result["documentChanges"]:
             document = change["textDocument"]
-            check(document["version"] == (self.version if document["uri"] == self.uri else None), change)
+            check(matches_version(document["version"], self.version if document["uri"] == self.uri else None), change)
             for edit in change["edits"]:
                 check(edit["newText"] == self.p["rename_to"], edit)
                 actual.append({"uri": document["uri"], "range": edit["range"]})
@@ -1324,7 +1334,8 @@ class Block:
             now = time.perf_counter_ns()
             check("id" not in msg, ("unexpected pending request", msg))
             params = msg["params"]
-            if params["uri"] == self.uri and params.get("version") == 1 and params["diagnostics"] == expected:
+            if (params["uri"] == self.uri and matches_version(params.get("version"), 1) and
+                    params["diagnostics"] == expected):
                 return now, seen
             seen.append({"uri": params["uri"], "version": params.get("version"),
                          "codes": [d.get("code") for d in params["diagnostics"]], "ms": (now - launch) / 1e6})
@@ -1380,7 +1391,7 @@ class Block:
             msg = self.s.receive(deadline)
             check("id" not in msg, ("unexpected pending request", msg))
             params = msg["params"]
-            if params["uri"] == self.uri and params.get("version") == self.version and params["diagnostics"]:
+            if self.current_diagnostics(params):
                 return params
 
     def configure(self, config):
