@@ -271,7 +271,7 @@ The server learns about changes made outside the editor, such as a checkout, fro
 - Events about nonlocal URIs are ignored. A notification with a malformed event is ignored as a whole and logged.
 - Each reported change to a source replaces its disk stamp, so snapshots that read the file from disk stop being current, and an analysis that was running when the event arrived is discarded rather than published (see [Analysis snapshots](architecture.md#analysis-snapshots-partly-present)).
 
-Clients that send no file events keep refreshing on use: configuration bytes are read again on the occasions listed above, closed-source edits are read on the next scheduled analysis, and created or deleted sources are noticed only by an explicit project analysis request or a configuration change. Restart the server to discover unopened configurations added elsewhere in the workspace. Neovim 0.11.6 on Linux declares `didChangeWatchedFiles.dynamicRegistration = false`, so the shipped Neovim configurations are such clients ([Neovim setup](../editors/nvim/README.md#changes-on-disk)).
+Clients that send no file events keep refreshing on use: configuration bytes are read again on the occasions listed above, closed-source edits are read on the next scheduled analysis, and so are deleted sources if that analysis reads the files. Created sources are noticed only by an explicit project analysis request or a configuration change. Restart the server to discover unopened configurations added elsewhere in the workspace. Neovim 0.11.6 on Linux declares `didChangeWatchedFiles.dynamicRegistration = false`, so the shipped Neovim configurations are such clients ([Neovim setup](../editors/nvim/README.md#changes-on-disk)).
 
 ## Security
 

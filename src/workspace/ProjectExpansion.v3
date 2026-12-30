@@ -93,7 +93,12 @@ class ProjectExpansion(store: DocumentStore, maxFiles: int, maxBytes: int) {
 				if (!seen.add(path)) continue;
 				if (sources.length >= maxFiles) { error(ProjectConfigCode.EXPANSION_LIMIT, "project selects too many source files"); return; }
 				var fd = ProjectFiles.open(path, false);
-				if (fd < 0) { error(ProjectConfigCode.SOURCE_IO, "selected source is no longer a readable regular file"); return; }
+				if (fd < 0) {
+					// Deleted since it was found, as if it had never been there.
+					if (ProjectFiles.absent(fd)) continue;
+					error(ProjectConfigCode.SOURCE_IO, "selected source is no longer a readable regular file");
+					return;
+				}
 				var meta = HostOs.fileMetadata(fd);
 				HostOs.close(fd);
 				if (meta.0 != ProjectFiles.REGULAR || meta.1 < 0) { error(ProjectConfigCode.SOURCE_IO, "selected source is no longer a readable regular file"); return; }
@@ -137,7 +142,12 @@ class ProjectExpansion(store: DocumentStore, maxFiles: int, maxBytes: int) {
 		var entries = ProjectFiles.list(path, ProjectLimits.MAX_VISITS - visits);
 		visits += entries.examined;
 		if (entries.overflow) { error(ProjectConfigCode.EXPANSION_LIMIT, "project directory traversal limit exceeded"); return; }
-		if (entries.names == null) { error(ProjectConfigCode.SOURCE_IO, "cannot enumerate project directory"); return; }
+		if (entries.names == null) {
+			// Deleted since its parent was listed.
+			if (relative.length > 0 && entries.missing) return;
+			error(ProjectConfigCode.SOURCE_IO, "cannot enumerate project directory");
+			return;
+		}
 		for (i < entries.names.length) {
 			var entry = entries.names[i];
 			if (!ProjectGlob.segment(if(recursive, "*", part), entry)) continue;

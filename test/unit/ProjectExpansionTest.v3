@@ -18,6 +18,7 @@ def X = [
 	T("ProjectFiles:load", test_load),
 	T("ProjectFiles:load_changed_length", test_load_changed_length),
 	T("ProjectExpansion:unreadable_matches", test_unreadable_matches),
+	T("ProjectExpansion:deleted_while_expanding", test_deleted_while_expanding),
 	T("ProjectExpansion:unrelated_and_excluded_entries", test_unrelated_and_excluded_entries),
 	T("ProjectExpansion:colliding_names", test_colliding_names),
 	T("ProjectExpansion:source_uris", test_source_uris),
@@ -1077,6 +1078,28 @@ def checkUris(t: Tester, when: string, count: int, sources: Array<ProjectSource>
 		versions[i] = version(fresh);
 	}
 	t.assert(LspAnalysisCapture.matchesSources(versions, sources), Strings.format1("%s: the converted URIs match", when));
+}
+// Files and directories deleted between being listed and being opened are left
+// out, as if they had been deleted before. A child process keeps creating and
+// deleting a directory of sources until it writes the done file.
+def test_deleted_while_expanding(t: Tester) {
+	var base = ProjectTestFiles.fixture("partial-analysis"), done = ProjectFiles.join(base, "done");
+	var p = definition("{\"name\":\"p\",\"sources\":[\"A.v3\",\"gone/**/*.v3\"]}");
+	var script = "cd \"$1\"; for i in $(seq 40); do mkdir -p gone/sub && touch $(seq -f gone/sub/f%03g.v3 100) && rm -rf gone; done; touch \"$1/done\"\x00";
+	var pid = HostOs.spawn(["/bin/sh\x00", "-c\x00", script, "sh\x00", Arrays.concat(base, "\x00")], [0, 1, 2]);
+	t.assert(pid > 0, "the child started");
+	if (pid <= 0) return;
+	var partial = 0, start = System.ticksMs();
+	while (ProjectFiles.missing(done) && System.ticksMs() - start < 30000) {
+		var r = expand(base, null, p);
+		if (r.diagnostics.length > 0) { t.fail(r.diagnostics[0].message); break; }
+		if (r.sources.length > 1) partial++;
+	}
+	var status = Array<int>.new(1);
+	t.asserti(pid, HostOs.wait(pid, status));
+	t.asserti(0, status[0]);
+	t.assert(partial > 0, "some expansions found the directory's files");
+	ProjectTestFiles.remove(t, done);
 }
 def removeFixture(t: Tester, path: string) {
 	var pid = HostOs.spawn(["/bin/rm\x00", "-f\x00", Arrays.concat(path, "\x00")], [0, 1, 2]);

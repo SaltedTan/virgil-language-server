@@ -63,6 +63,10 @@ def X = [
 	T("LspSemanticDiagnostics:failed_waiter_refreshes_configuration", test_failed_waiter_refreshes_configuration),
 	T("LspSemanticDiagnostics:failed_symbol_waiter_refreshes_configuration", test_failed_symbol_waiter_refreshes_configuration),
 	T("LspSemanticDiagnostics:failed_start_reconciles_configuration", test_failed_start_reconciles_configuration),
+	T("LspSemanticDiagnostics:deleted_source_idle", test_deleted_source(_, true)),
+	T("LspSemanticDiagnostics:deleted_source_scheduled", test_deleted_source(_, false)),
+	T("LspSemanticDiagnostics:deleted_source_other_project", test_deleted_source_other_project),
+	T("LspSemanticDiagnostics:unreadable_source_warns", test_unreadable_source_warns),
 	T("LspSemanticDiagnostics:partial_failed_completion_workspace_symbols", test_partial_failed_completion_workspace_symbols),
 	T("LspSemanticDiagnostics:long_symbol_query_reconciles_configuration", test_long_symbol_query_reconciles_configuration),
 	T("LspSemanticDiagnostics:partial_idle_completes", test_partial_idle_completes),
@@ -2390,17 +2394,15 @@ def test_failed_symbol_waiter_refreshes_configuration(t: Tester) {
 // update that started it has reconciled. The change still pending makes the
 // poll timeout 0, so the next poll retires the replaced context and analyzes
 // the new project without waiting for a message. Here the debounced analysis
-// of an edit fails to capture closed B.v3, which is gone, and the project
-// file no longer lists it; no file event reports either.
+// of an edit fails to capture closed B.v3, which is too large now, and the
+// project file no longer lists it; no file event reports either.
 def test_failed_start_reconciles_configuration(t: Tester) {
 	var s = CompletionFailureSession.new(t);
 	var file = s.server.projects.FILE, config = System.fileLoad(ProjectFiles.join(s.base, file));
 	var ctx = s.context(), before = s.failures;
 	s.edit(PARTIAL_A);
 	s.write(file, "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"A.v3\",\"C.v3\"]}]}");
-	var pid = HostOs.spawn(["/bin/rm\x00", "-f\x00", Arrays.concat(ProjectFiles.join(s.base, "B.v3"), "\x00")], [0, 1, 2]);
-	var status = Array<int>.new(1);
-	t.assert(pid > 0 && HostOs.wait(pid, status) == pid && status[0] == 0, "B.v3 removed");
+	s.write("B.v3", tooLarge());
 	var fds = Array<int>.new(4);
 	while (s.failures == before && s.server.analyzing()) {
 		var count = s.supervisor.pollFds(fds, 0);
@@ -2421,6 +2423,87 @@ def test_failed_start_reconciles_configuration(t: Tester) {
 	s.server.close();
 	s.write(file, config);
 	s.write("B.v3", PARTIAL_B);
+}
+// More than an analysis can read.
+def tooLarge() -> string {
+	var text = Array<byte>.new(LspAnalysisCapture.MAX_SOURCE_BYTES + 1);
+	for (i < text.length) text[i] = '\n';
+	return text;
+}
+def GLOB_CONFIG = "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"*.v3\"]}]}";
+// A source is deleted, and the analysis that is due, the {idle} completion or
+// a scheduled one, starts before the file event arrives (#732). The project
+// drops the file without a warning, as it does for the event.
+def test_deleted_source(t: Tester, idle: bool) {
+	var original = System.fileLoad(ProjectFiles.join(partialBase(t, PARTIAL_C), ".virgil-lsp.json"));
+	for (config in [GLOB_CONFIG, original]) {
+		var s = PartialScheduler.new(t, PARTIAL_C_ERROR).idleCompletion(if(idle, IDLE_MS));
+		ProjectTestFiles.write(t, s.path(".virgil-lsp.json"), config);
+		s.open(t, "A.v3", PARTIAL_A);
+		var ctx = s.context();
+		s.semantic.schedule([ctx], false);
+		s.settle();
+		t.assert(ctx.snapshot != null && !ctx.snapshot.complete, "the first analysis is partial");
+		var errors = published(s.messages.copy(), s.uri("C.v3"));
+		t.assert(errors != null && errors.length == 1, "the closed file's error is published");
+		if (!idle) s.semantic.schedule([ctx], true);
+		ProjectTestFiles.remove(t, s.path("C.v3"));
+		s.semantic.advance(10 * IDLE_MS);
+		s.semantic.onPoll();
+		s.settle();
+		t.asserti(0, count(s.messages.copy(), "window/showMessage"));
+		t.assert(ctx.config.current && ctx.sources.length == 2, "the project dropped the deleted file");
+		t.assert(ctx.snapshot != null && ctx.snapshot.paths.length == 2, "the other files were analyzed");
+		t.assertz(idle, ctx.snapshot != null && ctx.snapshot.complete);
+		t.assert(ctx.completionFailure == null, "no failure is latched");
+		errors = published(s.messages.copy(), s.uri("C.v3"));
+		t.assert(errors != null && errors.length == 0, "the deleted file's error is cleared");
+		s.close();
+		ProjectTestFiles.write(t, s.path(".virgil-lsp.json"), original);
+	}
+}
+// Looking up the files again for one project's deleted source also drops one
+// that only another project lost. Its event then finds the file in no
+// project, so the other project is analyzed again now.
+def test_deleted_source_other_project(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0), file = s.path(".virgil-lsp.json");
+	var original = System.fileLoad(file);
+	ProjectTestFiles.write(t, file, "{\"version\":1,\"projects\":[{\"name\":\"p\",\"sources\":[\"A.v3\",\"C.v3\"]},{\"name\":\"q\",\"sources\":[\"A.v3\",\"B.v3\"]}]}");
+	ProjectTestFiles.write(t, s.path("B.v3"), "component Use {\n\tdef total() -> int { return missing; }\n}\n");
+	s.open(t, "A.v3", PARTIAL_A);
+	var p = s.context(), q = s.projects.forDocument(s.uri("B.v3")).active;
+	t.assert(p != null && q != null && p != q, "two projects");
+	s.semantic.schedule([p, q], false);
+	s.settle();
+	var errors = published(s.messages.copy(), s.uri("B.v3"));
+	t.assert(errors != null && errors.length == 1, "the other project's error is published");
+	s.semantic.schedule([p], true);
+	ProjectTestFiles.remove(t, s.path("B.v3"));
+	ProjectTestFiles.remove(t, s.path("C.v3"));
+	s.settle();
+	t.asserti(0, count(s.messages.copy(), "window/showMessage"));
+	t.asserti(1, p.sources.length);
+	t.asserti(1, q.sources.length);
+	t.assert(q.snapshot != null && q.snapshot.paths.length == 1, "the other project was analyzed again");
+	errors = published(s.messages.copy(), s.uri("B.v3"));
+	t.assert(errors != null && errors.length == 0, "its deleted file's error is cleared");
+	s.close();
+	ProjectTestFiles.write(t, file, original);
+}
+// A source that exists but can't be read still fails the analysis, with a
+// warning, and the project keeps it.
+def test_unreadable_source_warns(t: Tester) {
+	var s = PartialScheduler.new(t, PARTIAL_C).idleCompletion(0), ctx = s.context();
+	s.open(t, "A.v3", PARTIAL_A);
+	s.semantic.schedule([ctx], false);
+	s.settle();
+	var snapshot = ctx.snapshot;
+	ProjectTestFiles.write(t, s.path("C.v3"), tooLarge());
+	s.semantic.schedule([ctx], false);
+	s.settle();
+	t.asserti(1, count(s.messages.copy(), "window/showMessage"));
+	t.assert(ctx.sources.length == 3 && ctx.snapshot == snapshot, "the project keeps its files and last result");
+	s.close();
 }
 def expectFailureSymbols(t: Tester, s: CompletionFailureSession, id: int, complete: bool, what: string) {
 	if (!complete) return noSymbols(t, s, id, what);
