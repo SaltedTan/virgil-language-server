@@ -14,6 +14,7 @@ import reply_shapes  # noqa: E402
 from reply_shapes import ReplyValidator, ShapeError, UnsupportedModelPath  # noqa: E402
 import shapes  # noqa: E402
 from shape_model import Model  # noqa: E402
+from worker import Session  # noqa: E402
 
 MODEL = Model()
 URI = "file:///work/Main.v3"
@@ -291,6 +292,17 @@ class Integration(unittest.TestCase):
         s.expected = expected
         s.replies = shapes.Replies(MODEL)
         return s
+
+    def test_shared_session_rejects_malformed_responses(self):
+        error = {"code": -32603, "message": "failed"}
+        for fields in ({"id": True, "result": None}, {"id": 1.0, "result": None},
+                       {"id": 1, "result": None, "error": error}, {"id": 1}):
+            with self.subTest(fields=fields):
+                s = Session.__new__(Session)
+                s.transcript, s.answered, s.waiting = [], set(), {}
+                s.buffer = shapes.frame({"jsonrpc": "2.0", **fields})
+                with self.assertRaises(AssertionError):
+                    s.reply(1)
 
     def test_session_checks_successes_but_never_error_replies(self):
         deadline = time.monotonic() + 1
