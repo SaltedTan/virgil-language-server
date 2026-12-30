@@ -100,6 +100,17 @@ def run(exe, root, types, names, support):
         s.close()
 
 
+def check_box_hints(actual, previous, target=None):
+    # Only the link may change. Both calls still have their type and parameter hints.
+    label = {'value': ': Box'}
+    if target is not None:
+        label['location'] = target
+    assert len(actual) == 4, actual
+    assert actual[::2] == [dict(h, label=[label]) for h in previous[::2]], actual
+    assert actual[1::2] == previous[1::2], actual
+    assert [h['label'] for h in actual[1::2]] == ['count:', 'count:'], actual
+
+
 def cross_file(exe, root):
     path, library = root / 'Main.v3', root / 'Library.v3'
     text = 'component Main { def run() { var a = Library.make(1); var b = Library.make(2); } }\n'
@@ -120,8 +131,7 @@ def cross_file(exe, root):
         # Repeated links share conversion only within this request; a later
         # request must notice an unreported disk edit in the target file.
         library.write_text('// shifted on disk\n' + lib)
-        stale = query(s, path)
-        assert all('location' not in h['label'][0] for h in stale[::2]), stale
+        check_box_hints(query(s, path), first)
         library.write_text(lib)
         assert query(s, path) == first
         before_open = len(s.refreshes)
@@ -350,8 +360,9 @@ def fallback(exe, root):
         broken_lib = lib.replace('var inside =', 'var bad = ;\n    var inside =')
         change(s, library, broken_lib, 2)
         linked = query(s, path)
-        for h in linked[::2]:
-            assert h['label'][0]['location'] == {'uri': library.as_uri(), 'range': {'start': position(broken_lib, 'class Box', 6), 'end': position(broken_lib, 'class Box', 9)}}, h
+        target = {'uri': library.as_uri(), 'range': {'start': position(broken_lib, 'class Box', 6),
+                                                    'end': position(broken_lib, 'class Box', 9)}}
+        check_box_hints(linked, hints, target)
         before = len(s.refreshes)
         change(s, library, broken_lib, 3)
         assert query(s, path) == linked
