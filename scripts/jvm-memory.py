@@ -71,9 +71,6 @@ FLAGS = ("MaxHeapSize", "InitialHeapSize", "ThreadStackSize", "UseSerialGC", "Us
          "ReservedCodeCacheSize", "MaxMetaspaceSize", "CompressedClassSpaceSize", "TieredStopAtLevel",
          "CICompilerCount", "ParallelGCThreads", "ConcGCThreads", "UseSharedSpaces")
 REPLACED = re.compile(r"replacing analysis worker (\d+) (.*)")
-# Each launched server starts a session and process group of its own, which
-# its waiters, workers, and retired workers' waiters share; see launch().
-GROUPS = []
 
 
 def fail(message):
@@ -107,16 +104,14 @@ def wrap(out, command):
     os._exit(exit_code(status))
 
 
-def launch(exe, *options):
-    """A Session in a new process group, recorded so that stop_group() can end all of it.
-
-    A waiter (see wrap) outlives a retired worker's launcher on purpose, so
-    killing Session.proc, the launcher, isn't enough; nothing in the chain
-    leaves the group.
-    """
-    s = Session(exe, *options, start_new_session=True)
-    GROUPS.append(s.proc.pid)
-    return s
+def close_session(s, settle=0.0):
+    # A retired worker's waiter may outlive the launcher. Finish the
+    # session's group here, before another session can reuse its number.
+    try:
+        s.close()
+    finally:
+        leftover = stop_group(s.proc.pid, settle)
+    return leftover
 
 
 def group_alive(pgid):
@@ -147,7 +142,9 @@ def stop_group(pgid, settle=0.0, grace=5.0):
     """
     deadline = time.monotonic() + settle
     reap(pgid)
-    while group_alive(pgid) and time.monotonic() < deadline:
+    while time.monotonic() < deadline:
+        if not group_alive(pgid):
+            return None
         time.sleep(0.05)
         reap(pgid)
     needed = None
@@ -334,20 +331,20 @@ def summary(values):
 
 def startup_once(exe):
     start = time.perf_counter()
-    s = launch(exe)
+    s = Session(exe, start_new_session=True)
     try:
         s.initialize()
         elapsed = (time.perf_counter() - start) * 1000
         s.shutdown()
         return elapsed
     finally:
-        s.close()
+        close_session(s)
 
 
 def cold_session(config, files):
     """A fresh process pair: its first analysis (a cold server and worker) and its second."""
     uris = [(ROOT / f["path"]).as_uri() for f in files]
-    s = launch(config["dir"] / "plain" / "virgil-lsp")
+    s = Session(config["dir"] / "plain" / "virgil-lsp", start_new_session=True)
     times = []
     try:
         s.initialize()
@@ -360,7 +357,7 @@ def cold_session(config, files):
                 fail(f"cold analysis {i} failed: {json.dumps(result)[:500]}")
         s.shutdown()
     finally:
-        s.close()
+        close_session(s)
     return times
 
 
@@ -375,9 +372,9 @@ def boundary_session(config, project, files, args, jars, limit):
                 path.unlink()
     exe = config["dir"] / ("hwm" if args.wrap else "plain") / "virgil-lsp"
     uris = [(ROOT / f["path"]).as_uri() for f in files]
-    s = launch(exe, *options)
     record = {"config": config["name"], "project": project, "limit": limit, "wrapped": args.wrap,
               "analyses": [], "replacements": [], "processes": {}, "nmt": None}
+    s = Session(exe, *options, start_new_session=True)
     try:
         s.initialize()
         s.send("initialized", {}, request=False)
@@ -402,7 +399,7 @@ def boundary_session(config, project, files, args, jars, limit):
         print("server stderr:", s.logs()[-4000:], file=sys.stderr)
         raise
     finally:
-        s.close()
+        record["leftover_signal"] = close_session(s, settle=5.0)
     record["replacements"] = [{"pid": int(m[1]), "why": m[2]} for m in REPLACED.finditer(logs)]
     if args.wrap:
         # A retired worker ends once it reads the end of its request pipe.
@@ -413,8 +410,6 @@ def boundary_session(config, project, files, args, jars, limit):
                and time.monotonic() < deadline):
             time.sleep(0.1)
         record["hwm"] = [{"role": p.name.split("-", 1)[0], **read_time(p.with_suffix(".time"))} for p in starts]
-    # Normally empty by now; anything left is stopped, and the record says how.
-    record["leftover_signal"] = stop_group(s.proc.pid, settle=5.0)
     a, warm_from = record["analyses"], max(1, limit - 20)
     record["summary"] = {
         "first_ms": a[0],
@@ -601,8 +596,6 @@ def main():
             print("jvm-memory smoke: startup, cold analyses, restart boundary, high-water marks, and flags passed",
                   file=sys.stderr)
     finally:
-        for pgid in GROUPS:
-            stop_group(pgid)
         if not args.work:
             shutil.rmtree(work, ignore_errors=True)
     return 0

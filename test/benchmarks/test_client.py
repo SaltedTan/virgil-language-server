@@ -1324,6 +1324,30 @@ class JvmScratchTest(unittest.TestCase):
                                           f"exec '{shutil.which('true')}' -Dvirgil.lsp.executable=$0\n")
             (self.root / (name + ".jar")).touch()
 
+    def test_cleanup_never_revisits_a_previous_session(self):
+        spec = importlib.util.spec_from_file_location("memory", ROOT / "scripts/jvm-memory.py")
+        memory = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(memory)
+        first, second = mock.Mock(), mock.Mock()
+        first.proc.pid, second.proc.pid = 41, 42
+        second.initialize.side_effect = RuntimeError("startup failed")
+        # Once the second session starts, 41 belongs to an unrelated group.
+        signals = []
+
+        def killpg(pid, sig):
+            if (pid == 41 and not second.initialize.called) or (pid, signal.SIGCONT) in signals:
+                raise ProcessLookupError
+            if sig:
+                signals.append((pid, sig))
+
+        argv = ["jvm-memory.py", "--exe", str(self.root / "virgil-lsp"),
+                "--smoke", "--startup-only", "--config", "test||"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(memory, "Session", side_effect=[first, second]), \
+                mock.patch.object(memory, "reap"), mock.patch.object(os, "killpg", killpg):
+            with self.assertRaisesRegex(RuntimeError, "startup failed"):
+                memory.main()
+        self.assertEqual(signals, [(42, signal.SIGTERM), (42, signal.SIGCONT)])
+
     def prepare(self, name):
         return subprocess.run([sys.executable, ROOT / "scripts/jvm-memory.py", "--smoke", "--prepare",
                                "--exe", self.root / "virgil-lsp", "--work", self.work, "--config", name + "||"],
