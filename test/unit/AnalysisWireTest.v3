@@ -1905,22 +1905,22 @@ def test_invalid_scope_answers(t: Tester) {
 	var sources = scopeSources(), analysis = AeneasAdapter.analyzeForScope(sources, [], null, false);
 	var empty = scopedResult(analysis, AnalysisScopeAnswer.new([], [], -1, false), true);
 	t.assert(Arrays.equal<byte>("\x00\x7F\x00\x00", Arrays.range(empty, empty.length - 4, empty.length)), "an empty answer is four bytes");
-	var declarations = decodeScoped(empty, true).snapshot.declarations.length;
-	t.assert(declarations >= 3, "the result has declarations");
+	var declarationCount = decodeScoped(empty, true).snapshot.declarations.length;
+	t.assert(declarationCount >= 3, "the result has declarations");
 	// Well-formed: two candidates at levels 0 and 2, truncated.
 	var good = decodeScoped(withScopeTail(empty, DataWriter.new().putb(1).put_sleb32(0).put_sleb32(2)
 		.put_sleb32(1).put_sleb32(0).put_sleb32(0).put_sleb32(2).put_sleb32(0)), true);
 	t.assert(good != null && good.snapshot.scope.truncated && good.snapshot.scope.declarations.length == 2, "a hand-built answer decodes");
 	var tails = [
-		("invalid flags", DataWriter.new().putb(2).put_sleb32(-1).put_sleb32(0)),
-		("invalid this level", DataWriter.new().putb(0).put_sleb32(-2).put_sleb32(0)),
+		("invalid flags", DataWriter.new().putb(2).put_sleb32(-1).put_sleb32(0).put_sleb32(0)),
+		("invalid this level", DataWriter.new().putb(0).put_sleb32(-2).put_sleb32(0).put_sleb32(0)),
 		("negative count", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(-1)),
 		("count past the bytes", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(2).put_sleb32(0).put_sleb32(0)),
-		("index out of range", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(1).put_sleb32(declarations).put_sleb32(0)),
-		("negative index", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(1).put_sleb32(-1).put_sleb32(0)),
-		("repeated declaration", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(2).put_sleb32(1).put_sleb32(0).put_sleb32(1).put_sleb32(1)),
-		("decreasing level", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(2).put_sleb32(0).put_sleb32(1).put_sleb32(1).put_sleb32(0)),
-		("negative level", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(1).put_sleb32(0).put_sleb32(-1)),
+		("index out of range", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(1).put_sleb32(declarationCount).put_sleb32(0).put_sleb32(0)),
+		("negative index", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(1).put_sleb32(-1).put_sleb32(0).put_sleb32(0)),
+		("repeated declaration", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(2).put_sleb32(1).put_sleb32(0).put_sleb32(1).put_sleb32(1).put_sleb32(0)),
+		("decreasing level", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(2).put_sleb32(0).put_sleb32(1).put_sleb32(1).put_sleb32(0).put_sleb32(0)),
+		("negative level", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(1).put_sleb32(0).put_sleb32(-1).put_sleb32(0)),
 		("trailing byte", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(0).putb(0).putb(0)),
 		("negative hidden count", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(0).put_sleb32(-1)),
 		("null hidden name", DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(0).put_sleb32(1).put_sleb32(-1)),
@@ -1929,10 +1929,18 @@ def test_invalid_scope_answers(t: Tester) {
 			.put_sleb32(3).puta("int").put_sleb32(3).puta("int"))
 	];
 	for (c in tails) t.assert(decodeScoped(withScopeTail(empty, c.1), true) == null, c.0);
-	// More than the cap, even of valid candidates.
-	var many = DataWriter.new().putb(0).put_sleb32(-1).put_sleb32(AnalysisScopeOrder.MAX_DECLARATIONS + 1);
-	for (i < AnalysisScopeOrder.MAX_DECLARATIONS + 1) many.put_sleb32(i % declarations).put_sleb32(0);
-	t.assert(decodeScoped(withScopeTail(empty, many), true) == null, "over the cap");
+	// The same declaration table has enough distinct candidates for both answers.
+	var cap = AnalysisScopeOrder.MAX_DECLARATIONS;
+	var table = declarations(cap + 1, 0, 0).puta(NO_SIGNATURES).put_sleb32(0).extract();
+	for (n in [cap, cap + 1]) {
+		var many = DataWriter.new().puta(table).putb(0).put_sleb32(-1).put_sleb32(n);
+		for (i < n) many.put_sleb32(i).put_sleb32(0);
+		var payload = result(0, many.put_sleb32(0));
+		payload[21] |= 8; // scope answer
+		var decoded = decodeScoped(payload, true);
+		if (n == cap) t.assert(decoded != null && decoded.snapshot.scope.declarations.length == cap, "at the cap");
+		else t.assert(decoded == null, "over the cap");
+	}
 	// An answer that the request did not ask for, or without occurrences.
 	t.assert(decodeScoped(empty, false) == null, "unrequested scope answer");
 	var flagged = scopedResult(analysis, null, false);
