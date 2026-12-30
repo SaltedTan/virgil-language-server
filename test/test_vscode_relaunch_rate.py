@@ -208,16 +208,19 @@ class ComputationTest(unittest.TestCase):
         _, output = run(records)
         self.assertEqual(metrics(output)["Extension Host jobs"], "3")
 
-    def test_duplicate_jobs_by_id_are_counted_once(self):
-        records = [
-            record(job("Extension Host", id=42, run_attempt=1), [relaunch("a")]),
-            record(job("Extension Host", id=42, run_attempt=2), [relaunch("b"), relaunch("c")]),
-        ]
-        _, output = run(records)
-        table = metrics(output)
-        self.assertEqual(table["Extension Host jobs"], "1")
-        self.assertEqual(table["Relaunch annotations"], "1")
-        self.assertEqual([row[3] for row in events(output)], ["a"])
+    def test_duplicate_jobs_keep_the_first_attempt(self):
+        original = job("Extension Host", id=42)
+        same_id = job("Extension Host", id=42, run_attempt=2,
+                      started_at="2026-11-22T11:00:00Z", completed_at="2026-11-22T11:00:30Z")
+        same_times = dict(original, id=43, run_attempt=2)
+        for duplicate in (same_id, same_times):
+            with self.subTest(duplicate=duplicate["id"]):
+                _, output = run([record(duplicate, [relaunch("b"), relaunch("c")]),
+                                 record(original, [relaunch("a")])])
+                table = metrics(output)
+                self.assertEqual(table["Extension Host jobs"], "1")
+                self.assertEqual(table["Relaunch annotations"], "1")
+                self.assertEqual([row[3] for row in events(output)], ["a"])
 
     def test_duplicate_jobs_by_times_without_id_are_counted_once(self):
         records = [

@@ -520,9 +520,12 @@ class SummarizeTest(Fixture):
 
     def test_repeated_jobs_count_once(self):
         original = job("Build (linux)", 1, 30)
-        copied = dict(original, id=999, run_attempt=2)
-        row = self.summarize([original, original, copied])["build"]
-        self.assertEqual(("1", "30 s", "1/3"), (row["Jobs"], row["Max"], row["Green streak"]))
+        same_id = job("Build (linux)", 1, 30, attempt=2, ident=original["id"])
+        same_times = dict(original, id=999, run_attempt=2)
+        for duplicate in (same_id, same_times):
+            with self.subTest(duplicate=duplicate["id"]):
+                row = self.summarize([duplicate, original, original])["build"]
+                self.assertEqual(("1", "30 s", "1/3"), (row["Jobs"], row["Max"], row["Green streak"]))
 
     def test_a_distinct_rerun_after_a_pass_resets_promotion(self):
         passes = [job("Build (linux)", run, 30) for run in (1, 2, 3)]
