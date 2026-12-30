@@ -130,15 +130,16 @@ run_case() {
     sed '/^virgil-lsp: Virgil root: /d' "$TMP/err" > "$TMP/other-err"
     mv "$TMP/other-err" "$TMP/err"
     if [ -f "$c/stderr" ]; then
-        if [ "$(wc -l < "$c/stderr")" -ne "$(wc -l < "$TMP/err")" ]; then
-            ok=0
-            echo "  stderr: expected $(wc -l < "$c/stderr" | tr -d ' ') lines"
-        fi
+        # Both a final pattern and a final log line count even without a newline.
         n=0
-        while IFS= read -r pat; do
+        while IFS= read -r pat || [ -n "$pat" ]; do
             n=$((n + 1))
             sed -n "${n}p" "$TMP/err" | grep -Eq -- "$pat" || { ok=0; echo "  stderr: line $n does not match /$pat/"; }
         done < "$c/stderr"
+        if [ "$n" -ne "$(awk 'END { print NR }' "$TMP/err")" ]; then
+            ok=0
+            echo "  stderr: expected $n lines"
+        fi
     elif [ -s "$TMP/err" ]; then
         ok=0
         echo "  stderr: expected empty"
@@ -146,7 +147,7 @@ run_case() {
     if [ "$ok" -eq 0 ]; then
         cat -v "$TMP/out" | sed 's/^/  stdout| /'
         echo
-        sed 's/^/  stderr| /' "$TMP/err"
+        awk '{ print "  stderr| " $0 }' "$TMP/err"
     fi
     [ "$ok" -eq 1 ]
 }
