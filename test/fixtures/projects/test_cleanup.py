@@ -190,17 +190,28 @@ class FixtureCleanupTest(unittest.TestCase):
         with self.build_directory("project-hello-") as build:
             self.prepare(build)
             # HELLO, protocol 19, version "vé", revision "releasé", heap 1.
-            identity = b"\x03v\xc3\xa9\x08releas\xc3\xa9\x01"
-            header = (2 + len(identity)).to_bytes(4, "little") + b"\x01"
+            version, revision = b"\x03v\xc3\xa9", b"\x08releas\xc3\xa9"
+
+            def hello(protocol, version, revision):
+                body = b"\x01" + protocol + version + revision + b"\x01"
+                return len(body).to_bytes(4, "little") + body
+
             frame = build / "hello"
-            frame.write_bytes(header + b"\x13" + identity)
+            frame.write_bytes(hello(b"\x13", version, revision))
             worker = build / "virgil-lsp-worker"
             worker.write_text(f"#!/bin/sh\nexec cat {shlex.quote(str(frame))} >&4\n", encoding="utf-8")
             worker.chmod(0o755)
 
             self.assertEqual(0, self.run_consumer(build, 0).returncode)
-            fake = runpy.run_path(str(build / "worker-fakes/handshake-protocol.py"))
-            self.assertEqual(header + b"\x14" + identity, fake["FRAME"])
+            expected = {
+                "protocol": hello(b"\x14", version, revision),
+                "version": hello(b"\x13", b"\x0a0.0.0-test", revision),
+                "revision": hello(b"\x13", version, b"\x0dtest-revision"),
+            }
+            for field, data in expected.items():
+                with self.subTest(field=field):
+                    fake = runpy.run_path(str(build / f"worker-fakes/handshake-{field}.py"))
+                    self.assertEqual(data, fake["FRAME"])
 
     def test_run_leaves_build_removable(self):
         with self.build_directory("project-run-") as build:

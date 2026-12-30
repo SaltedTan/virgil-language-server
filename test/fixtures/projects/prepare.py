@@ -224,22 +224,22 @@ def _generate_worker_fakes(build, children=None):
         # fakes run after a full build, where the worker is present.
         return
     real = _capture_handshake(str(worker), 30.0, children)
-    protocol, version, revision, heap = _parse_handshake(real)
+    original = _parse_handshake(real)
+    fields = ("protocol", "version", "revision", "heap")
     worker_fakes = build / "worker-fakes"
     worker_fakes.mkdir(exist_ok=True)
     for field in ["protocol", "version", "revision"]:
-        f_protocol, f_version, f_revision = protocol, version, revision
+        protocol, version, revision, heap = original
         if field == "protocol":
-            f_protocol += 1
+            protocol += 1
         elif field == "version":
-            f_version = "0.0.0-test"
+            version = "0.0.0-test"
         elif field == "revision":
-            f_revision = "test-revision"
-        fake = _encode_handshake(f_protocol, f_version, f_revision, heap)
-        # The fake must differ from the captured handshake in exactly this one
-        # field, so every other byte (including the heap size) is untouched.
-        if sum(a != b for a, b in zip((protocol, version, revision, heap), _parse_handshake(fake))) != 1:
-            sys.exit(f"the {field} fake differs from the captured handshake in more than one field")
+            revision = "test-revision"
+        fake = _encode_handshake(protocol, version, revision, heap)
+        changed = [name for name, a, b in zip(fields, original, _parse_handshake(fake)) if a != b]
+        if changed != [field]:
+            sys.exit(f"the {field} fake must change only {field}, changed {changed}")
         py_path = worker_fakes / f"handshake-{field}.py"
         py_path.write_text(_FAKE_WORKER_PY.replace("__FRAME__", repr(fake)), encoding="utf-8")
         py_path.chmod(0o644)
