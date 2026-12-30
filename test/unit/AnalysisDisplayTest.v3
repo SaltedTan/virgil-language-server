@@ -374,9 +374,10 @@ def test_closure_parameter_depth(t: Tester) {
 	var pt: Type = Bool.TYPE;
 	for (i < 10) pt = Function.newType(pt, Bool.TYPE);
 	var display = AnalysisDisplay.new(AnalysisSourceMaps.new());
-	for (params in [pt, Tuple.fromTypeArray([pt, Bool.TYPE])]) {
-		var ft = Function.newFuncRefType(params, Bool.TYPE);
+	for (params in [(pt, 1), (Tuple.fromTypeArray([pt, Bool.TYPE]), 2)]) {
+		var ft = Function.newFuncRefType(params.0, Bool.TYPE);
 		var s = display.callSignatureAt(display.callSignature(null, VarBinding.None, ft));
+		t.asserti(params.1, s.params.length);
 		for (i < s.params.length) t.assert(s.holds(i), "function-reference parameters have exact offsets");
 	}
 	AnalysisTypeCache.release();
