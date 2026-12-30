@@ -30,9 +30,13 @@ TMP=$(mktemp -d)
 small=("$ROOT"/test/fixtures/analysis/two-file/*.v3)
 # Same file set as AENEAS_SRC in the Makefile.
 aeneas=("$VIRGIL"/aeneas/src/*/*.v3)
-for dep in $(grep -v '^lib/test/' "$VIRGIL/aeneas/DEPS"); do
+dependencies=$(cat "$VIRGIL/aeneas/DEPS")
+while IFS= read -r dep; do
+    [[ -z $dep || $dep == lib/test/* ]] && continue
+    # Expand the dependency glob only after prefixing the checkout path.
+    # shellcheck disable=SC2206
     aeneas+=("$VIRGIL"/$dep)
-done
+done <<< "$dependencies"
 
 # Prints min, median, and max of the numbers on stdin.
 summarize() {

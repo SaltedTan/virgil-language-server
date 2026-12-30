@@ -75,4 +75,15 @@ grep -q '^Aeneas sources: .*2 runs$' "$TMP/out"
 [[ $(grep -c 'parse  (us): min 12, median 12, max 12' "$TMP/out") == 2 ]]
 [[ $(grep -c 'verify (us): min 34, median 34, max 34' "$TMP/out") == 2 ]]
 check 'zero runs rejected' "$TMP/analyzer" normal 0 1 'runs must be a positive integer'
-echo 'benchmark: 7 passed, 0 failed'
+# A matching filename under the caller's directory must not expand a DEPS glob.
+export VIRGIL="$TMP/compiler checkout"
+mkdir -p "$VIRGIL/aeneas/src/core" "$VIRGIL/lib/util" "$TMP/lib/util"
+touch "$VIRGIL/aeneas/src/core/Program.v3" "$VIRGIL"/lib/util/{First,Second}.v3 "$TMP/lib/util/First.v3"
+printf '%s\n' 'lib/util/*.v3' 'lib/test/*.v3' > "$VIRGIL/aeneas/DEPS"
+cd "$TMP"
+check 'expand dependencies under VIRGIL' "$TMP/analyzer" normal 1 0 -
+grep -q '^Aeneas sources: 3 files,' "$TMP/out"
+rm "$VIRGIL/aeneas/DEPS"
+check 'missing dependency list' "$TMP/analyzer" normal 1 1 'DEPS'
+[[ ! -s $TMP/out ]]
+echo 'benchmark: 9 passed, 0 failed'
