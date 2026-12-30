@@ -289,14 +289,12 @@ function cachedVSCode(cache, version = VSCODE_VERSION) {
 function isolatedEnv(variables) {
   const env = { ...process.env, ...variables };
   for (const name of Object.keys(env)) {
-    if (name.startsWith('VSCODE_')) delete env[name];
+    // Observation paths and suite modes belong only to the launch that supplied them.
+    if (name.startsWith('VSCODE_') || (name.startsWith('VIRGIL_E2E_') && variables[name] === undefined)) delete env[name];
   }
   delete env.ELECTRON_RUN_AS_NODE;
   // The suite checks that the Virgil root comes from the setting.
   delete env.VIRGIL_LOC;
-  // Only the launch that run.cjs selects a workspace part for gets one; a
-  // Remote-SSH launch, which runs every workspace check, gets none.
-  if (variables.VIRGIL_E2E_WORKSPACE_PART === undefined) delete env.VIRGIL_E2E_WORKSPACE_PART;
   return env;
 }
 

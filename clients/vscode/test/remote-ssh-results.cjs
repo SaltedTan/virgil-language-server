@@ -457,7 +457,7 @@ async function bootstrap(root, { mode = 'single-file', observations, extension =
     folders: mode === 'workspace' ? ['file:///remote/project'] : null, ...(observations === undefined ? {} : { observations }),
   };
   const printed = [];
-  const env = {};
+  const env = { VIRGIL_E2E_RECOVERY: 'old', VIRGIL_E2E_OBSERVATIONS: path.join(root, 'inherited.jsonl') };
   const vscode = {
     env: { remoteName: 'ssh-remote' },
     ExtensionKind: { UI: 1, Workspace: 2 },
@@ -479,7 +479,7 @@ async function bootstrap(root, { mode = 'single-file', observations, extension =
     },
   }, { execPath: '/server/node', platform: 'linux', env }, { console: { log: (line) => printed.push(line), error: (line) => printed.push(line) } });
   const error = await run().then(() => undefined, (caught) => caught);
-  return { error, printed, result: JSON.parse(fs.readFileSync(config.result, 'utf8')) };
+  return { error, printed, env, result: JSON.parse(fs.readFileSync(config.result, 'utf8')) };
 }
 
 test('bootstrap.cjs records its identity checks silently, and suite.cjs its own, in the observations file', async (t) => {
@@ -509,7 +509,8 @@ test('bootstrap.cjs records the probe\'s identity checks, a failed identity chec
   const last = JSON.parse(fs.readFileSync(failing, 'utf8').trim().split('\n').at(-1));
   assert.deepEqual([last.id, last.status, last.failureCode], ['ssh.identity.extension-copy', 'fail', 'error']);
   const files = fs.readdirSync(root).sort();
-  const { printed } = await bootstrap(root);
+  const { printed, env } = await bootstrap(root);
+  assert.equal(env.VIRGIL_E2E_RECOVERY, undefined);
   assert.deepEqual(fs.readdirSync(root).sort(), files, 'no observations file without one in the configuration');
   // The stand-in suite's own line only: bootstrap.cjs prints nothing.
   assert.deepEqual(printed, ['PASS: vscode.startup.activation']);
