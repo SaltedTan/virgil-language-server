@@ -301,6 +301,15 @@ if mode is not None:
     sys.exit(f"error: unknown option {mode}")
 # The fixtures, about 22,000 files. test/unit/test_run.py cuts its copies of this
 # file at this comment, since it needs only the restricted directories.
+def project_fixture(name, project, sources=("*.v3",)):
+    """Creates the fixture directory {name}, whose project file has one project."""
+    directory = root / name
+    directory.mkdir(exist_ok=True)
+    config = {"version": 1, "projects": [{"name": project, "sources": sources}]}
+    (directory / ".virgil-lsp.json").write_text(json.dumps(config, separators=(",", ":")), encoding="utf-8")
+    return directory
+
+
 # A Virgil root with only part of x86-64-linux's runtime: rt/gc is missing.
 partial_runtime = root / "partial-runtime"
 for directory in ["rt/x86-64-linux", "rt/native"]:
@@ -319,11 +328,7 @@ ownership_version = root / "ownership-version"
     "component Shapes { def answer() -> bool { return true; } }\n", encoding="utf-8",
 )
 for name in ["semantic-membership", "semantic-membership-running"]:
-    base = root / name
-    base.mkdir(parents=True, exist_ok=True)
-    (base / ".virgil-lsp.json").write_text(
-        '{"version":1,"projects":[{"name":"p","sources":["*.v3"]}]}', encoding="utf-8",
-    )
+    base = project_fixture(name, "p")
     (base / "main.v3").write_text(
         "component Main { def main() -> int { return Shapes.answer(); } }\n", encoding="utf-8",
     )
@@ -358,33 +363,18 @@ for name, config in [("ownership-hidden-empty", '{"version":1,"projects":[]}'), 
     (base / ".hidden" / "A.v3").write_text("def hidden = missing;\n", encoding="utf-8")
     (base / ".hidden" / ".virgil-lsp.json").write_text(config, encoding="utf-8")
 # LspAnalyzedTextTest writes, changes, and deletes the sources itself.
-analyzed_text = root / "analyzed-text"
-analyzed_text.mkdir(exist_ok=True)
-(analyzed_text / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"p","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+project_fixture("analyzed-text", "p")
 # Names whose URIs escape bytes. WorkspaceProjects:source_uris creates and
 # deletes "new file.v3" itself.
-source_uris = root / "source-uris"
-source_uris.mkdir(exist_ok=True)
-(source_uris / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"p","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+source_uris = project_fixture("source-uris", "p")
 for name in ["plain.v3", "with space.v3", "caf\u00e9.v3", "100%.v3"]:
     (source_uris / name).write_text("def x = 1;\n", encoding="utf-8")
 # LspDefinitionTest writes and changes the sources itself.
-definition = root / "definition"
-definition.mkdir(exist_ok=True)
+project_fixture("definition", "d")
 semantic_token_baselines = root / "semantic-token-baselines"
 semantic_token_baselines.mkdir(exist_ok=True)
 for name in ["Main.v3", "Library.v3"]:
     (semantic_token_baselines / name).write_text("", encoding="utf-8")
-(definition / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"d","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
 # LspSemanticTokensTest:request_default_library. A project inside the
 # Virgil root's lib/ depends on another of its directories.
 semantic_token_library = root / "semantic-token-library" / "virgil" / "lib"
@@ -401,20 +391,10 @@ semantic_token_library = root / "semantic-token-library" / "virgil" / "lib"
 # ProjectFiles:load writes the files it reads itself.
 (root / "file-loads").mkdir(exist_ok=True)
 # LspHoverTest writes and changes the sources itself.
-hover = root / "hover"
-hover.mkdir(exist_ok=True)
-(hover / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"h","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+project_fixture("hover", "h")
 # LspSemanticDiagnosticsTest's partial analysis tests write the sources
 # themselves.
-partial_analysis = root / "partial-analysis"
-partial_analysis.mkdir(exist_ok=True)
-(partial_analysis / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"p","sources":["A.v3","B.v3","C.v3"]}]}',
-    encoding="utf-8",
-)
+project_fixture("partial-analysis", "p", ["A.v3", "B.v3", "C.v3"])
 # The WorkspaceProjects:owner_* tests change, create, and delete project
 # files and sources here, and reset them first, as this does.
 owner_lookup = root / "owner-lookup"
@@ -430,19 +410,9 @@ for name in ["app/Main.v3", "tool/Tool.v3", "shared/Greeting.v3", "shared/sub/De
 for name in ["shared/.virgil-lsp.json", "app/Extra.v3", "shared/Extra.v3"]:
     (owner_lookup / name).unlink(missing_ok=True)
 # LspSignatureHelpTest writes and changes the sources itself.
-signature_help = root / "signature-help"
-signature_help.mkdir(exist_ok=True)
-(signature_help / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"g","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+project_fixture("signature-help", "g")
 # LspDocumentSymbolsTest writes and changes the sources itself.
-symbols = root / "document-symbols"
-symbols.mkdir(exist_ok=True)
-(symbols / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"s","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+project_fixture("document-symbols", "s")
 # LspWorkspaceSymbolsTest writes the project file and the sources itself. It
 # also loads configurations under a/ and z/ in that reverse order, and removes
 # them afterwards; recreate them so a failed run cannot leave them behind.
@@ -459,12 +429,7 @@ for n in range(1, 7):
     (partial_symbols / f"p{n}").mkdir(parents=True, exist_ok=True)
 # LspReferencesTest writes and changes the sources itself. They are analyzed in
 # this order, which is not their paths' byte order.
-references = root / "references"
-references.mkdir(exist_ok=True)
-(references / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"r","sources":["Refs.v3","Decl.v3"]}]}',
-    encoding="utf-8",
-)
+project_fixture("references", "r", ["Refs.v3", "Decl.v3"])
 # LspDefinitionTest writes the sources, and opens sub/.virgil-lsp.json only as
 # an unsaved buffer, so that a nearer project takes sub/Use.v3 over.
 ownership = root / "definition-ownership"
@@ -475,19 +440,9 @@ ownership = root / "definition-ownership"
 )
 # LspPrepareRenameTest writes and changes the sources itself. Shared.v3 adds a
 # same-named file-scope function in another file of the project.
-rename = root / "rename"
-rename.mkdir(exist_ok=True)
-(rename / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"r","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+rename = project_fixture("rename", "r")
 (rename / "Shared.v3").write_text("def fileShared(p: int) -> int { return p + 1; }\n", encoding="utf-8")
-rename_multi = root / "rename-multi"
-rename_multi.mkdir(exist_ok=True)
-(rename_multi / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"m","sources":["Main.v3","Other.v3"]}]}',
-    encoding="utf-8",
-)
+project_fixture("rename-multi", "m", ["Main.v3", "Other.v3"])
 rename_deps = root / "rename-deps"
 (rename_deps / "dep").mkdir(parents=True, exist_ok=True)
 (rename_deps / ".virgil-lsp.json").write_text(
@@ -528,12 +483,7 @@ rename_root = root / "rename-root"
 )
 # LspPrepareRenameTest creates and removes sources here without a file event
 # first, then reports the event.
-rename_scan = root / "rename-scan"
-rename_scan.mkdir(exist_ok=True)
-(rename_scan / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"s","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+project_fixture("rename-scan", "s")
 # The scan variant of the shared-programs case: the root program selects
 # one/SharedUse.v3, which the test creates after both configurations are
 # loaded. Pattern segments cannot be "..", so the second program is the root.
@@ -544,12 +494,7 @@ for stale in [rename_shared_scan / "one" / "SharedUse.v3", rename_shared_scan / 
         stale.unlink()
 # Twelve programs beside the renamed one, each selecting its own directory's
 # 256 sources, and one more whose pattern names Main.v3 below its directory.
-rename_many = root / "rename-many"
-rename_many.mkdir(exist_ok=True)
-(rename_many / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"main","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+rename_many = project_fixture("rename-many", "main")
 for index in range(12):
     directory = rename_many / f"c{index:02d}"
     directory.mkdir(exist_ok=True)
@@ -741,12 +686,7 @@ if runtime.is_dir():
     )
     for index in range(directory_entries - 2):
         (traversal / f"entry-{index}").touch()
-other = root / "scan-b"
-other.mkdir(exist_ok=True)
-(other / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"p","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
+other = project_fixture("scan-b", "p")
 (other / "B.v3").write_text("def b = 1;\n", encoding="utf-8")
 # ProjectExpansionTest's discovery_config_limit scans one project file too many:
 # the workspace holds 128 project files in sibling directories, and discovery
@@ -815,18 +755,13 @@ for case, projects, files, path_length in [
         if side == "B":
             (directory / "Move.v3").write_text("def move = 1;\n", encoding="utf-8")
 
-unreadable_files = root / "unreadable-files"
-unreadable_files.mkdir(exist_ok=True)
+unreadable_files = project_fixture("unreadable-files", "p")
 for name in ["A.v3", "B.v3"]:
     path = unreadable_files / name
     if path.exists():
         path.chmod(0o600)
     path.write_text("def value = 1;\n", encoding="utf-8")
 (unreadable_files / "B.v3").chmod(0)
-(unreadable_files / ".virgil-lsp.json").write_text(
-    '{"version":1,"projects":[{"name":"p","sources":["*.v3"]}]}',
-    encoding="utf-8",
-)
 unreadable_directories = root / "unreadable-directories"
 unreadable_directories.mkdir(exist_ok=True)
 for name in ["readable", "blocked"]:
