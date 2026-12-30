@@ -372,9 +372,12 @@ def request_method_coverage(s):
             continue
         params = model.base(schema)
         assert model.valid(schema, params), ("invalid method probe", method, params)
-        reply = s.reply(s.send(method, params))
-        missing = reply.get("error", {}).get("code") == -32601
-        assert missing == (method not in REQUESTS), ("request handler coverage drift", method, reply)
+        if method == "initialize":
+            s.call(method, params, code=-32600)  # The session has already started.
+        elif method not in REQUESTS:
+            s.call(method, params, code=-32601)
+        else:
+            s.call(method, params)
 
 
 def shape(s, case):
