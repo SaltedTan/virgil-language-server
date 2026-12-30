@@ -454,12 +454,29 @@ class Coverage(unittest.TestCase):
         self.assertEqual(sm.coverage_drift(CAPABILITIES), [])
         self.assertLessEqual(set(sm.MANIFEST), set(shape_model.REQUESTS))
 
+    def test_semantic_token_options(self):
+        def drift(**options):
+            provider = {"legend": CAPABILITIES["semanticTokensProvider"]["legend"], **options}
+            caps = dict(CAPABILITIES, semanticTokensProvider=provider)
+            VALIDATOR.result("initialize", {"capabilities": caps})
+            return sm.coverage_drift(caps)
+
+        self.assertEqual(drift(full={}, range=False), [])
+        self.assertEqual(drift(full={"delta": False}), [])
+        for options in ({}, {"full": False}):
+            self.assertEqual(drift(**options), [
+                "textDocument/semanticTokens/full is in the coverage manifest but not advertised"])
+        for value in (True, {}):
+            self.assertEqual(drift(full=True, range=value), [
+                "textDocument/semanticTokens/range is advertised but not in the coverage manifest"])
+        self.assertEqual(drift(full={"delta": True}), [
+            "textDocument/semanticTokens/full/delta is advertised but not in the coverage manifest"])
+
     def test_drift(self):
         cases = {
             "monikerProvider": True,
             "completionProvider": {"triggerCharacters": ["."]},
             "renameProvider": True,
-            "semanticTokensProvider": {"full": {"delta": True}},
             "workspace": {"fileOperations": {}},
             "typeHierarchyProvider": None,
         }
