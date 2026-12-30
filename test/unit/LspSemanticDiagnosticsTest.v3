@@ -2662,10 +2662,16 @@ def test_partial_idle_restarts(t: Tester) {
 	t.assert(snapshot != null && !snapshot.complete, "no completion started");
 	s.close();
 }
+// Run the worker on real time but let only advance move the scheduler
+// through the debounce and idle periods.
+def controlIdle(scheduler: LspSemanticDiagnostics) {
+	scheduler.ticksMs = fun () => 0;
+	scheduler.idleCompletionMs = IDLE_MS;
+}
 // A waiting job starts before a due idle completion.
 def test_partial_idle_after_job(t: Tester) {
 	var s = PartialScheduler.new(t, PARTIAL_C), semantic = s.semantic, ctx = s.context();
-	semantic.idleCompletionMs = IDLE_MS;
+	controlIdle(semantic);
 	s.open(t, "A.v3", PARTIAL_A);
 	semantic.schedule([ctx], false);
 	s.settle();
@@ -2695,7 +2701,7 @@ def test_partial_idle_after_job(t: Tester) {
 // shared/Greeting.v3.
 def idleSession(t: Tester) -> EvictionSession {
 	var s = EvictionSession.new("two-programs", false);
-	s.server.idleCompletion(IDLE_MS);
+	controlIdle(s.server.rename.scheduler);
 	s.open("server/Program.v3");
 	s.open("client/Program.v3");
 	s.settle();
@@ -2720,8 +2726,7 @@ def test_partial_idle_after_due_context(t: Tester) {
 	t.assert(server.snapshot.generation == generation + 1 && !server.snapshot.complete, "the due context's partial analysis ran first");
 	t.assert(client.snapshot.generation == generation + 2 && client.snapshot.complete, "the idle completion followed it");
 	t.assertz(false, s.server.analyzing());
-	var remaining = scheduler.pollTimeout();
-	t.assert(remaining > IDLE_MS / 2, "the rescheduled context's idle period restarted");
+	t.asserti(IDLE_MS, scheduler.pollTimeout());
 	s.server.close();
 }
 def test_partial_idle_refreshes_configuration(t: Tester) {
@@ -2897,7 +2902,7 @@ def test_partial_idle_stale(t: Tester) {
 def test_partial_idle_edit_waits(t: Tester) {
 	var c = "component Extra { def more() -> bool { return false; } }\n";
 	var s = PartialScheduler.new(t, c), semantic = s.semantic;
-	semantic.idleCompletionMs = IDLE_MS;
+	controlIdle(semantic);
 	s.open(t, "A.v3", PARTIAL_A_ERROR);
 	s.open(t, "C.v3", c);
 	var ctx = s.context();
@@ -2963,16 +2968,20 @@ def test_partial_idle_evicted(t: Tester) {
 // gets its answer at once, with the closed file's reference.
 def test_partial_idle_answers_references(t: Tester) {
 	var s = PartialServerSession.new(t), scheduler = s.server.rename.scheduler;
-	s.server.idleCompletion(IDLE_MS);
+	controlIdle(scheduler);
 	s.edit();
+	scheduler.advance(scheduler.DEBOUNCE_MS);
 	t.assertz(true, s.server.analyzing());
 	s.settle();
 	var partial = s.snapshot();
 	t.assert(partial != null && !partial.complete, "the edit's analysis is partial");
 	t.assertz(false, s.server.analyzing());
-	var remaining = s.server.pollTimeout();
-	t.assert(remaining > 0 && remaining <= IDLE_MS - scheduler.DEBOUNCE_MS, Strings.format1("the idle completion is due in %d ms", remaining));
-	scheduler.advance(IDLE_MS);
+	t.asserti(IDLE_MS - scheduler.DEBOUNCE_MS, s.server.pollTimeout());
+	scheduler.advance(IDLE_MS - scheduler.DEBOUNCE_MS - 1);
+	s.server.onPoll();
+	t.assertz(false, s.server.analyzing());
+	t.asserti(1, s.server.pollTimeout());
+	scheduler.advance(1);
 	s.server.onPoll();
 	t.assertz(true, s.server.analyzing());
 	s.settle();
@@ -2990,9 +2999,10 @@ def test_partial_idle_answers_references(t: Tester) {
 // token or hint refresh, although a type hint links into an unselected file.
 def test_partial_idle_sends_nothing_new(t: Tester) {
 	var s = EvictionSession.new("evicted-refresh", false), name = "client/Use.v3", target = "client/Program.v3";
-	s.server.idleCompletion(IDLE_MS);
+	controlIdle(s.server.rename.scheduler);
 	s.open(name);
 	s.change(name, 2, "component Use { def total() -> int { var shape = Shape.new(); return 0; } }\n");
+	s.server.rename.scheduler.advance(s.server.rename.scheduler.DEBOUNCE_MS);
 	s.settle();
 	var ctx = s.context(name), partial = ctx.snapshot;
 	t.assert(partial != null && !partial.complete && partial.fileIndex(DocumentUri.filePath(s.uri(target))) == null,
@@ -3028,8 +3038,9 @@ def test_partial_idle_sends_nothing_new(t: Tester) {
 // completion runs joins it without another analysis.
 def test_partial_idle_workspace_symbols(t: Tester) {
 	var s = PartialServerSession.new(t), scheduler = s.server.rename.scheduler;
-	s.server.idleCompletion(IDLE_MS);
+	controlIdle(scheduler);
 	s.edit();
+	scheduler.advance(scheduler.DEBOUNCE_MS);
 	s.settle();
 	var partial = s.snapshot();
 	t.assert(partial != null && !partial.complete, "the edit's analysis is partial");
@@ -3048,6 +3059,7 @@ def test_partial_idle_workspace_symbols(t: Tester) {
 	t.assert(s.snapshot() == complete, "no idle completion follows");
 	// An idle completion that runs is joined.
 	s.edit();
+	scheduler.advance(scheduler.DEBOUNCE_MS);
 	s.settle();
 	partial = s.snapshot();
 	t.assert(partial != null && !partial.complete, "the next edit's analysis is partial");
