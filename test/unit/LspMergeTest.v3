@@ -817,6 +817,29 @@ class MergeServerSession {
 	def close() { server.close(); }
 }
 
+def makeRange(line: int, begin: int) -> JsonValue {
+	var range = Strings.newMap<JsonValue>();
+	for (point in [("start", begin), ("end", begin + 4)]) {
+		var pos = Strings.newMap<JsonValue>();
+		pos["line"] = JsonValue.Int(line);
+		pos["character"] = JsonValue.Int(point.1);
+		range[point.0] = JsonValue.JObject(pos);
+	}
+	return JsonValue.JObject(range);
+}
+def makeLocation(uri: string, line: int, begin: int) -> JsonValue {
+	var location = Strings.newMap<JsonValue>();
+	location["uri"] = JsonValue.String(uri);
+	location["range"] = makeRange(line, begin);
+	return JsonValue.JObject(location);
+}
+def expectMakeReferences(t: Tester, s: MergeServerSession, id: int, firstInB: int) {
+	var r = s.reply(id);
+	var expected = JsonValue.JArray([makeLocation(s.uri("A.v3"), 3, 10), makeLocation(s.uri("B.v3"), 1, firstInB),
+		makeLocation(s.uri("B.v3"), 4, 48), makeLocation(s.uri("C.v3"), 1, 28)]);
+	t.assert(succeeded(r) && expected.equal(r["result"]), "Make declaration and all three uses at current positions");
+}
+
 // A references request starts an analysis that could be merged, and B.v3,
 // open too, changes in a body while it runs: its result is not merged on
 // arrival, since it is stale. The request waits for the analysis of the
@@ -836,8 +859,7 @@ def test_stale_arrival(t: Tester) {
 	t.assert(s.supervisor.busy() && s.reply(id) == null, "the request's analysis runs");
 	s.change("B.v3", 2, B_EDIT);
 	s.settle();
-	var r = s.reply(id);
-	t.assert(r != null && r.has("result") && !r.has("error"), "the request gets references");
+	expectMakeReferences(t, s, id, 29);
 	t.assert(ctx.snapshot.complete && ctx.base == null, "from a merged snapshot");
 	t.assert(LspAnalysisCapture.current(s.server.documents, ctx, ctx.snapshot), "of the newest inputs");
 	s.close();
@@ -886,8 +908,12 @@ def test_rescheduled_moves_partial(t: Tester) {
 	var s = MergeServerSession.new(t, PARTIAL_C), ids = mergingRun(t, s, errors(16)), ctx = s.context();
 	s.change("A.v3", 3, BODY_EDIT);
 	while (s.reply(ids.1) == null && s.server.analyzing()) s.poll();
-	t.assert(succeeded(s.reply(ids.1)), "the hover is answered");
-	t.assert(succeeded(s.reply(ids.0)), "with the references request");
+	var hover = s.reply(ids.1);
+	var expected = Strings.newMap<JsonValue>();
+	expected["contents"] = JsonRpcJsonParser.new("{\"kind\":\"markdown\",\"value\":\"```virgil\\ncomponent Make\\n```\"}").parseDocument();
+	expected["range"] = makeRange(1, 28);
+	t.assert(succeeded(hover) && JsonValue.JObject(expected).equal(hover["result"]), "hover describes Make in B.v3");
+	expectMakeReferences(t, s, ids.0, 28);
 	t.assert(ctx.snapshot.complete && ctx.base == null, "from the merged snapshot");
 	s.settle();
 	s.close();
