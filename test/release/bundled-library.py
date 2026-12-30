@@ -165,16 +165,16 @@ def exercise_target(server, expected_root):
                                                                      'position': {'line': 3, 'character': 14}})
             expected = (expected_root / 'rt/native/RiRuntime.v3').as_uri()
             assert definition and definition['uri'] == expected, (definition, expected)
-            # Every list published for the project, not only the first, is empty.
+            session.request('shutdown')
+            session.send('exit', request=False)
+            session.proc.stdin.close()
+            assert session.proc.wait(timeout=5) == 0
+            # Include diagnostics received while waiting for the shutdown reply.
             lists = [m['params'] for m in session.messages if m.get('method') == 'textDocument/publishDiagnostics']
             assert all(p['diagnostics'] == [] for p in lists), lists
             print(json.dumps(published))
             print('hover: ' + json.dumps(hover))
             print('definition: ' + json.dumps(definition))
-            session.request('shutdown')
-            session.send('exit', request=False)
-            session.proc.stdin.close()
-            assert session.proc.wait(timeout=5) == 0
         finally:
             session.close()
 
