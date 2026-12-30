@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('bundled_library', ROOT / 'test/release/bundled-library.py')
@@ -23,7 +24,32 @@ with tempfile.TemporaryDirectory(prefix='bundled-library-') as temporary:
     bundle = install / 'virgil'
     bundle.mkdir()
     shutil.copytree(ROOT / 'vendor/virgil/lib', bundle / 'lib')
+    shutil.copytree(ROOT / 'vendor/virgil/rt', bundle / 'rt')
     (bundle / 'REVISION').write_text(revision + '\n')
+    module.exercise_target(exe, bundle)
+    print('PASS: target project has no diagnostics through shutdown')
+
+    send = module.Session.send
+
+    def late_diagnostic(session, method, *args, **kwargs):
+        number = send(session, method, *args, **kwargs)
+        if method == 'shutdown':
+            uri = next(m['params']['uri'] for m in session.messages
+                       if m.get('method') == 'textDocument/publishDiagnostics'
+                       and m['params']['uri'].endswith('/main.v3'))
+            session.messages.append({'method': 'textDocument/publishDiagnostics',
+                                     'params': {'uri': uri, 'diagnostics': [{'message': 'late target error'}]}})
+        return number
+
+    with mock.patch.object(module.Session, 'send', late_diagnostic):
+        try:
+            module.exercise_target(exe, bundle)
+        except AssertionError as error:
+            assert 'late target error' in str(error), error
+        else:
+            raise AssertionError('target smoke test accepted a diagnostic during shutdown')
+    print('PASS: late target diagnostics fail the smoke test')
+
     for name, options in [('absent', None), ('empty options', {}), ('null', {'virgilRoot': None})]:
         module.exercise(exe, bundle, options, log_contains='(bundle, revision ')
         print(f'PASS: bundle found ({name})')
