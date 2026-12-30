@@ -317,16 +317,17 @@ def two_bodies(exe, root):
         c.s.close()
 
 
-def braces(exe, root):
-    # A lost "{" empties the body that layout delimits and moves no offset.
-    current = LOST_OPENER
+def lost_brace(exe, root, current, restored, opening, use):
+    """{current} is {restored} without one brace of broken's body, which starts
+    with {opening} and calls target first in {use}. The repair empties the body
+    and moves no offset."""
     c = Case(exe, root, {'A.v3': current, 'B.v3': B, 'C.v3': C})
     try:
         c.open('A.v3')
         c.open('B.v3')
         snap = c.snapshot()
         sub, = substitutions(snap)
-        open_ = offset(current, '{\n\t\tif')
+        open_ = offset(current, opening)
         close = offset(current, '}\n\tprivate def') + 1
         assert sub['substitution'] == blanked((open_, close)), sub
         target = location(c, 'A.v3', 'target', current.index('def target'))
@@ -341,7 +342,7 @@ def braces(exe, root):
         assert c.query('documentHighlight', 'A.v3', 'target', current.index('def elsewhere')) == [
             {'range': span(current, 'target', current.index('def target')), 'kind': 1},
             {'range': span(current, 'target', current.index('def elsewhere')), 'kind': 2}]
-        inside(c, ('{\n\t\tif', 'target() > 0', 'target();\n', 'return 0'))
+        inside(c, (opening, use, 'target();\n', 'return 0'))
         item, = prepare(c, 'A.v3', 'broken')
         assert calls(c, 'outgoing', item) == []
         callee, = prepare(c, 'A.v3', 'target', current.index('def target'))
@@ -349,46 +350,24 @@ def braces(exe, root):
         for name in ('A.v3', 'B.v3'):
             assert [d['range'] for d in c.semantic(name)] == [span(c.texts[name], '"bad"')], c.semantic(name)
         # Restoration: the parseable text has every use again.
-        c.change('A.v3', BRACES)
+        c.change('A.v3', restored)
         assert not substitutions(c.snapshot())
         assert len(c.query('references')) == 5
         no_leaks(c)
         c.s.shutdown()
     finally:
         c.s.close()
+
+
+def braces(exe, root):
+    # A lost "{" empties the body that layout delimits.
+    lost_brace(exe, root, LOST_OPENER, BRACES, '{\n\t\tif', 'target() > 0')
 
 
 def closer(exe, root):
     # A match case's lost "}" empties the body that every reading of it agrees
-    # on, through the method's own "}", and moves no offset.
-    current = LOST_CASE_CLOSER
-    c = Case(exe, root, {'A.v3': current, 'B.v3': B, 'C.v3': C})
-    try:
-        c.open('A.v3')
-        c.open('B.v3')
-        sub, = substitutions(c.snapshot())
-        open_ = offset(current, '{\n\t\tmatch')
-        close = offset(current, '}\n\tprivate def') + 1
-        assert sub['substitution'] == blanked((open_, close)), sub
-        target = location(c, 'A.v3', 'target', current.index('def target'))
-        assert c.query('definition') == target
-        assert c.query('references') == [target, location(c, 'A.v3', 'target', current.index('def elsewhere')),
-                                         location(c, 'B.v3', 'target')]
-        inside(c, ('{\n\t\tmatch', 'target()) {', 'target();\n', 'return 0'))
-        item, = prepare(c, 'A.v3', 'broken')
-        assert calls(c, 'outgoing', item) == []
-        callee, = prepare(c, 'A.v3', 'target', current.index('def target'))
-        assert sorted(call['from']['name'] for call in calls(c, 'incoming', callee)) == ['elsewhere', 'use']
-        for name in ('A.v3', 'B.v3'):
-            assert [d['range'] for d in c.semantic(name)] == [span(c.texts[name], '"bad"')], c.semantic(name)
-        # Restoration: the parseable text has every use again.
-        c.change('A.v3', CASES)
-        assert not substitutions(c.snapshot())
-        assert len(c.query('references')) == 5
-        no_leaks(c)
-        c.s.shutdown()
-    finally:
-        c.s.close()
+    # on, through the method's own "}".
+    lost_brace(exe, root, LOST_CASE_CLOSER, CASES, '{\n\t\tmatch', 'target()) {')
 
 
 def refused(exe, root):
