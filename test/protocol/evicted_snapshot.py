@@ -31,10 +31,10 @@ QUIET seconds (default 4). EVICTED_SNAPSHOT_QUIET can set a finite interval
 greater than two seconds.
 The open documents' analyses are partial, and each partial snapshot gets one
 idle completion after the server's default 1,000 ms idle period, measured from
-the change that scheduled it. The harness's quiet period allows time for those
-completions, including one that a request rearms by rebuilding an
-evicted project's partial snapshot; a project left evicted does no further
-work. Every receive has a deadline. It prints each step's observations as JSON lines
+the change that scheduled it. After the probes, references wait for both
+projects' complete analyses, including any completion rearmed by a rebuild.
+The generation must then stay fixed for a full quiet period.
+Every receive has a deadline. It prints each step's observations as JSON lines
 and exits nonzero, with the transcript tail and the server's stderr, if a check
 fails.
 """
@@ -121,7 +121,6 @@ def settle(s, limit=180):
         now = generation(s)
         if now != last:
             last, since = now, time.monotonic()
-    return last
 
 
 def probe(s, uri, position):
@@ -185,13 +184,20 @@ def main():
         before = len(s.refreshes)
         edited = step("Verifier.v3 v2")
         demanded = len(s.refreshes) - before
-        quiet = settle(s)
+        # References need a complete snapshot. Neither project can have an
+        # idle completion pending once both requests have been answered.
+        for path, position in ((compiler, prog), (app, mangle)):
+            params = {"textDocument": {"uri": path.as_uri()}, "position": position,
+                      "context": {"includeDeclaration": True}}
+            assert s.result(s.send("textDocument/references", params), 60), path
+        quiet = generation(s)
+        s.drain(QUIET)
         after = observe(s)
         print(json.dumps({"step": "after", "snapshot": after, "refreshesDuringRequests": demanded,
                           "refreshesTotal": len(s.refreshes)}), flush=True)
         assert answered(edited["compiler"]), "the compiler's requests are answered after its snapshot was evicted"
         assert demanded == 0, "an unchanged rebuild sends no refresh"
-        assert after["generation"] == quiet, "no analysis runs without a request"
+        assert after["generation"] == quiet, ("analysis ran without a request", quiet, after)
         s.shutdown()
         print("evicted_snapshot: ok", flush=True)
     except BaseException:
