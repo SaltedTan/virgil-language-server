@@ -112,6 +112,7 @@ async function main() {
   // Whether the stream gets a run-end: not after a usage error, nor after an
   // interrupt.
   let finish = false;
+  let downloadAbandoned = false;
   const preflightFailure = (message) => {
     results?.preflight({ failure: message });
     finish = true;
@@ -170,6 +171,7 @@ async function main() {
         });
       } catch (error) {
         if (results === undefined || controller.signal.aborted) throw error;
+        downloadAbandoned = error.abandoned === true;
         throw preflightFailure(error.message);
       }
       results?.preflight({
@@ -254,7 +256,7 @@ async function main() {
       console.error(`results.cjs: the run was interrupted, so ${results.file} has no run-end`);
     } else if (results !== undefined && finish) {
       const workLeft = work !== undefined && fs.existsSync(work);
-      const abandoned = Object.values(results.attempts).some((observed) => observed.abandoned);
+      const abandoned = downloadAbandoned || Object.values(results.attempts).some((observed) => observed.abandoned);
       const issues = [
         ...(workLeft ? ['the temporary directory remains after its removal'] : []),
         ...(abandoned ? ['a process group that the test stopped had not ended after SIGKILL'] : []),

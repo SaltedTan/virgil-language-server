@@ -414,23 +414,23 @@ function runGroup(command, args, { env, input, timeout, signal, onData, onExit }
     const finish = (anyway = false) => {
       if (finished || (!anyway && (releasing || exited === undefined || open > 0 || group.look()?.empty === false))) return;
       clearTimeout(timer);
-      const done = () => {
+      const done = (gone) => {
         if (finished) return;
         finished = true;
         clearInterval(poll);
         signal.removeEventListener('abort', interrupt);
         resolve({
-          ...exited, stopped, groupLeft, seconds: (Date.now() - started) / 1000,
+          ...exited, stopped, groupLeft, abandoned: !gone, seconds: (Date.now() - started) / 1000,
           stdout: Buffer.concat(output.stdout), stderr: Buffer.concat(output.stderr).toString(),
         });
       };
-      if (anyway) done();
+      if (anyway) done(false);
       else {
         releasing = true;
         void group.release().then((gone) => {
           if (finished) return;
           if (!gone) stopped = `${stopped === undefined ? '' : `${stopped}, and `}its keeper (pid ${group.pid}) hadn't ended ${KEEPER_KILL_WAIT_MS / 1000} seconds after its release watchdog's SIGKILL`;
-          done();
+          done(gone);
         });
       }
     };
@@ -684,7 +684,9 @@ async function downloadVSCode(run) {
   run.checkpoint();
   const executable = result.stdout.toString().trim();
   if (!succeeded(result) || executable === '') {
-    throw infra(`could not download VS Code ${version}: download.cjs ${outcome(result)}: ${result.stderr.trim()}`);
+    const error = infra(`could not download VS Code ${version}: download.cjs ${outcome(result)}: ${result.stderr.trim()}`);
+    error.abandoned = result.abandoned;
+    throw error;
   }
   return executable;
 }
