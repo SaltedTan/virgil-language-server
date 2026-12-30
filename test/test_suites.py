@@ -78,6 +78,32 @@ class ScratchDirectoryTest(unittest.TestCase):
 
 
 class ProtocolTranscriptTest(unittest.TestCase):
+    def test_stderr_includes_an_unterminated_last_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = shutil.copy(SUITES.parent / "protocol" / "run.sh", root)
+            server = root / "server"
+            server.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo "server 1"; else cat >&2; fi\n')
+            server.chmod(0o755)
+            cases = {
+                "match": ("one\ntwo", "^one$\n^tw.$"),
+                "newline": ("one\n", "^one$"),
+                "extra": ("one\ntwo", "^one$\n"),
+                "missing": ("one\n", "^one$\n^two$"),
+                "wrong": ("one\ntwo", "^one$\n^three$"),
+            }
+            for name, (actual, expected) in cases.items():
+                case = root / name
+                case.mkdir()
+                (case / "status").write_text("0\n")
+                (case / "input").write_text(actual)
+                (case / "output").touch()
+                (case / "stderr").write_text(expected)
+            result = subprocess.run([runner, server], capture_output=True, text=True, timeout=30)
+            self.assertEqual(1, result.returncode, result.stdout)
+            self.assertCountEqual([line[6:] for line in result.stdout.splitlines() if line.startswith("FAIL: ")],
+                                  ["extra", "missing", "wrong"], result.stdout)
+
     def test_only_complete_transcripts_can_match_empty_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
