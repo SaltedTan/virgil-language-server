@@ -2,7 +2,33 @@
 
 A `.virgil-lsp.json` project file says which source files form each program in a repository. This page specifies versions 1 and 2 of its format. [ADR-0005](decisions/0005-project-file-format.md) records why the format looks like this, and [ADR-0018](decisions/0018-native-target-analysis.md) records what version 2 adds. [Stability and evolution](#stability-and-evolution) says what later servers keep the same.
 
-The parser, bounded source expansion, workspace-folder discovery, and project contexts are implemented (`src/workspace/`). Configuration errors are published on the project file. Configured projects get automatic [semantic diagnostics](architecture.md#semantic-diagnostics), and whole-program analysis is also available through an [unadvertised development request](development.md#development-stdio-requests). Rules not yet implemented are marked *(planned)*.
+## Start with one program
+
+Save `.virgil-lsp.json` in the folder you open in your editor. If you compile `src/Main.v3` and `src/Greeter.v3` together, list both files in the same project.
+
+```json
+{
+  "version": 1,
+  "projects": [
+    { "name": "app", "sources": ["src/Greeter.v3", "src/Main.v3"] }
+  ]
+}
+```
+
+Choose the [pattern](#patterns) that matches the files you pass to the compiler. Paths are relative to the directory containing `.virgil-lsp.json`.
+
+| Files in the program | Value of `sources` |
+| --- | --- |
+| Files beside the project file | `["*.v3"]` |
+| Files directly inside `src/` | `["src/*.v3"]` |
+| Files in `src/` and all its subdirectories | `["src/**/*.v3"]` |
+
+Save new source files to disk so the server can find them. After that, analysis includes unsaved edits. A pattern that matches nothing is valid, so check the paths if you [get syntax checks but no hover](troubleshooting.md#the-file-is-in-no-project).
+
+- If your program uses Virgil's utility library, add `"virgilDependencies": ["lib/util/*.v3"]` beside `sources`. [Release builds include the library](#the-virgil-root).
+- If your build passes `-lang:` options, list them in [`compilerArgs`](#compiler-flags).
+- If your program needs a native [`target`](#target), use version 2.
+- To try a complete example, follow [Your first Virgil project](first-project.md).
 
 ## Why a project file
 
@@ -10,7 +36,7 @@ Virgil compiles whole programs: all participating `.v3` files are passed togethe
 
 ## Example
 
-A project file for two programs in [Wizard engine](https://github.com/titzer/wizard-engine), as its `build.sh` builds them for the `x86-linux` target. That target uses the portable engine in `src/engine/v3` (see [Target](#target)). The programs share most of their files and select one object model directory, `boxed`. Both use Virgil's `lib/util` library, which is outside the repository, and the test program also uses `lib/test`. The flags are the ones `build.sh` passes.
+For separate application and test builds, add one entry per program to `projects`. Files can appear in both entries. This example follows two programs in [Wizard engine](https://github.com/titzer/wizard-engine) that `build.sh` builds for the `x86-linux` target. That target uses the portable engine in `src/engine/v3` (see [Target](#target)). The programs share most of their files and select one object model directory, `boxed`. Both use Virgil's `lib/util` library, which is outside the repository, and the test program also uses `lib/test`. The flags are the ones `build.sh` passes.
 
 ```json
 {

@@ -1,16 +1,14 @@
-# Neovim / LazyVim
+# Neovim and LazyVim
 
-> See the [project status](../../README.md) for current server features. The plain Neovim configuration is smoke-tested headlessly in CI. A [scripted LazyVim test](../../test/e2e/lazyvim/README.md) runs the LazyVim configuration locally and in [CI](../../test/e2e/lazyvim/README.md#ci), and the [results](../../docs/manual-testing.md#results) record its runs.
+Use Neovim 0.11 or later with its built-in LSP client. The download commands use `curl`.
 
-Requires an installed Neovim 0.11 or later, `curl`, and the [installed server on PATH](../../README.md#editor-setup). LazyVim additionally requires an existing [LazyVim starter installation](https://www.lazyvim.org/installation) and its prerequisites (including Git and a C compiler for parsers). No editor plugin is needed: Neovim's built-in client talks to `virgil-lsp`. Once the server is installed, [walk through your first project](../../docs/first-project.md): a small example with a deliberate type error, its one-word fix, and a hover and go-to-definition to check.
-
-With a `0.1.0-alpha.5` or later server, [folding ranges](../../docs/architecture.md#folding-ranges) come from brace blocks and multiline comments in the current buffer. Neovim can use them with `:setlocal foldmethod=expr foldexpr=v:lua.vim.lsp.foldexpr()`.
-
-With a `0.1.0-alpha.5` or later server, `textDocument/selectionRange` returns [selection chains](../../docs/architecture.md#selection-ranges) through tokens, bracket groups, declarations, and the current buffer. The headless test checks an exact chain by sending the request directly.
+1. Install the server for [Linux x86-64](../../README.md#linux-x86-64) or [macOS](../../README.md#macos). In the terminal you'll use to start Neovim, check that `virgil-lsp --version` prints a version.
+2. Choose **one** configuration below. Use [LazyVim](#lazyvim) if you already have the [LazyVim starter](https://www.lazyvim.org/installation), or [plain Neovim](#plain-neovim) otherwise.
+3. Restart Neovim and [check hover in the example project](../../docs/first-project.md) or [configure your own project](../../README.md#use-your-own-project).
 
 ## LazyVim
 
-Download [`lazyvim/virgil.lua`](lazyvim/virgil.lua) to your existing LazyVim installation's `lua/plugins/virgil.lua`. The commands use `$XDG_CONFIG_HOME/nvim`, or `~/.config/nvim` when it is unset or empty. Replace `config_url` with the raw source download location for the release version you installed (or an HTTP directory containing its `editors/nvim/` files). The file is downloaded beside its destination and moved into place only once the download succeeds, so a failed download leaves an earlier installation as it was:
+Install [`lazyvim/virgil.lua`](lazyvim/virgil.lua) in your existing LazyVim configuration. The commands use `$XDG_CONFIG_HOME/nvim` or `~/.config/nvim` by default. For another server version, adjust the release tag in `config_url`. A successful download replaces any existing `lua/plugins/virgil.lua`.
 
 <!-- clean-install: lazyvim -->
 ```sh
@@ -21,7 +19,7 @@ curl --fail --location "$config_url/lazyvim/virgil.lua" -o "$nvim_config/lua/plu
 mv "$nvim_config/lua/plugins/virgil.lua.part" "$nvim_config/lua/plugins/virgil.lua"
 ```
 
-Make sure `virgil-lsp` is on your `PATH`, or edit `cmd` to give an absolute path. Release archives include the default library; an optional `VIRGIL_LOC` overrides it ([The Virgil root](#the-virgil-root)).
+Restart LazyVim and [check the connection](#check-the-connection). If you installed the server outside your `PATH`, edit `cmd` to give its absolute path. Release archives include the [Virgil library](#the-virgil-root).
 
 LazyVim turns on `expandtab`, which indents new lines with spaces. Virgil sources indent with tabs, so the spec turns `expandtab` off in Virgil buffers, as the VS Code extension sets `editor.insertSpaces` to `false`. It leaves `tabstop` and `shiftwidth` as they are. It also turns off the [inlay hints](#inlay-hints) of a Virgil buffer while you type in Insert mode.
 
@@ -37,7 +35,7 @@ With a `0.1.0-alpha.5` or later server, `:lua vim.lsp.buf.code_action()` offers 
 
 ## Plain Neovim
 
-Download [`virgil_lsp.lua`](virgil_lsp.lua) into your configuration's `plugin/` directory (replace `config_url` as above). Neovim loads it automatically at startup after `init.vim` or `init.lua`. This uses the same configuration directory as the LazyVim step; neither init file is created or changed, even for a new configuration. Setting `noloadplugins` or starting with `--noplugin` or `--clean` skips this automatic loading. The file is downloaded beside its destination and moved into place only after a successful download, so a failed or interrupted rerun preserves an earlier installation. Any remaining `.part` file is not sourced: Neovim loads only `*.lua` and `*.vim` plugin files.
+Install [`virgil_lsp.lua`](virgil_lsp.lua) in your configuration's `plugin/` directory. Neovim loads it at startup without changing `init.lua` or `init.vim`. For another server version, adjust the release tag in `config_url`. A successful download replaces any existing `plugin/virgil_lsp.lua`.
 
 <!-- clean-install: plain-nvim -->
 ```sh
@@ -48,13 +46,19 @@ curl --fail --location "$config_url/virgil_lsp.lua" -o "$nvim_config/plugin/virg
 mv "$nvim_config/plugin/virgil_lsp.lua.part" "$nvim_config/plugin/virgil_lsp.lua"
 ```
 
-Alternatively, add the contents of `virgil_lsp.lua` to your `init.lua`.
+Restart Neovim and [check the connection](#check-the-connection). Starting with `--clean`, `--noplugin` or `noloadplugins` skips automatic loading. Alternatively, add the contents of `virgil_lsp.lua` to your `init.lua`.
 
 To reproduce a problem from a source checkout without your own configuration:
 
 ```sh
 nvim --clean -u editors/nvim/virgil_lsp.lua path/to/file.v3
 ```
+
+## Check the connection
+
+Open a saved `.v3` file. Run `:checkhealth vim.lsp` and look for `virgil_lsp` under active clients. If it's missing, run `:echo exepath('virgil-lsp')`. An empty result means [Neovim can't find the executable](../../docs/troubleshooting.md#neovim-doesnt-find-virgil-lsp).
+
+If the client is attached but `K` shows no signature over a function call, [check the project file](../../docs/troubleshooting.md#no-diagnostics-or-navigation-in-a-file).
 
 ## The Virgil root
 
@@ -82,6 +86,12 @@ Both configurations also attach the server to `.virgil-lsp.json` buffers, so con
 The server notices changes made outside the editor, such as a checkout, only from `workspace/didChangeWatchedFiles` file events ([changes on disk](../../docs/configuration.md#changes-on-disk)). It asks for them when the client declares `workspace.didChangeWatchedFiles.dynamicRegistration`. Neovim 0.11 and 0.12 declare it true on macOS and false on Linux (`:lua =vim.lsp.protocol.make_client_capabilities().workspace.didChangeWatchedFiles`). On macOS, the server registers file watchers and notices project-file changes without a buffer edit. On Linux, with these configurations the server refreshes projects when they are used instead: a project file fixed on disk is noticed when a `.v3` buffer is next opened, changed, or saved, and a source created or deleted outside Neovim when a project file changes. Restart the server (`:LspRestart` with nvim-lspconfig, or `:lsp restart` on Neovim 0.12 and later) after a checkout that adds or removes files.
 
 `vim.lsp.buf.add_workspace_folder()` and `vim.lsp.buf.remove_workspace_folder()` send `workspace/didChangeWorkspaceFolders`, which the server handles.
+
+## Folding and selection
+
+With a `0.1.0-alpha.5` or later server, [folding ranges](../../docs/architecture.md#folding-ranges) come from brace blocks and multiline comments in the current buffer. Neovim can use them with `:setlocal foldmethod=expr foldexpr=v:lua.vim.lsp.foldexpr()`.
+
+With a `0.1.0-alpha.5` or later server, `textDocument/selectionRange` returns [selection chains](../../docs/architecture.md#selection-ranges) through tokens, bracket groups, declarations, and the current buffer. The headless test checks an exact chain by sending the request directly.
 
 ## Rename
 

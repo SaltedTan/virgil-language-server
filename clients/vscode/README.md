@@ -1,54 +1,48 @@
-# VS Code extension
+# Virgil for VS Code
 
-> The extension is packaged as a VSIX to [install by hand](#installing-from-a-vsix); it isn't published to the Visual Studio Marketplace or Open VSX. The Linux x64 and macOS VSIX files include the tested server, worker, and pinned Virgil library. The universal VSIX needs an external server. See the [project status](../../README.md) for current server features, [compatibility](../../docs/compatibility.md#editors) for the supported VS Code and server versions, and [known limitations](../../docs/known-limitations.md) for what it doesn't do yet. Once the extension is installed, [walk through your first project](../../docs/first-project.md): a small example with a deliberate type error, its one-word fix, and a hover and go-to-definition to check.
-
-A thin TypeScript extension built on `vscode-languageclient/node`. It:
-
-- contributes the `virgil` language for `.v3` files, with comment and bracket configuration and a small TextMate grammar;
-- starts `virgil-lsp --stdio` when a `virgil` document opens or the workspace contains a `.virgil-lsp.json` project file;
-- sends the server `virgil` documents (saved files and untitled buffers) and `.virgil-lsp.json` buffers, so that configuration diagnostics follow unsaved edits to project files;
-- provides syntax-based [folding ranges](../../docs/architecture.md#folding-ranges) for blocks and comments with a `0.1.0-alpha.5` or later server;
-- provides [selection ranges](../../docs/architecture.md#selection-ranges) through tokens, bracket groups, declarations, and the document for **Expand Selection** and **Shrink Selection** with a `0.1.0-alpha.5` or later server;
-- sends the [Virgil root](#settings) that project files' `virgilDependencies` are relative to;
-- watches `.virgil-lsp.json` files and `.v3` files, so that the server notices changes made outside the editor, such as a checkout ([changes on disk](../../docs/configuration.md#changes-on-disk)), and passes on workspace folders added to or removed from a multi-root workspace;
-- reports startup problems, the server's stderr at the level that the server gave each line, and the optional message trace in the "Virgil Language Server" output channel;
-- sends `shutdown` and then `exit` when it is deactivated, for example when the window closes, and drops a request that would otherwise follow `shutdown`;
-- runs on the workspace side (`extensionKind: ["workspace"]`), so that with Remote-SSH and Remote-WSL the server starts on the remote machine, next to the files ([ADR-0003](../../docs/decisions/0003-supported-platforms.md)).
-
-If the server doesn't start, or a file gets no diagnostics or navigation, see [Troubleshooting](../../docs/troubleshooting.md). The [privacy statement](../../PRIVACY.md) says what the extension and the server read, write, and start; neither collects telemetry or makes network connections.
+Install the extension from a [GitHub release](https://github.com/SaltedTan/virgil-language-server/releases/latest). It comes as a VSIX file and is unavailable in the Visual Studio Marketplace and Open VSX. You need [VS Code 1.91 or later](../../docs/compatibility.md#editors).
 
 ## Installing from a VSIX
 
-Requirements: an installed VS Code with its `code` command on `PATH`, plus `curl` and `sha256sum` for the Linux commands below. The editor and server versions must work with the extension's version, as listed in [compatibility](../../docs/compatibility.md#editors). Choose `linux-x64`, `darwin-arm64`, or `darwin-x64` for the workspace host. Both macOS packages carry an Intel server; Apple Silicon requires Rosetta 2 (`softwareupdate --install-rosetta --agree-to-license`). On Apple Silicon without Rosetta 2, install the `darwin-arm64-jvm` VSIX instead, which carries the [JVM build](../../docs/releasing.md#the-jvm-build-for-apple-silicon) and its own Java runtime; VS Code doesn't choose it for you. The executables are unsigned and not notarized; see [macOS installation](../../docs/releasing.md#installing).
+Choose the file ending that matches **the machine where the server will run**. For [Remote-SSH or Remote-WSL](#remote-ssh-and-remote-wsl), use the remote host. Each package below includes the server, worker and Virgil library.
 
-1. Get `virgil-lsp-vscode-<version>-<target>.vsix`: from a [GitHub release](https://github.com/SaltedTan/virgil-language-server/releases), which attaches the VSIX that the release workflow tested against that release's server, and lists it in `SHA256SUMS` ([Releases](../../docs/releasing.md#vs-code-extension)); from a `vsix-<target>` artifact of a [release dry run](../../docs/releasing.md#dry-runs) (GitHub downloads artifacts as a zip file that contains the VSIX); or by [packaging](#packaging) it yourself.
-2. For a **release download** on Linux x64, download, verify, and install the platform VSIX. No separate server install is needed. Replace the two versions with those in the release notes; they are independent. On macOS, choose the appropriate Darwin target and verify the download with `shasum -a 256 --check` instead of `sha256sum --check --strict`.
+| Workspace host | VSIX file ending |
+| --- | --- |
+| Linux x86-64, including WSL 2 on x86-64 | `-linux-x64.vsix` |
+| Apple Silicon Mac with Rosetta 2 | `-darwin-arm64.vsix` |
+| Apple Silicon Mac without Rosetta 2 | `-darwin-arm64-jvm.vsix` ([preview with bundled Java](../../docs/releasing.md#the-jvm-build-for-apple-silicon)) |
+| Intel Mac | `-darwin-x64.vsix` |
 
-   <!-- clean-install: vsix-download -->
-   ```sh
-   server_version=1.2.0
-   extension_version=1.2.0
-   download_url=https://github.com/SaltedTan/virgil-language-server/releases/download/v$server_version
-   vsix=virgil-lsp-vscode-$extension_version-linux-x64.vsix
-   mkdir -p "$HOME/Downloads/virgil-lsp" &&
-   cd "$HOME/Downloads/virgil-lsp" &&
-   curl --fail --location "$download_url/$vsix" -o "$vsix" &&
-   curl --fail --location "$download_url/SHA256SUMS" -o SHA256SUMS &&
-   awk -v file="$vsix" '$2 == file' SHA256SUMS | sha256sum --check --strict &&
-   code --install-extension "$vsix"
-   ```
+1. Download the matching `virgil-lsp-vscode-…` file and `SHA256SUMS` from the [release assets](https://github.com/SaltedTan/virgil-language-server/releases/latest). [Verify the download](../../docs/releasing.md#verifying-a-download). The [macOS executables](../../docs/releasing.md#macos) are unsigned and unnotarized.
+2. Open the Command Palette, run **Extensions: Install from VSIX...** and select the verified file.
+3. Open a trusted folder containing a [`.virgil-lsp.json` project file](../../README.md#use-your-own-project), then open a `.v3` file. Leave `virgil.server.path` empty to use the bundled server.
+4. Hover over a function call to see its signature. You can [try the two-file example](../../docs/first-project.md) or [check the output channel](../../docs/troubleshooting.md#vs-code-reading-the-output-channel) if the server doesn't start.
 
-   To use the Command Palette instead, omit the `code` command and its preceding `&&`, then use **Extensions: Install from VSIX...** only after verification prints `OK`.
+### Linux terminal install
 
-3. For a **CI artifact or local package**, skip the release download commands. Unzip the CI artifact or [package](#packaging) the extension locally, then install that file with its path:
+You can also download, verify and install the Linux x64 release in one step with `curl`, `sha256sum` and the `code` command on your `PATH`. If installing a different release, check both versions in its release notes.
 
-   ```sh
-   code --install-extension "/path/to/downloaded.vsix"
-   ```
+<!-- clean-install: vsix-download -->
+```sh
+server_version=1.2.0
+extension_version=1.2.0
+download_url=https://github.com/SaltedTan/virgil-language-server/releases/download/v$server_version
+vsix=virgil-lsp-vscode-$extension_version-linux-x64.vsix
+mkdir -p "$HOME/Downloads/virgil-lsp" &&
+cd "$HOME/Downloads/virgil-lsp" &&
+curl --fail --location "$download_url/$vsix" -o "$vsix" &&
+curl --fail --location "$download_url/SHA256SUMS" -o SHA256SUMS &&
+awk -v file="$vsix" '$2 == file' SHA256SUMS | sha256sum --check --strict &&
+code --install-extension "$vsix"
+```
 
-   These routes do not provide a release `SHA256SUMS` list. You can also select that file with **Extensions: Install from VSIX...**.
+### Remote-SSH and Remote-WSL
 
-4. Open a trusted Virgil project. Leave `virgil.server.path` empty to use the bundle. To use an external server, set it to an absolute path or a command on `PATH`; this override wins over the bundle. The universal `virgil-lsp-vscode-<version>.vsix` has no bundle and falls back to `virgil-lsp` on `PATH`. Native Windows is unsupported; use WSL 2. Other hosts need a compatible external server. New release installs include the library; set `virgil.virgilRoot` only when you need an override ([root selection](../../docs/configuration.md#the-virgil-root), [Settings](#settings)).
+With Remote-SSH or Remote-WSL, the extension runs on the remote machine, next to the server and the files, so install the VSIX for that host there. A mismatched package is rejected by VS Code or reported in the output channel before a bundled binary is started. In a window connected to the remote, either run **Extensions: Install from VSIX...**, or copy the VSIX to the remote machine and run `code --install-extension` in that window's integrated terminal. The Extensions view then lists the extension under the remote, such as "SSH: host" or "WSL: Ubuntu", not under "Local". Set any needed `virgil.server.path` or `virgil.virgilRoot` override in the remote settings.
+
+### External server or library
+
+The universal `virgil-lsp-vscode-<version>.vsix` requires a separate server. It looks for `virgil-lsp` on `PATH`. In any package, setting [`virgil.server.path`](#settings) to a command or absolute path overrides server discovery. On Windows, run the server inside WSL 2.
 
 To use an explicit Virgil root, set `virgil.virgilRoot` in user settings, or export `VIRGIL_LOC` before starting a new VS Code window. For example, after an optional [external server installation](../../README.md#editor-setup), select its library explicitly (replace the version and target for your install):
 
@@ -57,9 +51,30 @@ To use an explicit Virgil root, set `virgil.virgilRoot` in user settings, or exp
 export VIRGIL_LOC="$HOME/.local/opt/virgil-lsp-1.2.0-x86-64-linux/virgil"
 ```
 
-With Remote-SSH or Remote-WSL, the extension runs on the remote machine, next to the server and the files, so install the VSIX for that host there. A mismatched package is rejected by VS Code or reported in the output channel before a bundled binary is started. In a window connected to the remote, either run **Extensions: Install from VSIX...**, or copy the VSIX to the remote machine and run `code --install-extension` in that window's integrated terminal. The Extensions view then lists the extension under the remote, such as "SSH: host" or "WSL: Ubuntu", not under "Local". Set any needed `virgil.server.path` or `virgil.virgilRoot` override in the remote settings.
+### Upgrading or removing the extension
 
 VS Code doesn't update an extension installed from a VSIX. To upgrade, install the newer VSIX for the same workspace target. To roll back, install the older release's matching VSIX with `code --install-extension /path/to/older.vsix --force`, then reload the window. To switch back from an external server to the bundle, clear `virgil.server.path`. To remove the extension, uninstall it from the Extensions view, or run `code --uninstall-extension virgil-language-server.virgil-lsp-vscode`.
+
+### CI artifacts and local packages
+
+Unzip a `vsix-<target>` artifact from a [release dry run](../../docs/releasing.md#dry-runs) or [package the extension locally](#packaging). These packages have no release `SHA256SUMS` list. Install the file from the Command Palette or run `code --install-extension "/path/to/downloaded.vsix"`.
+
+## What the extension does
+
+The extension uses `vscode-languageclient/node` to communicate with the server.
+
+- Contributes the `virgil` language for `.v3` files, with comment and bracket configuration and a small TextMate grammar.
+- Starts `virgil-lsp --stdio` when a `virgil` document opens or the workspace contains a `.virgil-lsp.json` project file.
+- Sends the server `virgil` documents (saved files and untitled buffers) and `.virgil-lsp.json` buffers, so that configuration diagnostics follow unsaved edits to project files.
+- Provides syntax-based [folding ranges](../../docs/architecture.md#folding-ranges) for blocks and comments with a `0.1.0-alpha.5` or later server.
+- Provides [selection ranges](../../docs/architecture.md#selection-ranges) through tokens, bracket groups, declarations, and the document for **Expand Selection** and **Shrink Selection** with a `0.1.0-alpha.5` or later server.
+- Sends the [Virgil root](#settings) that project files' `virgilDependencies` are relative to.
+- Watches `.virgil-lsp.json` files and `.v3` files, so that the server notices changes made outside the editor, such as a checkout ([changes on disk](../../docs/configuration.md#changes-on-disk)), and passes on workspace folders added to or removed from a multi-root workspace.
+- Reports startup problems, the server's stderr at the level that the server gave each line, and the optional message trace in the "Virgil Language Server" output channel.
+- Sends `shutdown` and then `exit` when it is deactivated, for example when the window closes, and drops a request that would otherwise follow `shutdown`.
+- Runs on the workspace side (`extensionKind: ["workspace"]`), so that with Remote-SSH and Remote-WSL the server starts on the remote machine, next to the files ([ADR-0003](../../docs/decisions/0003-supported-platforms.md)).
+
+See [known limitations](../../docs/known-limitations.md) and [privacy](../../PRIVACY.md) for details.
 
 ### Versions
 

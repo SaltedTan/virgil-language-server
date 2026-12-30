@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The [quick start](README.md#quick-start) now shows how to set up your editor and enable hover in an existing project. You can also [create a two-file example](docs/first-project.md) in one step and check that diagnostics and navigation work.
+
 ### Fixed
 
 - Hover and other semantic features work again after you undo a large edit that filled the [snapshot budget](docs/architecture.md#analysis-snapshots-partly-present). The server can release cached source text to analyze the restored file.

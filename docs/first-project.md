@@ -1,19 +1,17 @@
 # Your first Virgil project
 
-This walkthrough takes you from an installed release to your first working semantic feature: a type error the server reports, its one-word fix, and a hover and a go-to-definition that show the server understands the program. The example needs no Virgil checkout and no bundled library.
+See a type error disappear as you edit, then use hover and go-to-definition across two files. All you need is [an editor set up for Virgil](../README.md#quick-start). This example uses no external libraries.
 
-## Prerequisites
+## Create the example
 
-- **VS Code:** install the platform VSIX for your workspace platform, as [Installing from a VSIX](../clients/vscode/README.md#installing-from-a-vsix) describes. The platform package includes the server, worker, and pinned library, so no separate server installation is needed.
-- **LazyVim:** start from an existing [LazyVim starter installation](https://www.lazyvim.org/installation), install the [Virgil plugin configuration](../editors/nvim/README.md#lazyvim), and make sure `virgil-lsp` is on your `PATH`, as the [editor setup](../README.md#editor-setup) describes.
+Paste this block into a Linux, macOS or WSL terminal. It creates a new `first-project` folder in the current directory and stops if that name already exists. If you prefer, copy the [three example files](examples/first-project/) by hand, including the hidden `.virgil-lsp.json`.
 
-## The example project
+```sh
+mkdir first-project && (
+  set -e
+  cd first-project
 
-Create a folder called `first-project` with these three files. `Main.v3` deliberately holds one type error. The example is also checked in at [`docs/examples/first-project/`](examples/first-project/); you can copy that folder instead of creating the files.
-
-`.virgil-lsp.json`:
-
-```json
+  cat > .virgil-lsp.json <<'JSON'
 {
   "version": 1,
   "projects": [
@@ -23,21 +21,17 @@ Create a folder called `first-project` with these three files. `Main.v3` deliber
     }
   ]
 }
-```
+JSON
 
-`Greeter.v3`:
-
-```virgil
+  cat > Greeter.v3 <<'VIRGIL'
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 component Greeter {
 	def message() -> string { return "hello, world"; }
 }
-```
+VIRGIL
 
-`Main.v3`:
-
-```virgil
+  cat > Main.v3 <<'VIRGIL'
 // Copyright 2026 The Virgil Language Server Authors.
 // SPDX-License-Identifier: Apache-2.0
 component Main {
@@ -45,50 +39,52 @@ component Main {
 		var greeting: int = Greeter.message();
 	}
 }
+VIRGIL
+)
 ```
+
+The project file tells the server to analyze `Greeter.v3` and `Main.v3` together. You only need to open `Main.v3`.
 
 ## Open the folder and the file
 
-- **VS Code:** open `first-project` as a folder, then open `Main.v3`. The extension runs only in [trusted workspaces](https://code.visualstudio.com/docs/editor/workspace-trust), so trust the folder if VS Code asks.
-- **LazyVim:** start `nvim` in the folder, then open `Main.v3`.
+- **VS Code** — Choose **File → Open Folder…**, select `first-project`, then open `Main.v3`. The extension runs only in [trusted workspaces](https://code.visualstudio.com/docs/editor/workspace-trust).
+- **Neovim or LazyVim** — From the terminal where you created the folder, run `cd first-project && nvim Main.v3`.
 
-## What to expect, and when
+## Fix the type error
 
-Syntax diagnostics appear for any open `.v3` file, with no project file needed. Semantic diagnostics, hover, and go-to-definition need the `.virgil-lsp.json` project file, and they arrive when the first analysis finishes, a moment after you open `Main.v3`.
+After the first analysis, you should see one error on `Greeter.message()`.
 
-1. **The type error.** `Main.v3` declares `greeting` as `int`, but `Greeter.message()` returns a `string`. The server publishes one semantic diagnostic, an error, on that line:
+> `expected int in var initialization, got Array<byte>`
 
-   > expected int in var initialization, got Array<byte>
+`Greeter.message()` returns a string. Virgil calls that type `Array<byte>` in diagnostics. In `Main.v3`, change the type of `greeting` from `int` to `string`.
 
-   Virgil's `string` is an `Array<byte>`, which is what the compiler names it.
+```virgil
+var greeting: string = Greeter.message();
+```
 
-2. **The fix.** Change the one word `int` to `string`:
+The error should disappear even before you save.
 
-   ```virgil
-   var greeting: string = Greeter.message();
-   ```
+## Check hover and go-to-definition
 
-   The diagnostic clears when the next analysis finishes.
+Put the cursor on **`message`** in `Greeter.message()`.
 
-3. **Hover.** Put the cursor on `message` in `Greeter.message()` — with the mouse in VS Code, or `K` in LazyVim. The hover shows the declaration's signature:
+| Editor | Show the signature | Jump to the definition |
+| --- | --- | --- |
+| VS Code | Hover with the mouse | `F12` |
+| LazyVim | `K` | `gd` |
+| Plain Neovim | `K` | `:lua vim.lsp.buf.definition()` |
 
-   ```virgil
-   def message() -> Array<byte>
-   ```
+Hover should show `def message() -> Array<byte>`. Go-to-definition should open `Greeter.v3` at this declaration.
 
-4. **Go to definition.** Jump from the same call to its declaration — `F12` in VS Code, `gd` in LazyVim. It lands on `message` in `Greeter.v3`:
+```virgil
+def message() -> string { return "hello, world"; }
+```
 
-   ```virgil
-   def message() -> string { return "hello, world"; }
-   ```
+## If something is missing
 
-## The Virgil root and the bundled library
+- **No error or hover?** Check that all three files are saved in the same folder. Open `.virgil-lsp.json` and fix any errors shown there. [Check that the server started](troubleshooting.md#the-server-doesnt-start).
+- **Syntax errors appear, but hover is empty?** Check the [project selection](troubleshooting.md#the-file-is-in-no-project). A file outside the project still gets syntax checks.
 
-This project names no `virgilDependencies`, so it needs neither a [Virgil root](configuration.md#the-virgil-root) nor the bundled library. A project that uses Virgil's own libraries, such as `lib/util`, names them relative to a root, which release archives and development checkouts provide.
+## Use your own code
 
-## Where to go next
-
-- [Troubleshooting](troubleshooting.md): the server doesn't start, or a file gets no diagnostics or navigation.
-- [Supported platforms and editors](compatibility.md#host-platforms).
-- [Project configuration](configuration.md): the full `.virgil-lsp.json` format.
-- [Known limitations](known-limitations.md): what the server doesn't do yet.
+[Adapt the project file](configuration.md#start-with-one-program) to match the files you compile together. If you use Virgil libraries such as `lib/util`, see [how to select libraries](configuration.md#the-virgil-root).
