@@ -199,6 +199,14 @@ def error(session, id, code, text=""):
     assert text in msg["error"]["message"], msg
 
 
+def shutdown_with_pending(s, pending):
+    shutdown = s.send("shutdown")
+    error(s, pending, -32800, "shutting down")
+    # reply() buffers answers that arrived before the one it was waiting for.
+    assert shutdown not in s.waiting, "shutdown answered before cancellation"
+    assert s.result(shutdown, 3) is None
+
+
 def aeneas_uris():
     root = Path("vendor/virgil")
     files = sorted(root.glob("aeneas/src/*/*.v3"))
@@ -381,9 +389,7 @@ def exercise(exe, work):
         assert good == expected_snapshot(4, ["untitled:worker-test"], version=1), good
 
         pending = s.analyze([hang])
-        shutdown = s.send("shutdown")
-        error(s, pending, -32800, "shutting down")
-        assert s.result(shutdown, 3) is None
+        shutdown_with_pending(s, pending)
         error(s, s.analyze([uri]), -32600)
         # A client may still cancel a request after shutdown, before exit, as
         # VS Code does for a pending inlay hint request; the server answered
@@ -631,9 +637,7 @@ def startup_and_eof(exe, work):
             s.snapshot(None)
             assert (int, pending) not in s.answered
             if ending == "shutdown":
-                shutdown = s.send("shutdown")
-                error(s, pending, -32800)
-                assert s.result(shutdown, 3) is None
+                shutdown_with_pending(s, pending)
                 s.send("exit", request=False)
             elif ending == "exit":
                 s.send("exit", request=False)
