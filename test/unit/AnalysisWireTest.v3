@@ -942,18 +942,21 @@ def test_invalid_counts_and_indexes(t: Tester) {
 		t.asserti(9, o[0].range.endOffset);
 	}
 	// Counts are checked against the minimum encoded sizes of the records
-	// that follow: one byte per string, ten per declaration, six per file,
+	// that follow: one byte per string, twelve per declaration, nine per file,
 	// five per occurrence and builtin use, and two per use-site type. One
-	// byte short is malformed, before any allocation is charged.
+	// byte short is malformed. At the minimum size, the declaration and
+	// file tables reach the allocation check and exceed the budget.
 	var n = 200000, declarations = DataWriter.new().put_sleb32(0).put_sleb32(n);
-	declarations.putr(Array<byte>.new(10 * n - 1));
-	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(0, declarations), 1, REQUEST)), "declaration count");
+	declarations.putr(Array<byte>.new(12 * n - 1));
+	assertMalformed(t, declarations, "declaration count");
+	assertTooLarge(t, result(0, declarations.putb(0)), "declaration count at minimum size");
 	var strings = DataWriter.new().put_sleb32(n);
 	strings.putr(Array<byte>.new(n - 1));
 	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(0, strings), 1, REQUEST)), "string count");
 	var files = declaration(0, 0).puta(NO_SIGNATURES).put_sleb32(n);
-	files.putr(Array<byte>.new(6 * n - 1));
-	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(0, files), 1, REQUEST)), "file count");
+	files.putr(Array<byte>.new(9 * n - 1));
+	assertMalformed(t, files, "file count");
+	assertTooLarge(t, result(0, files.putb(0)), "file count at minimum size");
 	n = 900000;
 	occurrences = file(declaration(0, 0), n);
 	occurrences.putr(Array<byte>.new(5 * n - 1));
