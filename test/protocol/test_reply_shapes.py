@@ -315,6 +315,35 @@ class Integration(unittest.TestCase):
                     self.assertIn(str(missing), str(error.exception))
                     missing.touch()
 
+    def test_editor_registration_replies(self):
+        captured = {"jsonrpc": "2.0", "id": 42, "result": None}
+        watcher = {"method": "client/registerCapability", "id": 1,
+                   "params": {"registrations": [{"method": "workspace/didChangeWatchedFiles"}]}}
+        for name, watches in (("nvim-0.12.4-empty-options", False), ("vscode-workspace", True)):
+            messages, _ = client_initialization.load(client_initialization.CLIENTS / name)
+            formatting = {"method": "client/registerCapability", "id": 2 if watches else 1,
+                          "params": client_initialization.FORMATTING_REGISTRATION}
+            for fresh in (False, True):
+                with self.subTest(name=name, fresh=fresh):
+                    exchange = messages[:2] + ([messages[2]] if watches else []) + ([captured] if fresh else [])
+                    session = mock.Mock()
+                    session.take_request.side_effect = [watcher, formatting] if watches else [formatting]
+                    client_initialization.answer_registrations(session, exchange)
+                    expected = [mock.call(watcher, messages[2])] if watches else []
+                    expected.append(mock.call(formatting, captured if fresh else {"result": None}))
+                    self.assertEqual(session.answer.call_args_list, expected)
+                    self.assertEqual(client_initialization.REGISTERED_INFO in
+                                     client_initialization.expected_log(exchange), watches)
+
+            if watches:
+                with self.assertRaisesRegex(AssertionError, "missing captured"):
+                    client_initialization.answer_registrations(mock.Mock(), messages[:2])
+            else:
+                session = mock.Mock()
+                session.take_request.side_effect = [formatting]
+                with self.assertRaisesRegex(AssertionError, "extra captured"):
+                    client_initialization.answer_registrations(session, messages[:2] + [captured, captured])
+
     def test_types_come_from_the_model_entries(self):
         for method in reply_shapes.RESULTS:
             self.assertIn("result", MODEL.entries[method], method)
