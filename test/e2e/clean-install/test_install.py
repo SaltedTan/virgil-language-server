@@ -164,7 +164,7 @@ class InstallTests(unittest.TestCase):
                         # A different file must not authorize installing the download,
                         # even when its name matches the requested name as a regex.
                         listed_file = filename.replace(".", "x")
-                        download_dir = home / "Downloads/virgil-lsp" if step == "server" else home
+                        download_dir = home / "Downloads/virgil-lsp"
                         download_dir.mkdir(parents=True, exist_ok=True)
                         (download_dir / listed_file).write_bytes(expected)
                     sums = f"{hashlib.sha256(expected).hexdigest()}  {listed_file}\n"
