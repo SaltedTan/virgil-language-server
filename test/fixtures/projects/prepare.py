@@ -803,7 +803,7 @@ for case, projects, files, path_length in [
             ]}),
             encoding="utf-8",
         )
-        remaining = 0 if path_length is None else path_length - len(str(directory.absolute())) - len("/F000.v3")
+        remaining = 0 if path_length is None else path_length - len(os.fsencode(directory.absolute())) - len("/F000.v3")
         while remaining > 0:
             length = remaining - 1 if remaining <= 201 else min(200, remaining - 3)
             directory /= "d" * length
