@@ -695,12 +695,12 @@ class PlanTest(ValidatorTest):
                                       "file-watching and no-file-watching takes it", manifest=manifest)
 
     def test_an_unavailable_fact_keeps_a_run_from_passing(self):
-        events = stream("lazyvim")
-        events[0]["facts"]["neovimBuiltinLspCommand"] = {"value": None,
-                                                          "unavailable": "couldn't test for :lsp"}
-        self.assertInvalid(events, len(events), "status is pass, but the run-start's "
-                                                "facts.neovimBuiltinLspCommand is unavailable")
-        self.assertValid(rebuild(events, status="unavailable"), passed=False)
+        for fact in ("neovimBuiltinLspCommand", "didChangeWatchedFilesDynamicRegistration"):
+            with self.subTest(fact=fact):
+                events = stream("lazyvim")
+                events[0]["facts"][fact] = {"value": None, "unavailable": "prerequisite failed"}
+                self.assertInvalid(events, len(events), f"status is pass, but the run-start's facts.{fact} is unavailable")
+                self.assertValid(rebuild(events, status="unavailable"), passed=False)
 
     def test_an_unneeded_fact_is_allowed(self):
         # The nvim suite plans no side of either pair, so it needs no fact,
