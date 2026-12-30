@@ -122,11 +122,14 @@ class ValidationTest(unittest.TestCase):
             now = 0.0
             phase = False
             pending = list(restores)
+            edits = []
             references_sent = []
             references_awaited = []
 
             def send(method, params=None, request=True):
                 nonlocal now
+                if method == "textDocument/didChange" and phase:
+                    edits.append(params["contentChanges"][0]["text"])
                 if request and method == "textDocument/references" and phase:
                     now += send_seconds
                     references_sent.append(params)
@@ -182,6 +185,10 @@ class ValidationTest(unittest.TestCase):
                     self.assertEqual(pending, [] if send_seconds else [0.5])
                     self.assertEqual(references_awaited, [])
                     self.assertFalse(any(sample["scenario"] == "references_after_edit" for sample in row["samples"]))
+                if rejected_ms is None:
+                    self.assertEqual(edits.pop(), block.text)
+                self.assertEqual(len(edits), len(restores) - len(pending))
+                self.assertEqual(len(set(edits)), len(edits))
                 # A request is sent only after a restore within the limit.
                 self.assertEqual(len(references_sent), 1 if send_seconds or rejected_ms is None else 0)
 
@@ -1078,11 +1085,16 @@ class ResourceTest(unittest.TestCase):
             block.sampler.sample()
             rss = 10
 
-        def restore():
+        reference_edits = []
+
+        def send(method, params=None, **kwargs):
             nonlocal restores
-            restores += 1
-            if restores > diagnostic_restores:
-                observe(200)
+            if method == "textDocument/didChange":
+                restores += 1
+                if restores > diagnostic_restores:
+                    reference_edits.append(params["contentChanges"][0]["text"])
+                    observe(200)
+            return method
 
         def snapshot(**kwargs):
             if restores > diagnostic_restores:
@@ -1113,16 +1125,22 @@ class ResourceTest(unittest.TestCase):
 
         with tempfile.TemporaryFile(dir=ROOT) as log, \
                 mock.patch.object(bench, "Session", return_value=mock.Mock(
-                    err=log, proc=mock.Mock(pid=25), send=lambda method, *args, **kwargs: method, result=result)), \
+                    err=log, proc=mock.Mock(pid=25), send=send, result=result)), \
                 mock.patch.object(bench, "process_tree", side_effect=lambda pid: {26: ("worker", rss, hwm)}), \
                 mock.patch.object(bench.ResourceSampler, "start", autospec=True, side_effect=lambda sampler: sampler), \
                 mock.patch.multiple(block, initialize=mock.DEFAULT, analysis=mock.DEFAULT, definition=mock.DEFAULT,
                                     validate_rename=mock.DEFAULT, validate_completion=mock.DEFAULT,
-                                    validate_diagnostic=mock.DEFAULT, restore=restore, diagnostic=diagnostic,
+                                    validate_diagnostic=mock.DEFAULT, diagnostic=diagnostic,
                                     snapshot=snapshot):
             block.run()
 
         summary = {(entry["scenario"], entry["metric"]): entry["max"] for entry in bench.summaries([row])}
+        self.assertEqual(reference_edits.pop(), block.text)
+        self.assertEqual(len(set(reference_edits)), args.warmups + args.operations)
+        anchor = project["query"]["anchor"]
+        before, after = block.text.split(anchor)
+        for text in reference_edits:
+            self.assertTrue(text.startswith(before + anchor) and text.endswith(after))
         self.assertEqual(summary["semantic_diagnostic", "worker.hwm_bytes"], 150)
         self.assertEqual(summary["references_after_edit", "worker.max_rss_bytes"], 300)
         self.assertEqual(summary["references_after_edit", "worker.hwm_bytes"], 300)

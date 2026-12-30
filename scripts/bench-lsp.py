@@ -873,8 +873,8 @@ class Block:
         notify(self.s, "textDocument/didChange", {"textDocument": {"uri": self.uri, "version": self.version},
                                                 "contentChanges": [{"text": text}]})
 
-    def restore(self):
-        self.change(self.text)
+    def restore(self, text=None):
+        self.change(self.text if text is None else text)
         self.definition(self.request("textDocument/definition", self.query))
         self.snapshot()
 
@@ -1501,6 +1501,8 @@ class Block:
             if self.sampler:
                 self.sampler.sample()
                 self.sampler.mark("session")
+            anchor = self.p["query"]["anchor"]
+            check(self.text.count(anchor) == 1, ("query anchor must occur once", anchor))
             for i in range(count):
                 # The restore's definition waits for the edit's automatic analysis,
                 # which a build with partial analyses makes partial; references then
@@ -1509,7 +1511,7 @@ class Block:
                 late = 0
                 while True:
                     restore_started = time.monotonic()
-                    self.restore()
+                    self.restore(self.text.replace(anchor, f"{anchor} /* {self.version + 1} */"))
                     complete = self.snapshot_complete(self.snapshot())
                     delay_ms = (time.monotonic() - restore_started) * 1000
                     if delay_ms < REFERENCES_AFTER_EDIT_LIMIT_MS:
