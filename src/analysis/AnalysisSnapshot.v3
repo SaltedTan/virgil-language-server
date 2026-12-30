@@ -93,13 +93,14 @@ class AnalysisSnapshot {
 	// versions' disk stamps and hashes identify. With merging on, every
 	// snapshot that an automatic analysis installs records them, so that a
 	// partial snapshot can be compared with the context's base and merged into
-	// it (docs/decisions/0022-merge-partial-results.md).
+	// it (docs/decisions/0022-merge-partial-results.md). Admission can drop
+	// them under pressure without invalidating the analysis.
 	def var sentTexts: Array<Array<byte>>;
-	// The net charge of keeping {texts} in place of the current open texts.
+	// The net charge of replacing the open texts, or dropping them if null.
 	def sentTextChange(texts: Array<Array<byte>>) -> long {
 		var bytes = 0L;
 		if (sentTexts != null) for (t in sentTexts) if (t != null) bytes -= 64L + t.length;
-		for (t in texts) if (t != null) bytes += 64L + t.length;
+		if (texts != null) for (t in texts) if (t != null) bytes += 64L + t.length;
 		return bytes;
 	}
 	def recordSentTexts(texts: Array<Array<byte>>) {
