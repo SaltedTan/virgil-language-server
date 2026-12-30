@@ -1094,7 +1094,7 @@ def test_invalid_display_indexes(t: Tester) {
 	for (b in bad) {
 		var w = file(declarations(1, 0, 0), 1).puta(OCCURRENCE).put_sleb32(0).put_sleb32(b.0).put_sleb32(b.1).put_sleb32(b.2);
 		if (b.3 >= 0) w.put_sleb32(b.3).put_sleb32(0);
-		assertMalformed(t, w.put_sleb32(0).put_sleb32(0), b.4);
+		assertMalformed(t, w.put_sleb32(0).put_sleb32(0).put_sleb32(0).put_sleb32(0), b.4);
 	}
 	// A builtin use has a range and a string index, and no definition.
 	r = decodedResult(result(0, builtin(1)), 1, REQUEST);
@@ -1634,7 +1634,7 @@ def test_invalid_calls(t: Tester) {
 	two.put_sleb32(0).put_sleb32(0).put_sleb32(0).put_sleb32(1).puta(OCCURRENCE).put_sleb32(0);
 	two.put_sleb32(0).put_sleb32(0).put_sleb32(0).put_sleb32(1).puta("\x09\x01\x00").put_sleb32(0);
 	two.put_sleb32(1).put_sleb32(1).put_sleb32(0).put_sleb32(0).put_sleb32(0).put_sleb32(0).put_sleb32(0).put_sleb32(1);
-	assertMalformed(t, DataWriter.new().puta(two.copy()).puta("\x09\x01\x00"), "a callee in another file");
+	assertMalformed(t, DataWriter.new().puta(two.copy()).puta("\x09\x01\x00").put_sleb32(0), "a callee in another file");
 	r = decodedResult(result(0, two.puta("\x03\x00\x00").put_sleb32(0)), 1, REQUEST);
 	var second = if(r != null, r.snapshot.callAt("q.v3", 4));
 	t.assert(second != null && second.open == 3, "a second file's calls start from zero");
