@@ -357,21 +357,30 @@ class AdmissionTest(unittest.TestCase):
 
 class ObservationTest(unittest.TestCase):
     def test_stale_and_future_versions(self):
-        p = soak.Publications()
-        p.opened("file:///a", 1)
-        p.changed("file:///a", 2)
-        p.receive({"uri": "file:///a", "version": 2, "diagnostics": [{"code": "X"}]})
-        p.confirm("file:///a", 2)
-        p.receive({"uri": "file:///a", "version": 1, "diagnostics": [{"code": "X"}]})
-        p.receive({"uri": "file:///a", "version": 3, "diagnostics": [{"code": "X"}]})
-        # Empty, unversioned, and closed-document publications are not answers.
-        p.receive({"uri": "file:///a", "version": 1, "diagnostics": []})
-        p.receive({"uri": "file:///b", "version": 9, "diagnostics": [{"code": "X"}]})
-        self.assertEqual([(f["version"], f["floor"], f["sent"]) for f in p.findings], [(1, 2, 2), (3, 2, 2)])
-        p.closed("file:///a")
-        p.opened("file:///a", 1)
-        p.receive({"uri": "file:///a", "version": 1, "diagnostics": [{"code": "X"}]})
-        self.assertEqual(len(p.findings), 2, "a reopened document starts a new lifetime")
+        uri = "file:///a"
+        old = {"uri": uri, "version": 1, "diagnostics": [{"code": "X"}]}
+        for source in ("confirmation", "publication"):
+            with self.subTest(source=source):
+                p = soak.Publications()
+                p.opened(uri, 1)
+                p.changed(uri, 2)
+                p.receive(old)
+                self.assertEqual(p.findings, [], "sending a change alone does not make version 1 stale")
+                if source == "confirmation":
+                    p.confirm(uri, 2)
+                else:
+                    p.receive(dict(old, version=2))
+                p.receive(old)
+                p.receive(dict(old, version=3))
+                p.receive(dict(old, diagnostics=[]))
+                p.receive({"uri": uri, "diagnostics": old["diagnostics"]})
+                p.closed(uri)
+                p.receive(dict(old, version=9))
+                self.assertEqual([(f["version"], f["floor"], f["sent"]) for f in p.findings],
+                                 [(1, 2, 2), (3, 2, 2)])
+                p.opened(uri, 1)
+                p.receive(old)
+                self.assertEqual(len(p.findings), 2, "a reopened document starts a new lifetime")
 
     def test_binding_detection(self):
         oracle = {"stable": {"uri": "file:///w/first/Observer.v3", "range": 1}}
