@@ -377,15 +377,29 @@ class Scoring(unittest.TestCase):
             self.assertTrue(tolerance.score("diagnostics", actual, diagnostic)["wrong"])
 
     def test_summary_separates_modes_kinds_and_features(self):
+        answer = {"text": "answer"}
+        cases = [("warm", "body", "hover", None, 10),
+                 ("warm", "body", "hover", answer, 30),
+                 ("warm", "header", "hover", {"text": "wrong"}, 20),
+                 ("cold", "body", "hover", answer, 40),
+                 ("warm", "body", "definition", answer, 50)]
         rows = [{"suite": "repair", "mode": mode, "edit_kind": kind,
-                 "scores": {"0:hover": tolerance.score("hover", actual, {"text": "answer"})},
-                 "samples": [{"feature": "hover", "latency_ms": 10}], "worker_replacements": 1}
-                for mode, kind, actual in (("warm", "body", None), ("cold", "header", {"text": "wrong"}))]
+                 "scores": {f"0:{feature}": tolerance.score(feature, actual, answer)},
+                 "samples": [{"feature": feature, "latency_ms": ms}], "worker_replacements": 1}
+                for mode, kind, feature, actual, ms in cases]
         result = tolerance.summary(rows)
-        self.assertEqual(len(result["features"]), 2)
-        self.assertEqual(sum(r["wrong"] for r in result["features"]), 1)
-        self.assertEqual(result["worker_replacements"], 2)
-        self.assertTrue(all(row["p50"] == row["p95"] == 10 for row in result["latency_ms"]))
+        self.assertCountEqual(
+            [(r["mode"], r["edit_kind"], r["feature"], r["total"], r["correct"], r["missing"], r["wrong"])
+             for r in result["features"]],
+            [("warm", "body", "hover", 2, 1, 1, 0),
+             ("warm", "header", "hover", 1, 0, 0, 1),
+             ("cold", "body", "hover", 1, 1, 0, 0),
+             ("warm", "body", "definition", 1, 1, 0, 0)])
+        # Latency pools edit kinds within each mode and feature.
+        self.assertCountEqual(
+            [(r["mode"], r["feature"], r["n"], r["p50"], r["p95"]) for r in result["latency_ms"]],
+            [("warm", "hover", 3, 20, 29), ("cold", "hover", 1, 40, 40), ("warm", "definition", 1, 50, 50)])
+        self.assertEqual(result["worker_replacements"], 5)
 
     def test_summary_counts_partial_answers_separately(self):
         verdict = tolerance.score("references", [{"uri": "one"}], [{"uri": "one"}, {"uri": "two"}])
