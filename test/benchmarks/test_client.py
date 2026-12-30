@@ -5,6 +5,7 @@
 import argparse
 import contextlib
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -301,10 +302,16 @@ class ValidationTest(unittest.TestCase):
                     self.skipTest("vendor/virgil is not initialized")
                 inputs = bench.parse_work_inputs(name, project)
                 self.assertEqual(set(inputs["edits"]), {"body_edit", "signature_edit"})
-                for edit in inputs["edits"].values():
-                    # Alternating replacements: each edit differs from the text before it.
-                    self.assertEqual(len(set(edit["sha256"])), 2)
-                    self.assertNotEqual(edit["sha256"][0], inputs["oracle_sha256"])
+                oracle = inputs["oracle"]
+                self.assertEqual(inputs["oracle_sha256"], hashlib.sha256(oracle.encode()).hexdigest())
+                for scenario, edit in inputs["edits"].items():
+                    with self.subTest(scenario=scenario):
+                        first, second = edit["texts"]
+                        self.assertNotEqual(first, oracle)
+                        self.assertNotEqual(second, first)
+                        for text in edit["texts"]:
+                            self.assertEqual(oracle.count("\n"), text.count("\n"))
+                        self.assertEqual(edit["sha256"], [hashlib.sha256(t.encode()).hexdigest() for t in edit["texts"]])
                 with self.assertRaisesRegex(AssertionError, "must occur once"):
                     bench.parse_work_inputs(name, {**project, "edits": {"semantic": {"append": PARSE_WORK_DUPLICATE[name]}}})
 
