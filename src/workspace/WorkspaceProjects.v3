@@ -358,6 +358,24 @@ class WorkspaceProjects(store: DocumentStore) {
 	def reexpand() {
 		refreshConfigs(true);
 	}
+	// Reexpands, and returns the contexts, loaded before and still current,
+	// whose source lists changed.
+	def relist() -> Array<ProjectContext> {
+		var contexts = loadedContexts(), before = Array<Array<ProjectSource>>.new(contexts.length);
+		for (i < contexts.length) before[i] = contexts[i].sources;
+		reexpand();
+		var changed = Vector<ProjectContext>.new();
+		for (i < contexts.length) {
+			var ctx = contexts[i];
+			if (ctx.config.current && !samePaths(before[i], ctx.sources)) changed.put(ctx);
+		}
+		return changed.extract();
+	}
+	private def samePaths(a: Array<ProjectSource>, b: Array<ProjectSource>) -> bool {
+		if (a.length != b.length) return false;
+		for (i < a.length) if (!Strings.equal(a[i].path, b[i].path)) return false;
+		return true;
+	}
 	// The sources that {ctx}'s patterns select on disk now, expanded as {update}
 	// does, without changing {ctx}; or null if the expansion fails or {ctx} is
 	// no longer loaded. Unlike ctx.sources, it shows a file created or deleted

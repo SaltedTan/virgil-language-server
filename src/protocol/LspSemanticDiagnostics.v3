@@ -136,6 +136,9 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	var parser: LspParserDiagnostics;
 	// See "Semantic diagnostics" in docs/architecture.md for the measurements.
 	def DEBOUNCE_MS = 200;
+	// How often one start looks up the projects' files again. More files can
+	// be deleted between a lookup and the reads that follow it.
+	def MAX_RELISTS = 3;
 	// The idle period in use: IDLE_COMPLETION_MS unless a test or the
 	// --idle-completion-ms option sets it, and 0 for no idle completion.
 	var idleCompletionMs = LspSemanticTiming.IDLE_COMPLETION_MS;
@@ -484,7 +487,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 					pruneIdle(ctx);
 					// A partial snapshot that can be merged into the context's
 					// base needs no analysis (ADR-0022).
-					if (!mergeNow(ctx, LspMergeTrigger.IDLE)) start(ctx, true, true);
+					if (!mergeNow(ctx, LspMergeTrigger.IDLE)) start(ctx, true, true, MAX_RELISTS);
 					continue;
 				}
 			}
@@ -513,7 +516,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			ctx.evicted = false;
 			wasEvicted = evicted;
 			reused = false;
-			var failure = start(ctx, next.complete, next.unmerged);
+			var failure = start(ctx, next.complete, next.unmerged, MAX_RELISTS);
 			wasEvicted = false;
 			if (running != null) {
 				running.listener = next.listener;
@@ -580,11 +583,13 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// every distinct path is open. A complete one that a request asked for,
 	// unless {unmerged}, is partial instead if its result could be merged into
 	// the context's base (mergeable, ADR-0022), and is then merged on arrival.
-	// Failure to form a source URI or capture the inputs follows the ordinary
-	// failure path because a partial analysis would fail the same way. After
-	// capture, returns the reason if a completion ({completes}) failed to
+	// If a source was deleted and its file event has yet to arrive, looks up
+	// the projects' files again, at most {relists} times, and starts over.
+	// Any other failure to form a source URI or capture the inputs follows the
+	// ordinary failure path because a partial analysis would fail the same way.
+	// After capture, returns the reason if a completion ({completes}) failed to
 	// start, or null.
-	private def start(ctx: ProjectContext, complete: bool, unmerged: bool) -> string {
+	private def start(ctx: ProjectContext, complete: bool, unmerged: bool, relists: int) -> string {
 		// A replaced configuration's context has a current successor.
 		if (!ctx.config.current) return null;
 		// A glob can lose its last match without replacing the configuration.
@@ -600,7 +605,11 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		}
 		var prepareStart = if(BenchProbe.enabled, BenchProbe.now(), 0);
 		var captured = LspAnalysisCapture.capture(store, keys, true);
-		if (captured.1 != null) return failed(ctx, captured.1, false);
+		if (captured.1 != null) {
+			if (relists == 0 || !sourceDeleted(ctx)) return failed(ctx, captured.1, false);
+			relist(ctx);
+			return start(ctx, complete, unmerged, relists - 1);
+		}
 		var inputs = captured.0;
 		var open = openSources(inputs);
 		var selection = if(!complete, open), completion = completes(open, selection);
@@ -641,6 +650,20 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			}
 		}
 		return null;
+	}
+	private def sourceDeleted(ctx: ProjectContext) -> bool {
+		for (source in ctx.sources) {
+			if (store.canonicalOverlay(source.uri) == null && ProjectFiles.missing(source.path)) return true;
+		}
+		return false;
+	}
+	// Looks up the projects' files again for {ctx}, which is starting. The
+	// file events to come find a dropped file in no project, so every other
+	// context whose list changed is scheduled now.
+	private def relist(ctx: ProjectContext) {
+		var others = Vector<ProjectContext>.new();
+		for (other in projects.relist()) if (other != ctx) others.put(other);
+		if (others.length > 0) enqueue(others.extract(), true);
 	}
 	// Whether the result of an analysis of {inputs} is already known, because
 	// the context's last completed one was given the same bytes: a save, or

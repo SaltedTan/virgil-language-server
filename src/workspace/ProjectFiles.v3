@@ -3,7 +3,9 @@
 
 // A directory's entry names in byte order, and at the same index each entry's
 // d_type: 4 for a directory, 8 for a regular file, 0 if unknown.
-class ProjectDirectory(names: Array<string>, types: Array<byte>, examined: int, overflow: bool) { }
+class ProjectDirectory(names: Array<string>, types: Array<byte>, examined: int, overflow: bool) {
+	var missing: bool;	// {names} is null because the directory no longer exists
+}
 
 // No realpath: lexical document identity and no symlink traversal. Descriptors
 // anchor each path component, so renaming/replacing it cannot redirect a walk.
@@ -50,6 +52,14 @@ component ProjectFiles {
 		var info = HostOs.fileMetadata(fd);
 		HostOs.close(fd);
 		return info.0 == REGULAR || info.0 < 0;
+	}
+	// Whether nothing is at {path}, rather than something that can't be read.
+	def missing(path: string) -> bool {
+		return absent(metadata(path).0);
+	}
+	// Whether {error}, from an operation on a path, says that nothing is there.
+	def absent(error: int) -> bool {
+		return error == -2 || error == -20; // ENOENT, ENOTDIR on both hosts
 	}
 	def metadataError(kind: int) -> bool {
 		return kind < 0 && kind != -2 && kind != -20 && kind != HostOs.ELOOP;
@@ -104,17 +114,22 @@ component ProjectFiles {
 		}
 		return null;
 	}
+	private def unlisted(error: int, examined: int, overflow: bool) -> ProjectDirectory {
+		var r = ProjectDirectory.new(null, null, examined, overflow);
+		r.missing = absent(error);
+		return r;
+	}
 	def list(path: string, maxEntries: int) -> ProjectDirectory {
 		var fd = open(path, true);
-		if (fd < 0) return ProjectDirectory.new(null, null, 0, false);
+		if (fd < 0) return unlisted(fd, 0, false);
 		var entries = Vector<(string, byte)>.new();
 		var buf = Array<byte>.new(8192), ok = false;
-		var examined = 0, overflow = false;
+		var examined = 0, overflow = false, error = 0;
 		while (true) {
 			var n = HostOs.readDirectory(fd, buf);
 			if (n == HostOs.EINTR) continue;
 			if (n == 0) { ok = true; break; }
-			if (n < 0) break;
+			if (n < 0) { error = n; break; }
 			var at = 0;
 			while (at < n) {
 				var r = at + HostOs.directoryRecordOffset, start = at + HostOs.directoryNameOffset;
@@ -134,7 +149,7 @@ component ProjectFiles {
 			if (at != n) break;
 		}
 		HostOs.close(fd);
-		if (!ok) return ProjectDirectory.new(null, null, examined, overflow);
+		if (!ok) return unlisted(error, examined, overflow);
 		// Each type is sorted with its name rather than looked up by it, since
 		// a map keyed by names can be made to collide (see OrderedStringSet).
 		var sorted = entries.extract();

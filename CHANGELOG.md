@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a file no longer shows the warning "Semantic diagnostics for project … could not be updated" when an analysis starts before the editor reports the deletion. The server [looks up the project's files again](docs/architecture.md#semantic-diagnostics) instead. In an editor that doesn't report deletions, the deleted file's errors are now cleared too ([#732](https://github.com/SaltedTan/virgil-language-server/issues/732)).
+- Deleting a directory while the server looks up a project's files no longer shows a warning that the [project file](docs/configuration.md#changes-on-disk) is invalid.
+
 ## [1.2.0] - 2026-12-30
 
 ### Changed
