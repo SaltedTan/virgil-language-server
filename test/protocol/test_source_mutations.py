@@ -700,11 +700,29 @@ class WorkerDeaths(unittest.TestCase):
             with self.subTest(error=error):
                 self.assertTrue(sm.error_problem(error))
 
+    def test_parse_budget_refusal_is_specific_to_the_method_and_error(self):
+        refused = {"code": -32803, "message": "the document has more than 350000 tokens"}
+        for method in ("textDocument/foldingRange", "textDocument/selectionRange", "textDocument/hover"):
+            for error in (refused, dict(refused, code=-32603), dict(refused, message="unrelated failure")):
+                with self.subTest(method=method, error=error):
+                    session = mock.Mock(expected={(int, 2): (method, {})}, replies={})
+                    reply = {"jsonrpc": "2.0", "id": 2, "error": error}
+                    if method != "textDocument/hover" and error == refused:
+                        sm.MutationSession.check(session, reply)
+                        self.assertEqual(session.replies[(int, 2)], reply)
+                    else:
+                        with self.assertRaisesRegex(sm.CaseFailure, "undocumented error"):
+                            sm.MutationSession.check(session, reply)
+
     def test_documented_message(self):
         message = ("Semantic diagnostics for project mutations could not be updated: the analysis worker crashed "
                    "(exit status 255). The last published diagnostics are kept; see the server log.")
         self.assertTrue(sm.WORKER_FAILURE_MESSAGE.fullmatch(message))
         self.assertFalse(sm.WORKER_FAILURE_MESSAGE.fullmatch(message.replace("crashed", "exploded")))
+        budget = message.replace("the analysis worker crashed (exit status 255)",
+                                 "retained analysis snapshots exceed the workspace budget")
+        self.assertTrue(sm.WORKER_FAILURE_MESSAGE.fullmatch(budget))
+        self.assertFalse(sm.WORKER_FAILURE_MESSAGE.fullmatch(budget.replace("workspace", "unknown")))
 
 
 class StandIn(unittest.TestCase):

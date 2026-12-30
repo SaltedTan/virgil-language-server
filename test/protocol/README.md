@@ -410,8 +410,9 @@ A case fails if:
   capability here asks for;
 - an error is not a JSON-RPC error object (an integer `code`, a string
   `message`, and optional `data` of any type, and nothing else), or not one
-  that its method documents: `RequestFailed` for bounded replies, rename
-  refusals, and formatting refusals, and `ContentModified` for semantic
+  that its method documents: `RequestFailed` for bounded replies, the
+  folding and selection range token limit, rename refusals and formatting
+  refusals, and `ContentModified` for semantic
   tokens. Valid params never get `InvalidParams`;
 - a successful `initialize`, hover, completion, document-symbol,
   workspace-symbol, or formatting result, or diagnostics params, fail the
