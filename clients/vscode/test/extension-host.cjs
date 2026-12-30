@@ -3,7 +3,7 @@
 
 // The Extension Host test's copy of a failed launch's logs (keepLogs in
 // e2e/run.cjs), its retry decision (attempt, retryable, and windowError
-// there), and suite.cjs's output-channel log-level helper (level).
+// there), and suite.cjs's recovery and output-channel checks.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -278,6 +278,24 @@ test('the retry evidence is the main log\'s unresponsive window or gone renderer
   write(main, '2026-10-24 16:26:43.345 [error] CodeWindow: renderer process gone (reason: crashed, code: 133)\n');
   assert.equal(windowError(userData), 'a gone renderer process');
   assert.equal(windowError(path.join(root, 'missing')), undefined);
+});
+
+test('lost framing checks for a reparented worker before restoring the server', (t) => {
+  const { framingProcesses } = fakes.load('suite.cjs', { vscode: {} });
+  const { root } = launchDir(t);
+  const directory = path.join(root, 'wrapper');
+  const worker = path.join(fs.realpathSync(root), 'virgil-lsp-worker');
+  write(worker, '');
+  const orphan = { pid: 12, ppid: 1, args: `${worker} --serve` };
+  const java = path.join(path.dirname(worker), 'runtime/bin/java');
+  const unrelated = { pid: 15, ppid: 1, args: `${worker}-other --serve` };
+  for (const args of [orphan.args, `${java} -Dvirgil.lsp.executable=${worker} -jar ${worker}.jar --serve`]) {
+    const entry = { ...orphan, args };
+    assert.deepEqual(framingProcesses([entry, unrelated], directory, 11, worker), [entry]);
+  }
+  const replacement = { pid: 14, ppid: 13, args: orphan.args };
+  const original = { pid: 12, ppid: 11, args: orphan.args };
+  assert.deepEqual(framingProcesses([original, replacement], directory, 11), [original]);
 });
 
 // The fake registers nothing for two polls, then the level command, and then

@@ -1686,6 +1686,13 @@ async function writeAfterServerDied(failures, bad, words) {
   });
 }
 
+// Before restoring the server, every worker in the group must be gone,
+// including one that has lost its parent. Afterwards a new worker is expected.
+function framingProcesses(processes, directory, child, worker) {
+  return processes.filter((p) => p.args.includes(directory) || p.pid === child || p.ppid === child
+    || (worker !== undefined && runs(p, worker)));
+}
+
 // Output on the server's stdout that isn't a message, such as a line that a
 // wrapper on virgil.server.path writes, leaves the connection open, but the
 // client can no longer tell where a message starts: every later one fails to
@@ -1698,10 +1705,11 @@ async function writeAfterServerDied(failures, bad, words) {
 // which writes one line to the client when the test asks.
 async function lostFraming(failures, bad, words, pendingRequest = false) {
   const server = selectedServer();
+  const worker = path.join(path.dirname(fs.realpathSync(server)), 'virgil-lsp-worker');
   const directory = fs.mkdtempSync(path.join(path.dirname(project), 'framing-'));
-  const remaining = () => {
+  const remaining = (workerPath) => {
     const [child] = recorded(directory, 'child').map(Number);
-    return groupProcesses().filter((p) => p.args.includes(directory) || p.pid === child || p.ppid === child);
+    return framingProcesses(groupProcesses(), directory, child, workerPath);
   };
   const name = pendingRequest ? 'vscode.recovery.lost-framing-request' : 'vscode.recovery.lost-framing';
   await scenario(failures, name, async () => {
@@ -1760,8 +1768,8 @@ async function lostFraming(failures, bad, words, pendingRequest = false) {
     assert.deepEqual(await symbols(bad), []);
     // The library kills the script, and the server and its worker with it.
     const killed = /Server process exited with (signal SIGKILL|code 137)\./;
-    await waitFor('the library to kill the script and the server', () => killed.test(log()) && remaining().length === 0)
-      .catch((error) => { throw new Error(`${error.message}; running: ${JSON.stringify(remaining())}; the log since the line:\n${log()}`); });
+    await waitFor('the library to kill the script, server and worker', () => killed.test(log()) && remaining(worker).length === 0)
+      .catch((error) => { throw new Error(`${error.message}; running: ${JSON.stringify(remaining(worker))}; the log since the line:\n${log()}`); });
     const text = log();
     expectInOrder(text, ['Stopping server timed out', 'Server process exited with ']);
     assert.deepEqual([count(text, 'Server process exited with '), count(text, 'Server will restart.'), count(text, 'will not be restarted')], [1, 0, 0], text);
@@ -2013,4 +2021,4 @@ async function run() {
   }
 }
 
-module.exports = { level, run };
+module.exports = { framingProcesses, level, run };
