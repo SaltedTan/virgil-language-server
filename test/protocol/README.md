@@ -145,12 +145,15 @@ make test-protocol-shapes
 make test-protocol-shapes PROTOCOL_SHAPES_SEED=42 PROTOCOL_SHAPES_CASES=5000
 ```
 
-The default is seed 0 and a total budget of 2,000 cases, including mandatory
-semantic and lifecycle oracles. It covers the entire current model corpus;
-the runner prints the corpus size. Remaining slots combine two seeded
+By default, seed 0 runs every generated model case and every fixed semantic
+and lifecycle oracle. The budget grows with the corpus. The runner prints
+the generated corpus size and the total budget, which includes the oracles.
+
+Set `PROTOCOL_SHAPES_CASES` (or `--cases` on the script) to choose a fixed
+budget. Larger budgets fill the remaining slots by combining pairs of seeded
 initialization shapes. Smaller budgets keep every method's minimum and every
-semantic oracle, then select other shapes using the seed. Budgets below that
-mandatory set are rejected.
+oracle, then select other shapes using the seed. Budgets below that mandatory
+set are rejected.
 The seed controls selection, order, and pairwise combinations; it is not a
 coverage claim. Wider runs have no fixed wall-time guarantee.
 
@@ -285,7 +288,7 @@ python3 test/protocol/test_reply_shapes.py
 ### Reading and rerunning a failure
 
 ```sh
-python3 test/protocol/shapes.py build/virgil-lsp --seed 0 --cases 2000 --list
+python3 test/protocol/shapes.py build/virgil-lsp --seed 0 --list
 python3 test/protocol/shapes.py build/virgil-lsp --case empty-change-version
 ```
 

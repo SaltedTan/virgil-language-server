@@ -13,7 +13,8 @@
     23.2 s  python3 test/test_suites.py
     22.8 s  python3 test/e2e/test_nvim_results.py build/virgil-lsp ReaderTest TargetTest CheckLuaTest
     20.7 s  python3 test/e2e/test_lazyvim_results.py
-    18.7 s  python3 test/protocol/shapes.py build/virgil-lsp --seed 0 --cases 2000 --artifacts build/protocol-shapes
+# Keep the previous 2,000-case weight until the next macOS timing refresh.
+    18.7 s  python3 test/protocol/shapes.py build/virgil-lsp --seed 0 --artifacts build/protocol-shapes
     10.4 s  python3 test/protocol/outline_parse_budget.py build/virgil-lsp
      9.9 s  python3 test/benchmarks/test_client.py
      6.7 s  python3 test/protocol/inlay_hints.py build/virgil-lsp

@@ -15,11 +15,10 @@ V3C    := scripts/v3c.sh
 # optimization level. See docs/decisions/0015-gc-global-register-allocation.md.
 V3C_FLAGS = '-global-regalloc=RiGc.*'
 
-# Offline protocol shape budget; includes mandatory semantic/lifecycle oracles.
-PROTOCOL_SHAPES_SEED  ?= 0
-PROTOCOL_SHAPES_CASES ?= 2000
+# Leave the case budget unset to run the whole pinned model and the fixed cases.
+PROTOCOL_SHAPES_SEED ?= 0
 PROTOCOL_SHAPES = python3 test/protocol/shapes.py $(BUILD)/virgil-lsp --seed $(PROTOCOL_SHAPES_SEED) \
-	--cases $(PROTOCOL_SHAPES_CASES) --artifacts $(BUILD)/protocol-shapes
+	$(if $(PROTOCOL_SHAPES_CASES),--cases $(PROTOCOL_SHAPES_CASES) )--artifacts $(BUILD)/protocol-shapes
 
 # `make check-format` checks the tracked Virgil sources with `virgil-lsp format
 # --check`, except under these directories, whose bytes and positions tests
