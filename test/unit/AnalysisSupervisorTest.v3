@@ -595,19 +595,22 @@ def test_target_scope_query(t: Tester) {
 	}
 	s.close();
 }
-// For a query without occurrences, the real worker type-checks only the
+// For a query without occurrences, both workers type-check only the
 // query file's bodies (AnalysisVerification), so another file's 16 body
 // errors, which stop a complete verification before the query file, leave
 // the query its answer. With occurrences too, it verifies every body: the
 // result has those errors, and the query has no answer.
 def test_query_verification(t: Tester) {
+	for (worker in [WorkerProcesses.defaultPath(), HostOs.executablePath()]) checkQueryVerification(t, worker);
+}
+def checkQueryVerification(t: Tester, worker: string) {
 	var bad = StringBuilder.new().puts("component Bad {\n");
 	for (i < 16) bad.put1("\tdef m%d() -> int { return \"x\"; }\n", i);
 	bad.puts("}\n");
 	var text = "def main() {\n\tvar local = 1;\n\tvar y = local;\n}\n";
 	var sources = [AnalysisSource.new("bad.v3", bad.toString()), AnalysisSource.new("query.v3", text)];
 	var query = AnalysisScopeRequest.new(1, indexOf(text, "= local") + 2, AnalysisScopeKinds.VALUES, "");
-	var sl = newSupervisor(AnalysisWorkerLimits.new(), WorkerProcesses.defaultPath()), s = sl.0;
+	var s = newSupervisor(AnalysisWorkerLimits.new(), worker).0;
 	var only = completed(t, poll(s, s.beginTemporary(sources, [], null, 0, query)));
 	var all = if(only != null, completed(t, poll(s, s.beginTemporary(sources, [], null, AnalysisWire.WANT_OCCURRENCES, query))));
 	s.close();
@@ -665,8 +668,15 @@ def test_synthetic_select_files(t: Tester) {
 	var sources = [AnalysisSource.new("a.v3", "def a() -> int { return missing; }"),
 		AnalysisSource.new("b.v3", "def b() -> int { return 1; }")];
 	var sl = newSupervisor(AnalysisWorkerLimits.new(), HostOs.executablePath()), s = sl.0;
-	var partial = completed(t, poll(s, s.begin(sources, [], null, AnalysisWire.WANT_OCCURRENCES, [1])));
+	var flags = AnalysisWire.WANT_OCCURRENCES;
+	var partial = completed(t, poll(s, s.begin(sources, [], null, flags, [1])));
+	// Selecting occurrences alone keeps all diagnostics. CHECK_SELECTED
+	// restricts body errors to the selected file.
+	var good = completed(t, poll(s, s.begin(sources, [], null, flags | AnalysisWire.CHECK_SELECTED, [1])));
+	var bad = completed(t, poll(s, s.begin(sources, [], null, flags | AnalysisWire.CHECK_SELECTED, [0])));
 	s.close();
+	if (good != null) t.asserti(0, good.diagnostics.length);
+	if (partial != null && bad != null) AnalysisWireTest.assertSameDiagnostics(t, partial.diagnostics, bad.diagnostics);
 	if (partial == null) return;
 	t.assertz(false, partial.complete);
 	t.assertz(true, partial.hasOccurrences);
