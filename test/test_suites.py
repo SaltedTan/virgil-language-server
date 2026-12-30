@@ -170,12 +170,15 @@ class SuitesTest(unittest.TestCase):
         self.assertIn("suites: 2 passed, 0 failed, 1 at once", result.stdout)
 
     def test_a_failing_suite_fails_the_run_after_the_rest(self):
-        result = self.run_suites("exit 3", "echo still runs", jobs=2)
-        self.assertEqual(1, result.returncode, result.stdout)
-        self.assertIn("== exit 3: FAILED (exit status 3) in ", result.stdout)
-        self.assertIn("still runs", result.stdout)
-        self.assertIn("suites: 1 passed, 1 failed, 2 at once", result.stdout)
-        self.assertTrue(result.stdout.rstrip().endswith("FAIL: exit 3"), result.stdout)
+        # With one slot the second suite must still be queued when the first fails.
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs):
+                result = self.run_suites("exit 3", "echo still runs", jobs=jobs)
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn("== exit 3: FAILED (exit status 3) in ", result.stdout)
+                self.assertIn("still runs", result.stdout.splitlines(), result.stdout)
+                self.assertIn(f"suites: 1 passed, 1 failed, {jobs} at once", result.stdout)
+                self.assertTrue(result.stdout.rstrip().endswith("FAIL: exit 3"), result.stdout)
 
     def test_command_bytes_do_not_stop_the_next_suite(self):
         result = subprocess.run(self.command(b"true # \xff", b"echo reached && exit 3 # \xfe"),
