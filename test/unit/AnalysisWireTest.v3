@@ -1156,10 +1156,10 @@ def test_request_paths(t: Tester) {
 	t.assert(r != null && r.snapshot.declarationAtOffset("q.v3", 4) == r.snapshot.declarations[2], "a repeated request path");
 	// Without "q.v3", its declaration and its file name no request path.
 	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(payload, 1, ["p.v3"])), "a declaration in a path not in the request");
-	w = DataWriter.new().put_sleb32(1).put_sleb32(1).putb('x').put_sleb32(0).put_sleb32(1);
-	w.put_sleb32(1).put_sleb32(0).put_sleb32(0).put_sleb32(0).puta(NO_DISPLAY);
-	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(0, w), 1, ["p.v3"])), "a file not in the request");
-	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(0, w), 1, ["p.v3", "p.v3"])), "a request path's second index");
+	payload = result(0, site(declarations(0, 0, 0), 1, 0, 0));
+	t.assert(decodedResult(payload, 1, REQUEST) != null, "a file at the second distinct path");
+	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(payload, 1, ["p.v3"])), "a file not in the request");
+	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(payload, 1, ["p.v3", "p.v3"])), "a request path's second index");
 	assertMalformed(t, siteRuns([(1, 2, 1), (1, 3, 0)]), "a file repeated by index");
 	assertMalformed(t, siteRuns([(0, 0, 2), (-1, 2, 0)]), "a negative file index");
 }
@@ -1276,10 +1276,8 @@ def test_result_allocation_budget(t: Tester) {
 	var files = declaration(0, 0).puta(NO_SIGNATURES).put_sleb32(100000);
 	for (i < 100000) files.put_sleb32(0).put_sleb32(0).put_sleb32(0).put_sleb32(0).puta(NO_DISPLAY);
 	assertTooLarge(t, result(0, files), "compact file table exceeds allocation budget");
-	var occurrences = DataWriter.new();
-	occurrences.put_sleb32(1).put_sleb32(1).putb('x');
-	occurrences.put_sleb32(1).putb(0).put_sleb32(0).put_sleb32(0).puta(DECLARATION_RANGE).put_sleb32(0).put_sleb32(0).put_sleb32(0);
-	occurrences.put_sleb32(2);
+	// Each file fits separately, but their occurrences share the result budget.
+	var occurrences = declaration(0, 0).puta(NO_SIGNATURES).put_sleb32(2);
 	for (f < 2) {
 		occurrences.put_sleb32(f).put_sleb32(0).put_sleb32(0).put_sleb32(500000);
 		for (i < 500000) occurrences.put_sleb32(1).put_sleb32(1).put_sleb32(i).put_sleb32(1).put_sleb32(0);
