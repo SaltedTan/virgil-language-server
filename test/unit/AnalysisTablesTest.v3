@@ -389,6 +389,9 @@ def noOrder(a: string, b: string) -> int {
 	return 0;
 }
 
+// Fixed result fields through the flags byte, excluding the framing header.
+def RESULT_PREFIX = 22;
+
 // Two keys give the same program the same result bytes, with and without a
 // scope query, although they hash its strings differently.
 def test_seeds(t: Tester) {
@@ -398,7 +401,7 @@ def test_seeds(t: Tester) {
 	var b = AnalysisTables.hashString("C1", 2);
 	AnalysisTables.seed(KEY0, KEY1);
 	t.assert(a != b, "the keys hash a string differently");
-	t.assert(first.0.length > 0 && first.1.length > 0, "results");
+	t.assert(first.0.length > RESULT_PREFIX && first.1.length > RESULT_PREFIX, "both results retain data after the times");
 	t.assertb(first.0, second.0);
 	t.assertb(first.1, second.1);
 	t.assert(AnalysisTables.probes - probed > 0, "the tables probed");
@@ -428,26 +431,30 @@ def seededResults(t: Tester, k0: u64, k1: u64) -> (Array<byte>, Array<byte>) {
 // payload's length, is left out too: a time that takes one more byte to
 // encode changes it.
 def withoutTimes(frame: Range<byte>) -> Array<byte> {
-	var flags = WorkerFraming.HEADER_BYTES + 21, p = flags + 1;
+	var end = WorkerFraming.HEADER_BYTES + RESULT_PREFIX, p = end;
 	for (i < 2) {
 		while ((frame[p] & 0x80) != 0) p++;
 		p++;
 	}
-	return Arrays.concat(Ranges.dup(frame[WorkerFraming.HEADER_BYTES ... flags + 1]), Ranges.dup(frame[p ...]));
+	return Arrays.concat(Ranges.dup(frame[WorkerFraming.HEADER_BYTES ... end]), Ranges.dup(frame[p ...]));
 }
 // Two frames whose times take different numbers of bytes compare equal
 // without them: 63 takes one byte as a signed LEB128 varint, and 64 two.
 def test_without_times(t: Tester) {
-	var a = timedFrame(63, 5), b = timedFrame(64, 70000);
+	var a = timedFrame(63, 5, 7), b = timedFrame(64, 70000, 7);
 	t.assert(a.length != b.length, "the frames differ in length");
-	t.assertb(withoutTimes(a), withoutTimes(b));
+	var normalized = withoutTimes(a);
+	t.assertb(normalized, withoutTimes(b));
+	t.asserti(RESULT_PREFIX + 1, normalized.length);
+	if (normalized.length > RESULT_PREFIX) t.asserti(7, normalized[RESULT_PREFIX]);
+	t.assert(!Arrays.equal(normalized, withoutTimes(timedFrame(63, 5, 6))), "a change after the times must affect equality");
 }
 // A result frame's fixed fields, flags, and times, as encodeResult writes
 // them, followed by one more varint.
-def timedFrame(parseUs: int, verifyUs: int) -> Range<byte> {
+def timedFrame(parseUs: int, verifyUs: int, value: int) -> Range<byte> {
 	var w = WorkerFraming.start().putb(AnalysisWire.RESULT);
 	w.put_b32(1).put_b32(1).put_b32(1).put_b64(0).putb(0);
-	w.put_sleb32(parseUs).put_sleb32(verifyUs).put_sleb32(7);
+	w.put_sleb32(parseUs).put_sleb32(verifyUs).put_sleb32(value);
 	return WorkerFraming.finish(w);
 }
 
