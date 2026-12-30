@@ -1335,8 +1335,21 @@ test('both runners exit once they give up on a group, though its keeper and its 
   assert.deepEqual(outcomes.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason.message] : [])), []);
 });
 
+test('a signal between reaping the keeper and its exit event reaches only the recorded child', () => {
+  const table = new Map([[50, { start: '90', group: 50 }], [51, { start: '100', group: 50 }]]);
+  const setup = fakeGroup(table);
+  const fake = fakeProcesses(table, setup);
+  const group = fake.startGroup('code', [], { env: {}, stdio: ['ignore', 'ignore', 'ignore'], onExit: () => {} });
+  setup.keeper.command(51);
+  // The PID has disappeared, but Node.js has yet to update the ChildProcess.
+  table.delete(50);
+  group.signal('SIGTERM');
+  setup.keeper.reap('SIGKILL');
+  assert.deepEqual(setup.signals, [[51, 'SIGTERM']]);
+});
+
 test('a group whose keeper Node.js has reaped is never signaled by its number, even before the keeper\'s exit event (real processes)', async (t) => {
-  // Two keepers exit together. Node.js reaps both before it runs the first
+  // Two keepers exit together. Node.js may reap both before it runs the first
   // one's exit listeners, so the second's ChildProcess still looks unreaped
   // while its group's number is already free. The runner's own kill() is
   // recorded and forwarded only to single processes.
@@ -1366,8 +1379,10 @@ test('a group whose keeper Node.js has reaped is never signaled by its number, e
   const observed = await batch;
   await Promise.all(closed);
   await new Promise((resolve) => setImmediate(resolve));
-  if (observed.exitCode !== null || observed.present) t.diagnostic(`Node.js didn't reap the keepers together here: ${JSON.stringify(observed)}`);
   assert.deepEqual(attempted.filter(([target]) => target < 0), []);
+  if (observed.exitCode !== null || observed.signalCode !== null || observed.present) {
+    t.skip(`Missed the interval between reaping and the exit event: ${JSON.stringify(observed)}`);
+  }
 });
 
 // run.cjs's runGroup, as remote-ssh.cjs's runGroup does it for
