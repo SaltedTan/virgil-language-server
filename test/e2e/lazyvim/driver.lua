@@ -1853,14 +1853,23 @@ local function noroot_checks()
     info("init_options: %s", vim.inspect(client.config.init_options))
   end)
   step("lazyvim.configuration.missing-root", function()
-    local last = wait_for("MissingVirgilRoot", function()
-      local l = latest(uri)
-      return l and codes(l):find("MissingVirgilRoot") and l
+    local row
+    for i, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, true)) do
+      if line:find('"virgilDependencies"', 1, true) then row = i - 1; break end
+    end
+    assert(row, "fixture has no virgilDependencies line")
+    local namespace = vim.lsp.diagnostic.get_namespace(client.id)
+    local d = wait_for("MissingVirgilRoot on the virgilDependencies line in both diagnostic lists", function()
+      local last = latest(uri)
+      if not last or last.client_id ~= client.id then return end
+      local published = vim.iter(last.diagnostics):find(function(item)
+        return item.code == "MissingVirgilRoot" and item.range.start.line == row
+      end)
+      if not published then return end
+      for _, shown in ipairs(vim.diagnostic.get(bufnr, { namespace = namespace })) do
+        if shown.code == published.code and shown.lnum == row then return published end
+      end
     end, 20000)
-    local d = last.diagnostics[1]
-    local line = vim.api.nvim_buf_get_lines(bufnr, d.range.start.line, d.range.start.line + 1, true)[1]
-    assert(line:find("virgilDependencies", 1, true), "MissingVirgilRoot not on the virgilDependencies line: " .. line)
-    assert(#vim.diagnostic.get(bufnr) > 0, "not in vim.diagnostic")
     return string.format("%s on line %d: %s", d.code, d.range.start.line + 1, d.message)
   end)
   local function warning_shown()
