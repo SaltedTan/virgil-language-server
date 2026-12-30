@@ -491,6 +491,8 @@ def select(shard, times, listing, commands):
 
 
 if __name__ == "__main__":
+    # Shard listings and summaries must preserve the same argv bytes as the suite headers.
+    sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
     arguments = sys.argv[1:]
     if arguments[:1] == ["--times-from"] and arguments[1:]:
         sys.exit(times_from(arguments[1:]))
