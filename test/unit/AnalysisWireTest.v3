@@ -520,7 +520,8 @@ def test_selected_result(t: Tester) {
 	}
 	t.assert(AnalysisResultDecode.Malformed.?(decodeSelected(every.0, paths, true, [1])), "a result with an unselected file");
 	var complete = roundTrip([sources[0], sources[2]], analysis, true).1;
-	if (complete != null) t.assertz(true, complete.snapshot.complete);
+	if (complete == null) return t.fail("the ordinary full result did not round-trip");
+	t.assertz(true, complete.snapshot.complete);
 }
 
 // With occurrences wanted and no file selected, the result has the whole
@@ -604,7 +605,8 @@ def test_selected_parents(t: Tester) {
 	t.assert(selected.1.verified, "the program verifies");
 	var s = snapshotOf(t, decodeSelected(selected.0, paths, true, [1]), "the selected result");
 	var complete = roundTrip(sources, selected.1, true).1;
-	if (s == null || complete == null) return;
+	if (s == null) return;
+	if (complete == null) return t.fail("the full result for the parent comparison did not round-trip");
 	var b = findDeclaration(s, AnalysisDeclKind.CLASS, "b.v3"), c = findDeclaration(s, AnalysisDeclKind.CLASS, "c.v3");
 	var bm = findDeclaration(s, AnalysisDeclKind.METHOD, "b.v3"), cm = findDeclaration(s, AnalysisDeclKind.METHOD, "c.v3");
 	if (b == null || c == null || cm == null) return t.fail("missing declarations");
