@@ -30,7 +30,7 @@ def X = [
 	T("LspMerge:check_on_demand", test_check_on_demand),
 	T("LspMerge:same_inputs", ResultReuse.off(_, test_same_inputs)),
 	T("LspMerge:error_elsewhere", test_error_elsewhere),
-	T("LspMerge:unchanged_inputs_with_error", test_unchanged_inputs_with_error),
+	T("LspMerge:unchanged_inputs_with_error", ResultReuse.off(_, test_unchanged_inputs_with_error)),
 	T("LspMerge:unchanged_inputs_differ", ResultReuse.off(_, test_unchanged_inputs_differ)),
 	T("LspMerge:fallback_text", test_fallback_text),
 	T("LspMerge:outside_error_body_edit", test_outside_error_body_edit),
@@ -335,10 +335,12 @@ def test_error_elsewhere(t: Tester) {
 // section 1): the partial snapshot's diagnostics are the base's.
 def test_unchanged_inputs_with_error(t: Tester) {
 	var s = completeWith(t, C_FIELD_ERROR), semantic = s.semantic;
-	t.asserti(1, s.context().snapshot.diagnostics.length);
+	var base = s.context().snapshot;
+	t.asserti(1, base.diagnostics.length);
 	s.open(t, "B.v3", PARTIAL_B);
 	semantic.schedule([s.context()], false);
 	s.settle();
+	t.assert(!s.context().snapshot.complete && s.context().base == base, "a partial snapshot with the original base");
 	var generation = s.generation();
 	idle(s);
 	t.asserti(generation, s.generation());
