@@ -139,12 +139,14 @@ def _resolve(value, method):
 
 
 def _semantic(value):
-    full, methods = value.get("full"), []
-    if full:
+    # Each option can be true or an options object, including an empty one.
+    full, ranges = value.get("full"), value.get("range")
+    methods = []
+    if full is True or isinstance(full, dict):
         methods.append("textDocument/semanticTokens/full")
     if isinstance(full, dict) and full.get("delta"):
         methods.append("textDocument/semanticTokens/full/delta")
-    if value.get("range"):
+    if ranges is True or isinstance(ranges, dict):
         methods.append("textDocument/semanticTokens/range")
     return tuple(methods)
 
