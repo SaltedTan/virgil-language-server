@@ -909,7 +909,9 @@ def test_invalid_counts_and_indexes(t: Tester) {
 	// Results with a huge diagnostic count, a bad path index, a bad declaration
 	// kind, and an occurrence pointing past the declarations.
 	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(1000000000, null), 1, REQUEST)), "diagnostic count");
-	t.assert(AnalysisResultDecode.Malformed.?(AnalysisWire.decodeResult(result(0, declaration(0, 5)), 1, REQUEST)), "path index");
+	var validPath = file(declaration(0, 0), 0).puta(NO_DISPLAY);
+	t.assert(decodedResult(result(0, validPath), 1, REQUEST) != null, "valid declaration path");
+	assertMalformed(t, file(declaration(0, 5), 0).puta(NO_DISPLAY), "path index");
 	// The last kind decodes; the tag after it is malformed.
 	var last = AnalysisDeclKind.PACKING;
 	t.asserti(AnalysisDeclKind.count - 1, last.tag);
