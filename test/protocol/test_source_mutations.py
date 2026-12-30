@@ -104,6 +104,10 @@ FAKE = textwrap.dedent("""\
                 result = {"contents": {"kind": "plaintext", "value": "stable(x: int) -> int"}}
             elif method == "textDocument/definition":
                 result = {"uri": msg["params"]["textDocument"]["uri"], "range": OBSERVER_DECLARATION}
+                if MODE == "restoration-singleton":
+                    result = [result]
+                elif MODE == "restoration-extra-target":
+                    result = [result, dict(result, uri="file:///wrong.v3")]
             elif method in ("textDocument/prepareCallHierarchy", "textDocument/prepareTypeHierarchy"):
                 calls = method == "textDocument/prepareCallHierarchy"
                 oversized = MODE == ("restoration-large-call" if calls else "restoration-large-type")
@@ -1257,6 +1261,13 @@ class StandIn(unittest.TestCase):
                           ("restored-incoming", "restored-supertypes")]
                 self.assertEqual([sm.dump(m["params"]) for m in actual], [sm.dump(r["params"]) for r in followups])
             self.assertLessEqual(tree_size(work / "replay-test"), budget)
+
+    def test_restoration_requires_exactly_one_definition(self):
+        result, _, _ = self.run_fake("restoration-singleton")
+        self.assertEqual(result["outcome"], "pass", result)
+        result, _, _ = self.run_fake("restoration-extra-target")
+        self.assertEqual(result["outcome"], "recovery-failure", result)
+        self.assertIn("wrong definition after restoration", result["error"])
 
     def test_restoration_items_are_bounded(self):
         for mode, count in (("restoration-large-call", 0), ("restoration-large-type", 1)):

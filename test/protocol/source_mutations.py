@@ -1465,9 +1465,8 @@ def drive(s, record, root_uri, result, replay):
     if "stable(x: int) -> int" not in value:
         raise CaseFailure("recovery-failure", "no clean-source hover after restoration: %s" % json.dumps(hover)[:400])
     location = definition.get("result")
-    location = location[0] if isinstance(location, list) and location else location
     expected = {"uri": root_uri + "/" + OBSERVER_NAME, "range": OBSERVER_DECLARATION}
-    if location != expected:
+    if location != expected and location != [expected]:
         raise CaseFailure("recovery-failure", "wrong definition after restoration: %s" % json.dumps(definition)[:400])
     # The valid-item branches of the hierarchy follow-ups, on clean source.
     items = calls.get("result") or [{}]
