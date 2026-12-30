@@ -237,6 +237,8 @@ def merge(a, b):
 def choose_cases(model, seed, budget):
     corpus = list(generated_cases(model))
     assert len({c["id"] for c in corpus}) == len(corpus), "case ID collision"
+    if budget is None:
+        budget = len(SPECIALS) + len(corpus)
     mandatory = SPECIALS + [c for c in corpus if c["label"] == "minimal"]
     if budget < len(mandatory):
         raise ValueError("--cases must be at least %d (method minima and semantic oracles)" % len(mandatory))
@@ -656,7 +658,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--cases", type=int, default=2000, help="total budget, including mandatory semantic cases")
+    parser.add_argument("--cases", type=int, help="total budget including mandatory cases (default: full corpus)")
     parser.add_argument("--case", help="run one stable case ID, including its setup and shutdown")
     parser.add_argument("--list", action="store_true", help="print selected cases and their three validity layers")
     parser.add_argument("--artifacts", type=Path, default=Path("build/protocol-shapes"))
@@ -667,6 +669,7 @@ def main():
         cases, corpus_size = choose_cases(model, args.seed, args.cases)
     except ValueError as exc:
         parser.error(str(exc))
+    args.cases = len(cases)  # Keep the selected budget in failure reports and single-case reruns.
     if args.case:
         # Rerun any model case even if a smaller budget would not select it.
         pool = cases + list(generated_cases(model))

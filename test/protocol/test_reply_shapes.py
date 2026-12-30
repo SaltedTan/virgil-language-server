@@ -2,7 +2,11 @@
 # Copyright 2026 The Virgil Language Server Authors.
 # SPDX-License-Identifier: Apache-2.0
 """The reply-shape validator on hand-written JSON, independent of the generator."""
+import json
+import os
 from pathlib import Path
+import shlex
+import subprocess
 import sys
 import tempfile
 import time
@@ -41,6 +45,23 @@ CAPABILITIES = {"textDocumentSync": {"openClose": True, "change": 1}, "hoverProv
                 "completionProvider": {"triggerCharacters": ["."]}, "documentSymbolProvider": True,
                 "workspaceSymbolProvider": True,
                 "semanticTokensProvider": {"legend": {"tokenTypes": ["type"], "tokenModifiers": []}, "full": True}}
+
+
+class Corpus(unittest.TestCase):
+    def test_default_suite_lists_every_case_once(self):
+        root = Path(__file__).resolve().parents[2]
+        # Test the default even when the enclosing run supplied a smaller budget.
+        env = dict(os.environ)
+        for key in ("PROTOCOL_SHAPES_CASES", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES"):
+            env.pop(key, None)
+        suites = subprocess.check_output(["make", "-s", "--no-print-directory", "print-suites"],
+                                         cwd=root, env=env, text=True, timeout=30)
+        command, = [shlex.split(line) for line in suites.splitlines()
+                    if line.startswith("python3 test/protocol/shapes.py ")]
+        listing = subprocess.check_output([*command, "--list"], cwd=root, text=True, timeout=30)
+        expected = shapes.SPECIALS + list(shapes.generated_cases(MODEL))
+        self.assertCountEqual([json.loads(line)["id"] for line in listing.splitlines()],
+                              [case["id"] for case in expected])
 
 
 class Rejections(unittest.TestCase):
