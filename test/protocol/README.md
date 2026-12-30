@@ -70,9 +70,9 @@ deadline. The open documents' analyses are partial, and each
 partial snapshot gets one
 [idle completion](../../docs/architecture.md#semantic-diagnostics) after the
 server's default 1,000 ms idle period, measured from the change that scheduled
-it. The harness's quiet period allows time for those completions, including
-one that a request rearms by rebuilding an evicted
-project's partial snapshot. A project left evicted does no further work. On
+it. After the probes, references in both projects wait for complete analyses,
+including any completion rearmed by a rebuild. The generation must then
+stay unchanged for the full quiet period. On
 `ced30385`, before the fix, the compiler's hover and definition answer null
 and its semantic tokens fail with `ContentModified`.
 
