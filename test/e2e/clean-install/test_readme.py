@@ -55,6 +55,25 @@ class ReadmeTests(unittest.TestCase):
             self.assertEqual(actual[step], 'export VIRGIL_LOC="$HOME/.local/opt/'
                              'virgil-lsp-9.0.0-alpha.1-x86-64-linux/virgil"\n')
 
+    def test_server_build_metadata(self):
+        for version in ("1.2.3-rc.1+linux.5", "1.0.0+001"):
+            with self.subTest(version):
+                steps = substitute(self.steps, self.values, version, "7.8.9", self.values["download_url"])
+                for name in ("plain-nvim", "lazyvim"):
+                    steps[name] = self.steps[name].replace(self.values["server_version"], version)
+                values = examples(steps)
+                self.assertEqual(values["server_version"], version)
+                steps["nvim-root"] = steps["nvim-root"].replace(version, version.split("+")[0])
+                with self.assertRaisesRegex(ValueError, "server version"):
+                    examples(steps)
+
+    def test_reject_malformed_build_metadata(self):
+        for suffix in ("+", "+a..b", "+a+b"):
+            steps = dict(self.steps)
+            steps["server"] = steps["server"].replace(self.values["server_version"], self.values["server_version"] + suffix)
+            with self.assertRaisesRegex(ValueError, "README step server:"):
+                examples(steps)
+
     def test_releasing_example_versions(self):
         markdown = (REPO / "docs/releasing.md").read_text()
         server = (REPO / "VERSION").read_text().strip()
@@ -62,8 +81,8 @@ class ReadmeTests(unittest.TestCase):
         version = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?"
         for section in ["Verifying a download", "Installing"]:
             body = markdown.split(f"## {section}\n", 1)[1].split("\n## ", 1)[0]
-            servers = re.findall(rf"gh release download v({version})\b", body)
-            servers += re.findall(rf"virgil-lsp-({version})-x86-64-", body)
+            servers = re.findall(r"gh release download v(\S+)", body)
+            servers += re.findall(r"virgil-lsp-([0-9][0-9A-Za-z.+-]*)-x86-64-", body)
             extensions = re.findall(rf"virgil-lsp-vscode-({version})(?:-linux-x64)?\.vsix", body)
             self.assertTrue(servers, f"no server examples found in {section}")
             self.assertTrue(extensions, f"no extension examples found in {section}")

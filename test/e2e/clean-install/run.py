@@ -50,7 +50,8 @@ def examples(steps):
             raise ValueError(f"README step {step}: expected exactly one {field} matching {pattern!r}")
         return matches[0]
 
-    version_pattern = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?"
+    identifiers = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*"
+    version_pattern = rf"[0-9]+\.[0-9]+\.[0-9]+(?:-{identifiers})?(?:\+{identifiers})?"
     server = value("server", "server_version", rf"^server_version=({version_pattern})$")
     extension = value("vsix-download", "extension_version",
                       r"^extension_version=([0-9]+\.[0-9]+\.[0-9]+)$")
