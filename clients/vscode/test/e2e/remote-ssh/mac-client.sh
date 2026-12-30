@@ -39,8 +39,7 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-bundle=$(mktemp -d "$work_dir/vrsb-XXXXXX")
-rmdir "$bundle"
+bundle=$(mktemp -d "$work_dir/vrsb-XXXXXX") || exit 3
 hold=$(mktemp -u "$work_dir/vrsf-XXXXXX")
 mkfifo -m 600 "$hold"
 started=$(date +%s)
@@ -85,6 +84,11 @@ done
 if ! grep -q '^READY ' "$out/host.log"; then
   cat "$out/host.log"
   stop_host
+  # Provisioning can fail between copying the key and publishing target.json.
+  for file in host-teardown.json sshd.log; do
+    if [ -f "$bundle/$file" ]; then cp "$bundle/$file" "$out/"; fi
+  done
+  rm -rf "$bundle"
   if [ -n "$interrupted" ]; then
     echo "RESULT: INTERRUPTED (the host was not provisioned)"
     exit "$interrupted"
@@ -102,25 +106,31 @@ evidence_failure() {
   if [ "$status" -eq 0 ]; then status=3; fi
 }
 mac_bundle="$study/bundles/$stamp"
+prepared=
 if [ -z "$interrupted" ]; then
   if ! ssh -o BatchMode=yes "$mac" "mkdir -p '$study/results' '$study/bundles' && mkdir -m 700 '$study/results/$stamp' && mkdir -m 700 '$mac_bundle'"; then
     evidence_failure 'could not prepare the Mac bundle'
-  elif [ -z "$interrupted" ]; then
-    scp -q "$bundle/target.json" "$bundle/client" "$mac:$mac_bundle/" || evidence_failure 'could not copy the target bundle to the Mac'
+  else
+    prepared=1
+    if [ -z "$interrupted" ]; then
+      scp -q "$bundle/target.json" "$bundle/client" "$mac:$mac_bundle/" || evidence_failure 'could not copy the target bundle to the Mac'
+    fi
   fi
 fi
 rm -f "$bundle/client"
 
+mac_results=
 client_args=
 [ -n "$client_vsix" ] && client_args="--client-vsix '$study/$client_vsix'"
 if [ "$status" -eq 0 ] && [ -z "$interrupted" ]; then
+  mac_results="$study/results/$stamp"
   # The Mac's PATH for a non-interactive SSH session lacks Homebrew's node.
   # SSH runs in the background, so that a trap runs while it does: bash
   # runs traps only between commands, and wait is interruptible.
   ssh -o BatchMode=yes -o ServerAliveInterval=30 "$mac" "export PATH=/opt/homebrew/bin:\$PATH TMPDIR='$study/tmp' npm_config_cache='$study/npm-cache'
     mkdir -p \"\$TMPDIR\" '$study/w' '$study/results' && cd '$study/repo/clients/vscode' && echo \$\$ > '$mac_pidfile' && exec node test/e2e/remote-ssh/run.cjs \
       --target '$mac_bundle/target.json' --vsix '$study/$vsix' --bundled $client_args $keep_work --repeat '$repeat' \
-      --out '$study/results/$stamp' --work-dir '$study/w'" > "$out/mac-run.log" 2>&1 < /dev/null &
+      --out '$mac_results' --work-dir '$study/w'" > "$out/mac-run.log" 2>&1 < /dev/null &
   ssh_pid=$!
   tail -n +1 -f --pid="$ssh_pid" "$out/mac-run.log" &
   tail_pid=$!
@@ -135,8 +145,13 @@ if [ "$status" -eq 0 ] && [ -z "$interrupted" ]; then
     echo "INFRA: SSH to $mac failed"
     status=3
   fi
-  ssh -o BatchMode=yes "$mac" "rm -rf '$mac_bundle' '$mac_pidfile'" || true
-  scp -q -r "$mac:$study/results/$stamp" "$out/mac" || evidence_failure 'could not copy the Mac results'
+fi
+# A failed or interrupted transfer can still have left a copy on the Mac.
+if [ -n "$prepared" ]; then
+  ssh -o BatchMode=yes "$mac" "rm -rf '$mac_bundle' '$mac_pidfile'" || evidence_failure 'could not remove the Mac bundle'
+fi
+if [ -n "$mac_results" ]; then
+  scp -q -r "$mac:$mac_results" "$out/mac" || evidence_failure 'could not copy the Mac results'
 fi
 
 stop_host

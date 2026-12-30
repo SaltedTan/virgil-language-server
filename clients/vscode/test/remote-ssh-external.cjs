@@ -350,7 +350,7 @@ const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 if (args[0].endsWith('/host.cjs')) {
   const bundle = args[args.indexOf('--bundle') + 1];
-  fs.mkdirSync(bundle);
+  fs.mkdirSync(bundle, { recursive: true });
   for (const name of ['client', 'target.json']) fs.writeFileSync(path.join(bundle, name), '{}');
   console.log('READY ' + bundle);
   process.stdin.resume();
@@ -431,6 +431,43 @@ process.exit(spawnSync('cp', process.argv.slice(2), { env: { ...process.env, PAT
   }
 });
 
+
+test('the Mac driver removes its key copies after partial setup', { skip: process.platform !== 'linux' }, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virgil-mac-keys-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const tool = (name, script) => fs.writeFileSync(path.join(root, name), `#!/bin/bash\n${script}\n`, { mode: 0o700 });
+  tool('node', `
+    if [ "$1" = - ]; then exec "${process.execPath}" "$@"; fi
+    while [ "$1" != --bundle ]; do shift; done
+    mkdir -p "$2"
+    echo dummy > "$2/client"
+    echo "$2" > "$WORK/bundle"
+    echo '{"ok":true}' > "$2/host-teardown.json"
+    touch "$2/sshd.log"
+    if [ "$STAGE" = host ]; then exit 3; fi
+    touch "$2/target.json"
+    echo "READY $2"
+    cat >/dev/null`);
+  // Only the setup and cleanup commands should run, both under the temporary study directory.
+  tool('ssh', 'case "${!#}" in mkdir*|rm*) bash -c "${!#}";; *) exit 1;; esac');
+  tool('scp', 'dest="${!#}"; cp "$3" "${dest#test-mac:}" && echo "${dest#test-mac:}client" > "$WORK/copy"; exit 1');
+  for (const stage of ['transfer', 'host']) {
+    const out = path.join(root, stage);
+    const result = spawnSync('bash', [path.join(dir, 'mac-client.sh'), '--mac', 'test-mac', '--study', path.join(root, 'study'),
+      '--listen', '127.0.0.1', '--host-name', 'test-host', '--allow-from', '127.0.0.1', '--vsix', 'test.vsix',
+      '--work-dir', root, '--out', out], {
+      encoding: 'utf8', timeout: 15000, env: { ...process.env, PATH: `${root}:${process.env.PATH}`, WORK: root, STAGE: stage },
+    });
+    assert.equal(result.status, 3, result.stdout + result.stderr);
+    const local = fs.readFileSync(path.join(root, 'bundle'), 'utf8').trim();
+    assert.equal(fs.existsSync(local), false, stage);
+    assert.equal(fs.existsSync(path.join(out, 'host-teardown.json')), true, stage);
+    if (stage === 'transfer') {
+      const copy = fs.readFileSync(path.join(root, 'copy'), 'utf8').trim();
+      assert.equal(fs.existsSync(copy), false, copy);
+    }
+  }
+});
 
 test('host.cjs tears down its listening target after publication and cleanup failures', { skip: process.platform !== 'linux' }, async (t) => {
   const { signalProcesses } = require('./e2e/processes.cjs');
