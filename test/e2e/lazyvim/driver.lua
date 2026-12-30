@@ -603,13 +603,11 @@ local function main_checks()
     -- Each token found at some byte of the buffer, in order, with its UTF-16
     -- column and length, type, and modifiers.
     local function semantic_tokens()
-      local found, seen = {}, {}
+      local found = {}
       for row, text in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, true)) do
         for col = 0, #text - 1 do
           for _, token in ipairs(vim.lsp.semantic_tokens.get_at_pos(buf, row - 1, col) or {}) do
-            local key = token.line .. ":" .. token.start_col
-            if not seen[key] then
-              seen[key] = true
+            if token.start_col == col then
               local modifiers = vim.tbl_keys(token.modifiers)
               table.sort(modifiers)
               local start = vim.str_utfindex(text, "utf-16", token.start_col)
@@ -630,9 +628,13 @@ local function main_checks()
       { 4, 28, 5, "variable", { "declaration" } },
       { 4, 36, 4, "function", {} },
     }
-    wait_for("LazyVim semantic tokens", function() return #semantic_tokens() == #expected end)
-    assert(vim.deep_equal(semantic_tokens(), expected), vim.inspect(semantic_tokens()))
+    local actual
+    wait_for("LazyVim semantic tokens", function()
+      actual = semantic_tokens()
+      return #actual >= #expected
+    end)
     vim.api.nvim_set_current_buf(words_buf)
+    assert(vim.deep_equal(actual, expected), vim.inspect(actual))
     return "7 tokens, from Inlay at 3:11 to take at 5:37"
   end)
 

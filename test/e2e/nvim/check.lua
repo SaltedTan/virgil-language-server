@@ -352,13 +352,11 @@ local function check()
   -- modifiers. int, a built-in type, has none.
   begin("nvim.semantic-tokens.response")
   local function semantic_tokens()
-    local found, seen = {}, {}
+    local found = {}
     for row, text in ipairs(vim.api.nvim_buf_get_lines(inlay_buf, 0, -1, true)) do
       for col = 0, #text - 1 do
         for _, token in ipairs(vim.lsp.semantic_tokens.get_at_pos(inlay_buf, row - 1, col) or {}) do
-          local key = token.line .. ":" .. token.start_col
-          if not seen[key] then
-            seen[key] = true
+          if token.start_col == col then
             local modifiers = vim.tbl_keys(token.modifiers)
             table.sort(modifiers)
             local start = vim.str_utfindex(text, "utf-16", token.start_col)
@@ -379,8 +377,12 @@ local function check()
     { 4, 28, 5, "variable", { "declaration" } },
     { 4, 36, 4, "function", {} },
   }
-  wait_for("semantic tokens through Neovim", function() return #semantic_tokens() == #expected_tokens end)
-  assert(vim.deep_equal(semantic_tokens(), expected_tokens), vim.inspect(semantic_tokens()))
+  local actual
+  wait_for("semantic tokens through Neovim", function()
+    actual = semantic_tokens()
+    return #actual >= #expected_tokens
+  end)
+  assert(vim.deep_equal(actual, expected_tokens), vim.inspect(actual))
   print("PASS: nvim.semantic-tokens.response")
   vim.api.nvim_set_current_buf(words_buf)
   passed("the semantic tokens of words/Inlay.v3 were the 7 expected tokens, and int had none")
