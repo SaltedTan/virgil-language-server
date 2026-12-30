@@ -545,6 +545,7 @@ class SummarizeTest(Fixture):
         lines = result.stdout.splitlines()
         self.assertTrue(lines[0].startswith("| Budget | Mode | Budget s |"), lines)
         self.assertIn("| `build` | advisory | 60 | 1 | 30 s | 30 s | 30 s | 0 | 1/3 | not yet |", lines)
+        self.assertIn("| `legs-a` | advisory | 100 | 1 | 70 s | 70 s | 70 s | 0 | 1/3 | not yet |", lines)
         self.assertIn("| `legs-b` | enforcing | 100 | 0 | - | - | - | 0 | 0/3 | - |", lines)
 
     def test_bad_input_is_refused(self):
