@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+from type_definition import change, open_file
 import worker
 
 A = ('/* é𝄞\t */ component Math {\n'
@@ -73,16 +74,6 @@ def call(end, other, text, length, *needles):
         b = text.index(needle) + skip
         ranges.append(span(text, b, b + length))
     return {end: other, 'fromRanges': ranges}
-
-
-def open_file(s, path, text):
-    s.send('textDocument/didOpen', {'textDocument': {
-        'uri': path.as_uri(), 'languageId': 'virgil', 'version': 1, 'text': text}}, request=False)
-
-
-def change(s, path, text, version):
-    s.send('textDocument/didChange', {'textDocument': {'uri': path.as_uri(), 'version': version},
-                                    'contentChanges': [{'text': text}]}, request=False)
 
 
 def prepare(s, path, text, needle, skip=0):

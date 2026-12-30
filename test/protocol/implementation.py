@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+from call_hierarchy import at, position, substitutions
+from type_definition import open_file
 import worker
 
 A = ('/* é𝄞\t */ class Shape {\n'
@@ -43,25 +45,10 @@ C = ('component D {\n'
 R = 'component R { var a: array<int>; var r: range<int>; }\n'
 
 
-def at(text, offset):
-    prefix = text[:offset]
-    return {'line': prefix.count('\n'),
-            'character': len(prefix.rsplit('\n', 1)[-1].encode('utf-16-le')) // 2}
-
-
-def position(text, needle, skip=0):
-    return at(text, text.index(needle) + skip)
-
-
 # The Location of {name}, the first in {needle}, in {text} at {path}.
 def location(path, text, needle, name):
     begin = text.index(needle) + needle.index(name)
     return {'uri': path.as_uri(), 'range': {'start': at(text, begin), 'end': at(text, begin + len(name))}}
-
-
-def open_file(s, path, text):
-    s.send('textDocument/didOpen', {'textDocument': {
-        'uri': path.as_uri(), 'languageId': 'virgil', 'version': 1, 'text': text}}, request=False)
 
 
 def change_params(path, text, version):
@@ -87,11 +74,6 @@ def expect_worker_crash(s, request_id):
     message = reply['error']['message']
     assert message.startswith('the analysis worker crashed'), reply
     return message
-
-
-def substitutions(s):
-    value = s.result(s.send('virgil-lsp/snapshot'))
-    return [v for v in value['documentVersions'] if 'substitution' in v]
 
 
 class Session(worker.Session):

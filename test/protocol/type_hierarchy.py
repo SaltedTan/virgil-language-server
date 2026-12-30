@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 import tempfile
 
+from call_hierarchy import at, invalid, position, span, substitutions
+from type_definition import change, open_file
 import worker
 
 A = ('/* é𝄞\t */ class Shape {\n'
@@ -29,20 +31,6 @@ B = ('component C {\n'
      '}\n')
 
 
-def at(text, offset):
-    prefix = text[:offset]
-    return {'line': prefix.count('\n'),
-            'character': len(prefix.rsplit('\n', 1)[-1].encode('utf-16-le')) // 2}
-
-
-def position(text, needle, skip=0):
-    return at(text, text.index(needle) + skip)
-
-
-def span(text, begin, end):
-    return {'start': at(text, begin), 'end': at(text, end)}
-
-
 # The item of {name} in {text} at {path}: its declaration's range begins
 # with {begin}, which contains its name, and ends with the first {end} after
 # it. A client that declares no SymbolKinds gets a case as Constant (14).
@@ -60,16 +48,6 @@ def item(path, text, begin, name, end, detail, variant=None):
     return result
 
 
-def open_file(s, path, text):
-    s.send('textDocument/didOpen', {'textDocument': {
-        'uri': path.as_uri(), 'languageId': 'virgil', 'version': 1, 'text': text}}, request=False)
-
-
-def change(s, path, text, version):
-    s.send('textDocument/didChange', {'textDocument': {'uri': path.as_uri(), 'version': version},
-                                    'contentChanges': [{'text': text}]}, request=False)
-
-
 def prepare(s, path, text, needle, skip=0):
     return s.result(s.send('textDocument/prepareTypeHierarchy', {
         'textDocument': {'uri': path.as_uri()}, 'position': position(text, needle, skip)}))
@@ -81,16 +59,6 @@ def supertypes(s, it):
 
 def subtypes(s, it):
     return s.result(s.send('typeHierarchy/subtypes', {'item': it}))
-
-
-def substitutions(s):
-    value = s.result(s.send('virgil-lsp/snapshot'))
-    return [v for v in value['documentVersions'] if 'substitution' in v]
-
-
-def invalid(s, method, params):
-    reply = s.reply(s.send(method, params))
-    assert reply['error']['code'] == -32602, reply
 
 
 def run(exe, root):
