@@ -264,10 +264,12 @@ def parse_budget(t: Tester) {
 	start();
 	var doc = Arrays.dup(CLEAN);
 	AeneasAdapter.parseDocument(PATH, doc, []);
+	t.assert(AnalysisSharedParse.holds(), "a parse is available for reuse");
 	AnalysisParseBudget.maxTokens = 9;
 	var refused = answers(doc, []);
 	AnalysisParseBudget.maxTokens = AnalysisParseBudget.MAX_TOKENS;
 	t.assert(refused.folding == null && refused.symbols == null && refused.selections == null, "refused");
+	t.asserti(1, AnalysisSharedParse.parses);
 	t.asserti(0, AnalysisSharedParse.reuses);
 	var s = running();
 	notify(s, "didOpen", open(CLEAN));

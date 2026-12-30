@@ -115,6 +115,7 @@ def adapter(t: Tester) {
 	t.asserti(1, AeneasAdapter.documentSymbols("budget.v3", text, []).length);
 	t.asserti(1, AeneasAdapter.foldingRanges("budget.v3", text, []).length);
 	t.asserti(1, AeneasAdapter.selectionRanges("budget.v3", text, [], [17]).length);
+	var parses = AnalysisSharedParse.parses, reuses = AnalysisSharedParse.reuses;
 	AnalysisParseBudget.maxTokens = 9;
 	t.assert(AeneasAdapter.outline("budget.v3", text, []) == null, "outline refused");
 	// Other files' outlines, as hierarchies and workspace symbols take them,
@@ -123,6 +124,8 @@ def adapter(t: Tester) {
 	t.assert(AeneasAdapter.foldingRanges("budget.v3", text, []) == null, "folding refused");
 	t.assert(AeneasAdapter.selectionRanges("budget.v3", text, [], [17]) == null, "selection refused");
 	AnalysisParseBudget.maxTokens = AnalysisParseBudget.MAX_TOKENS;
+	t.asserti(parses, AnalysisSharedParse.parses);
+	t.asserti(reuses, AnalysisSharedParse.reuses);
 }
 
 def hint_budget(t: Tester) {
