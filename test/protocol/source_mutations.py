@@ -235,13 +235,14 @@ def semicolon_filter(params):
 
 
 # The documented window/showMessage for a failed automatic analysis
-# (LspSemanticDiagnostics.failed), with the supervisor's failure reasons and
-# the worker's exit status (AnalysisSupervisor.describe).
+# (LspSemanticDiagnostics.failed). Only supervisor failures carry an exit
+# status. Snapshot admission can fail before a worker starts.
 WORKER_FAILURE_MESSAGE = re.compile(
-    r"Semantic diagnostics for project mutations could not be updated: (?P<reason>the analysis worker "
+    r"Semantic diagnostics for project mutations could not be updated: (?:(?:the analysis worker "
     r"(?:crashed|timed out|sent a malformed result)|no analysis worker could be started|the program is too "
     r"large to analyze: result exceeds the allocation budget of \d+ bytes; reduce the program's source set) "
-    r"\([^()\n]*\)\. The last published diagnostics are kept; see the server log\.")
+    r"\([^()\n]*\)|retained analysis snapshots exceed the workspace budget)\. "
+    r"The last published diagnostics are kept; see the server log\.")
 FAILED_ANALYSIS = "virgil-lsp: warning: automatic analysis of project mutations failed: "
 DEATH = re.compile(r"^virgil-lsp: warning: analysis worker (?P<pid>\d+) (?P<what>.+?); it ended with "
                    r"(?P<status>.+?)(?:; snapshot (?P<kept>\d+) is kept)?$", re.M)
@@ -1039,7 +1040,10 @@ class MutationSession(Session):
                     raise CaseFailure("protocol-failure", "malformed error for %s: %s: %s" % (
                         method, problem, json.dumps(msg)[:400]))
                 code = msg["error"]["code"]
-                if code not in DOCUMENTED_ERRORS.get(method, set()) and not (semicolon is True and code == REQUEST_FAILED):
+                parse_budget = (method in ("textDocument/foldingRange", "textDocument/selectionRange") and
+                                msg["error"]["message"] == "the document has more than 350000 tokens")
+                if (code not in DOCUMENTED_ERRORS.get(method, set()) and
+                        not (code == REQUEST_FAILED and (semicolon is True or parse_budget))):
                     raise CaseFailure("protocol-failure", "undocumented error for %s: %s" % (method, json.dumps(msg)[:400]))
             elif semicolon is False and msg["result"] != []:
                 raise CaseFailure("protocol-failure", "code action without an applicable semicolon diagnostic must return []")
@@ -1359,7 +1363,7 @@ def run_case(record, exe, run_deadline, work, validator, worker_timeout_ms=WORKE
     if result["outcome"] == "pass":
         if len(result["messages"]) > failed:
             result["outcome"] = "protocol-failure"
-            result["error"] = "window/showMessage reports a worker failure that the server did not log"
+            result["error"] = "window/showMessage reports an analysis failure that the server did not log"
         elif any(d["known"] is None for d in result["worker_deaths"]):
             result["outcome"] = "worker-failure"
             result["error"] = "a worker failure that no documented signature matches"
