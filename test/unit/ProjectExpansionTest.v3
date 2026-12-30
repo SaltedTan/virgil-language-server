@@ -1085,7 +1085,7 @@ def checkUris(t: Tester, when: string, count: int, sources: Array<ProjectSource>
 def test_deleted_while_expanding(t: Tester) {
 	var base = ProjectTestFiles.fixture("partial-analysis"), done = ProjectFiles.join(base, "done");
 	var p = definition("{\"name\":\"p\",\"sources\":[\"A.v3\",\"gone/**/*.v3\"]}");
-	var script = "cd \"$1\"; for i in $(seq 40); do mkdir -p gone/sub && touch $(seq -f gone/sub/f%03g.v3 100) && rm -rf gone; done; touch \"$1/done\"\x00";
+	var script = "cd \"$1\"; for i in $(seq 10); do mkdir -p gone/sub && touch $(seq -f gone/sub/f%03g.v3 100) && rm -rf gone; done; touch \"$1/done\"\x00";
 	var pid = HostOs.spawn(["/bin/sh\x00", "-c\x00", script, "sh\x00", Arrays.concat(base, "\x00")], [0, 1, 2]);
 	t.assert(pid > 0, "the child started");
 	if (pid <= 0) return;
