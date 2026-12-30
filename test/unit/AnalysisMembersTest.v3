@@ -91,7 +91,8 @@ def check(t: Tester, marked: string, expected: string) {
 }
 def checkIn(t: Tester, files: Array<(string, string)>, expected: string) {
 	var got = membersIn(t, files);
-	if (got != null && !Strings.equal(expected, got)) t.fail3("%s\n  expected: %s\n  got:      %s", files[0].1, expected, got);
+	if (got == null) return t.fail1("missing member answer for %s", files[0].1);
+	if (!Strings.equal(expected, got)) t.fail3("%s\n  expected: %s\n  got:      %s", files[0].1, expected, got);
 }
 // Each candidate as its name, kind, and detail (or "-"), one per line.
 def described(marked: string) -> string {

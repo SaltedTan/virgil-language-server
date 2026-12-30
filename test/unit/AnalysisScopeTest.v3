@@ -89,7 +89,8 @@ def scope(t: Tester, marked: string, kinds: int) -> string {
 }
 def check(t: Tester, marked: string, kinds: int, expected: string) {
 	var got = scope(t, marked, kinds);
-	if (got != null && !Strings.equal(expected, got)) t.fail3("%s\n  expected: %s\n  got:      %s", marked, expected, got);
+	if (got == null) return t.fail1("missing scope answer for %s", marked);
+	if (!Strings.equal(expected, got)) t.fail3("%s\n  expected: %s\n  got:      %s", marked, expected, got);
 }
 def lines(list: Array<string>) -> string {
 	var buf = StringBuilder.new();
