@@ -108,7 +108,11 @@ class Session:
                     self.transcript.append(("recv", msg))
                     assert msg["jsonrpc"] == "2.0", msg
                     if "id" in msg and "method" not in msg:
-                        key = (type(msg["id"]), msg["id"])
+                        # True and 1.0 would both match request 1 in the waiting dictionary.
+                        ident = msg["id"]
+                        assert ident is None or type(ident) in (int, str), ("invalid reply ID", msg)
+                        assert ("result" in msg) != ("error" in msg), ("invalid reply envelope", msg)
+                        key = (type(ident), ident)
                         assert key not in self.answered, ("duplicate response", msg)
                         self.answered.add(key)
                     elif "id" not in msg:

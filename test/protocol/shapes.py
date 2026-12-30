@@ -146,7 +146,6 @@ class ShapeSession(Session):
             if "id" in msg:
                 key = (type(msg["id"]), msg["id"])
                 assert key in self.expected, ("unexpected response/ID type, or notification reply", msg)
-                assert ("result" in msg) != ("error" in msg), ("invalid reply envelope", msg)
                 if "error" in msg:
                     assert type(msg["error"]["code"]) is int, msg
                 elif self.expected[key] in reply_shapes.RESULTS:
