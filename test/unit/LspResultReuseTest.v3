@@ -82,9 +82,9 @@ def errors(messages: Vector<HashMap<string, JsonValue>>, uri: string) -> int {
 	var params = lastPublication(messages, uri);
 	return if(params != null, JsonValue.JArray.!(params["diagnostics"]).v.length, -1);
 }
-def expectErrorA(t: Tester, s: PartialScheduler, version: int) {
-	var params = lastPublication(s.messages, s.uri("A.v3"));
-	if (params == null) return t.fail("no diagnostics published for A.v3");
+def expectMissingIdentifier(t: Tester, messages: Vector<HashMap<string, JsonValue>>, uri: string, version: int) {
+	var params = lastPublication(messages, uri);
+	if (params == null) return t.fail1("no diagnostics published for %s", uri);
 	t.assert(params["version"] == JsonValue.Int(version), "the publication carries the new version");
 	var list = JsonValue.JArray.!(params["diagnostics"]).v;
 	t.asserti(1, list.length);
@@ -105,7 +105,7 @@ def test_same_bytes(t: Tester) {
 	t.assertz(false, current(s));
 	t.asserti(0, run(s));
 	t.assertz(true, current(s));
-	expectErrorA(t, s, 2);
+	expectMissingIdentifier(t, s.messages, s.uri("A.v3"), 2);
 	var edited = Strings.format1("%s\n", ERROR_A);
 	s.change(t, "A.v3", 3, edited);
 	t.asserti(1, run(s));
@@ -116,7 +116,7 @@ def test_same_bytes(t: Tester) {
 	s.change(t, "A.v3", 6, ERROR_A);
 	t.asserti(0, run(s));
 	t.assertz(true, current(s));
-	expectErrorA(t, s, 6);
+	expectMissingIdentifier(t, s.messages, s.uri("A.v3"), 6);
 	s.close();
 }
 
@@ -204,7 +204,7 @@ def test_undo_after_failure(t: Tester) {
 	s.change(t, "A.v3", 3, ERROR_A);
 	t.asserti(0, run(s));
 	t.assert(s.context().snapshot == snapshot && current(s), "the result stands");
-	expectErrorA(t, s, 3);
+	expectMissingIdentifier(t, s.messages, s.uri("A.v3"), 3);
 	s.projects.snapshotBudget = budget;
 	s.change(t, "A.v3", 4, Strings.format1("%s\n", ERROR_A));
 	t.asserti(1, run(s));
@@ -251,7 +251,7 @@ def test_evicted_stale_stamp(t: Tester) {
 	var main = Strings.format1("%s\ncomponent Broken { def value() -> int { return missing; } }\n", s.main);
 	s.open("main.v3", 1, main);
 	s.settle();
-	t.asserti(1, errors(s.messages, uri));
+	expectMissingIdentifier(t, s.messages, uri, 1);
 	var ctx = s.server.projects.forDocument(uri).active, generation = s.supervisor.generation;
 	ctx.snapshot = null;
 	ctx.evicted = true;
@@ -263,7 +263,7 @@ def test_evicted_stale_stamp(t: Tester) {
 		s.settle();
 		s.versionOnly("main.v3", version);
 		s.settle();
-		t.asserti(1, errors(s.messages, uri));
+		expectMissingIdentifier(t, s.messages, uri, version);
 	}
 	t.assert(ctx.snapshot == null && ctx.evicted, "the eviction stands");
 	t.asserti(generation, s.supervisor.generation);
