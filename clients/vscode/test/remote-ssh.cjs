@@ -746,6 +746,60 @@ test('leak checks use the client-exit or host-stop time rather than the retrieva
   }
 });
 
+test('external leak checks use the client deadline even when the host clock differs', async () => {
+  const layout = { agent: '/remote/server', serverNode: '/node' };
+  const server = { pid: 20, start: '600', exe: '/remote/virgil-lsp' };
+  for (const skew of [-4000, 6000]) {
+    let now = 0;
+    const runner = load('run.cjs', {}, {}, {
+      Date: { now: () => now },
+      setTimeout: (fn, ms) => { now += ms; queueMicrotask(fn); },
+    });
+    const remote = { target: { root: '/remote', mode: 'external' }, remote: async () => {
+      const found = now < 6000 ? [server] : [];
+      const sampledAt = now + skew;
+      now += 500;
+      return { stdout: JSON.stringify({ found, sampledAt }) };
+    } };
+    const result = await runner.settle(remote, layout, 0);
+    assert.equal(result.left[0]?.pid, server.pid);
+    // The sample taken at 4900 and received at 5400 straddles the
+    // deadline. Confirm the survivor with a request sent after it.
+    assert.equal(result.requestedAt, 5400);
+    // An empty reply received too late cannot prove the client deadline.
+    now = 6000;
+    await assert.rejects(runner.settle(remote, layout, 0), /could not be verified in time/);
+    assert.equal((await runner.settle(remote, layout, 6000)).left.length, 0);
+  }
+});
+
+test('external host escalation and shutdown run from the signal on the host clock', async () => {
+  const layout = { agent: '/remote/server', serverNode: '/node' };
+  for (const skew of [-4000, 6000]) {
+    let now = 0;
+    const sent = [];
+    const runner = load('run.cjs', {}, {}, {
+      Date: { now: () => now },
+      setTimeout: (fn, ms) => { now += ms; queueMicrotask(fn); },
+    });
+    const remote = { target: { root: '/remote', mode: 'external' }, remote: async (command) => {
+      const { signal } = JSON.parse(/'([^']*)'$/.exec(command)[1]);
+      if (signal) sent.push([signal, now]);
+      const sampledAt = now + skew;
+      const host = signal !== undefined || sent.length < 2;
+      // The final signal's response consumes most of the server's grace period.
+      if (signal === 'SIGKILL') now += 4500;
+      return { stdout: JSON.stringify({ found: [], host, sampledAt, signaledAt: signal ? sampledAt : undefined }) };
+    } };
+    const stopped = await runner.stopHost(remote, layout, { pid: 10, start: '500', exe: '/node' });
+    assert.deepEqual(sent, [['SIGTERM', 0], ['SIGKILL', 3000]]);
+    assert.equal(stopped.at, 3000 + skew);
+    await runner.settle(remote, layout, stopped.at, { firstSample: stopped.processes, fromSignal: true });
+    now = 8100;
+    await assert.rejects(runner.settle(remote, layout, stopped.at, { fromSignal: true }), /could not be verified in time/);
+  }
+});
+
 test('host containment retains the signal timestamp across slow SSH responses', async () => {
   for (const stubborn of [false, true]) {
     let now = 1000;
@@ -893,7 +947,7 @@ test('host containment cannot pass with only a late shutdown-confirmation sample
   };
   const layout = { agent: '/remote/server', serverNode: '/node' };
   const stopped = await runner.stopHost(remote, layout, { pid: 10, start: '500', exe: '/node' });
-  await assert.rejects(runner.settle(remote, layout, stopped.at, undefined, stopped.processes),
+  await assert.rejects(runner.settle(remote, layout, stopped.at, { firstSample: stopped.processes, fromSignal: true }),
     (error) => error.kind === 'infra' && error.message === 'leak check could not be verified in time');
 });
 

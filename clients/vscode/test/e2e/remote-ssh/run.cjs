@@ -923,7 +923,9 @@ console.log(JSON.stringify({ found, host: hostRuns, signaledAt, unidentified, sa
 // the processes in kill, subject to REMOTE_PROCESSES's identity checks.
 async function remoteProcesses(run, layout, { kill = [], host, signal } = {}) {
   const options = { root: run.target.root, agent: layout.agent, extensionPath: layout.extensionPath, kill: kill.map((p) => `${p.pid}@${p.start}`), host, signal };
+  const requestedAt = Date.now();
   const result = await run.remote(`${sh(layout.serverNode)} -e ${sh(REMOTE_PROCESSES)} ${sh(JSON.stringify(options))}`, { allowFailure: true });
+  const receivedAt = Date.now();
   let listing;
   try {
     listing = JSON.parse(result.stdout);
@@ -933,7 +935,8 @@ async function remoteProcesses(run, layout, { kill = [], host, signal } = {}) {
   const server = (p) => isVSCodeServer(p.exe, layout.agent, layout.extensionPath);
   return {
     found: listing.found, left: listing.found.filter((p) => !server(p)), vscodeServer: listing.found.filter(server).length,
-    host: listing.host, signaledAt: listing.signaledAt, unidentified: listing.unidentified ?? [], sampledAt: listing.sampledAt,
+    host: listing.host, signaledAt: listing.signaledAt, unidentified: listing.unidentified ?? [],
+    sampledAt: listing.sampledAt, requestedAt, receivedAt,
   };
 }
 
@@ -950,7 +953,11 @@ function extensionHost(evidence, layout) {
 // process that no thread's files described is not proof of shutdown, at any
 // time: it is sampled again within the bound, and if none within it describes
 // the process, the check fails with its PID, since it may still run.
-async function settle(run, layout, at, host, firstSample) {
+async function settle(run, layout, at, { host, firstSample, fromSignal = false } = {}) {
+  // An external host's clock can differ from the client's. For a client
+  // deadline the SSH round trip bounds the sample. A signal and every
+  // subsequent sample already share the host clock.
+  const clientDeadline = run.target.mode === 'external' && !fromSignal;
   const deadline = at + SERVER_EXIT_MS;
   let timely = false;
   if (!Number.isFinite(deadline)) throw infra('leak check could not be verified in time');
@@ -961,16 +968,23 @@ async function settle(run, layout, at, host, firstSample) {
       : host !== undefined && processes.found.some((p) => p.pid === host.pid && p.start === host.start
         && (p.exe === undefined || p.exe === host.exe));
     if (!Number.isFinite(processes.sampledAt)) throw infra('leak check could not be verified in time');
-    timely ||= processes.sampledAt <= deadline;
+    const latest = clientDeadline ? processes.receivedAt : processes.sampledAt;
+    const earliest = clientDeadline ? processes.requestedAt : processes.sampledAt;
+    timely ||= latest <= deadline;
     if (!timely) throw infra('leak check could not be verified in time');
     if (processes.unidentified.length > 0) {
-      if (processes.sampledAt >= deadline) throw infra(`leak check could not identify the host's process with pid ${processes.unidentified.join(', ')}`);
+      if (latest >= deadline) throw infra(`leak check could not identify the host's process with pid ${processes.unidentified.join(', ')}`);
     } else if (processes.left.length === 0 && !processes.host) {
-      if (processes.sampledAt > deadline) throw infra('leak check could not be verified in time');
+      if (latest > deadline) throw infra('leak check could not be verified in time');
       return processes;
     }
-    if (processes.sampledAt >= deadline) return processes;
-    if (Date.now() < deadline) await sleep(Math.min(200, deadline - Date.now()));
+    if (earliest >= deadline) return processes;
+    // Don't add a polling delay if the reply or report could already
+    // have consumed the remaining time.
+    const remaining = fromSignal && run.target.mode === 'external'
+      ? deadline - processes.sampledAt - (Date.now() - processes.requestedAt)
+      : deadline - Date.now();
+    if (remaining > 0) await sleep(Math.min(200, remaining));
   }
 }
 
@@ -1012,17 +1026,17 @@ async function stopHost(run, layout, host) {
         sent = signal;
         at = processes.signaledAt;
         deadline = at + HOST_STOP_MS;
-        // This sample observed the host before sending the signal. Even if
-        // the SSH response used up the wait, observe it again before escalation
-        // or a survival verdict.
-        if (Date.now() >= deadline) continue;
       }
-      if (Date.now() >= deadline) {
+      // Identification starts on the client. After delivery, only a later
+      // host sample can establish that the host survived the signal.
+      const remaining = deadline - (sent === signal ? processes.sampledAt : Date.now());
+      if (!Number.isFinite(remaining)) throw infra('leak check could not be verified in time');
+      if (remaining <= 0 && processes.signaledAt === undefined) {
         if (processes.host === null) throw infra(`leak check could not identify the host's process with pid ${host.pid}`);
         if (sent !== signal) throw infra(`could not send ${signal} to the remote extension host (pid ${host.pid})`);
         break;
       }
-      await sleep(Math.min(100, deadline - Date.now()));
+      if (processes.receivedAt - processes.requestedAt < remaining) await sleep(Math.min(100, remaining));
     }
   }
   throw infra(`the remote extension host (pid ${host.pid}) that VS Code left running still ran ${HOST_STOP_MS / 1000} seconds after SIGKILL`);
@@ -1302,7 +1316,7 @@ async function launchSteps(run, record, { executable, layout, vsix, observed }) 
   stage('leak-check');
   if (mode !== 'probe') {
     const host = extensionHost(evidence, layout);
-    let processes = await settle(run, layout, exit.at, host, firstSample?.processes);
+    let processes = await settle(run, layout, exit.at, { host, firstSample: firstSample?.processes });
     if (host !== undefined) record.remoteExtensionHost = { pid: host.pid, start: host.start, leftRunning: processes.host };
     if (processes.host) {
       record.remoteExtensionHost.processes = descendants(processes.left, host.pid);
@@ -1310,7 +1324,7 @@ async function launchSteps(run, record, { executable, layout, vsix, observed }) 
       run.note(`${name}: ${record.info[0]}`);
       const stopped = await stopHost(run, layout, host);
       Object.assign(record.remoteExtensionHost, { stoppedWith: stopped.signal, stopSeconds: stopped.seconds });
-      processes = await settle(run, layout, stopped.at, undefined, stopped.processes);
+      processes = await settle(run, layout, stopped.at, { firstSample: stopped.processes, fromSignal: stopped.signal !== null });
     }
     record.leftRunning = processes.left;
     record.vscodeServerProcesses = processes.vscodeServer;
