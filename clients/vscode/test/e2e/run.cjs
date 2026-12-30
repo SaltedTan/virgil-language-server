@@ -40,7 +40,7 @@ const { parseArgs } = require('node:util');
 const { resolveCliPathFromVSCodeExecutablePath } = require('@vscode/test-electron');
 const { KEEPER_KILL_WAIT_MS, startGroup } = require('./processes.cjs');
 const { Results, commandOf } = require('./results.cjs');
-const { fromShutdown } = require('./shutdown.cjs');
+const { fromShutdown, runs } = require('./shutdown.cjs');
 
 // Keep the tested version in docs/compatibility.md in step.
 // When bumping VSCODE_VERSION, review whether the pre-activation launch retry
@@ -583,29 +583,16 @@ function runGroup(command, args, { env, stdin, signal, servers = [] }) {
   });
 }
 
-// The processes in process group pgid that run one of executables, by the
-// first argument that ps lists: the client starts virgil-lsp, and virgil-lsp
-// its worker, with an absolute path. The JVM build's launcher replaces itself
-// with its bundled runtime's java, so that process's arguments start with the
-// java beside the launcher's physical path instead, and name the launcher in
-// -Dvirgil.lsp.executable.
+// The processes in group pgid that match a server or worker, using the
+// same identity check as the recovery suite.
 function groupProcesses(pgid, executables) {
   const ps = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'args='], { encoding: 'utf8' });
   if (ps.status !== 0) throw new Error(`ps failed: ${ps.error?.message ?? ps.stderr}`);
-  const forms = executables.map((file) => {
-    let real;
-    try {
-      real = fs.realpathSync(file);
-    } catch {
-      return { file };
-    }
-    return { file, java: `${path.join(path.dirname(real), 'runtime', 'bin', 'java')} `, property: ` -Dvirgil.lsp.executable=${real} ` };
-  });
   return ps.stdout.split('\n').flatMap((line) => {
     const [, pid, group, args] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
-    const form = args === undefined ? undefined : forms.find(({ file, java, property }) => args === file
-      || args.startsWith(`${file} `) || (java !== undefined && args.startsWith(java) && args.includes(property)));
-    return Number(group) === pgid && form !== undefined ? [{ pid: Number(pid), executable: form.file }] : [];
+    if (Number(group) !== pgid) return [];
+    const executable = executables.find((file) => runs({ args }, file));
+    return executable === undefined ? [] : [{ pid: Number(pid), executable }];
   });
 }
 
