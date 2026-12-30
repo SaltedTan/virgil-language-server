@@ -152,11 +152,14 @@ class SuitesTest(unittest.TestCase):
         self.assertTrue(result.stdout.rstrip().endswith("FAIL: exit 3"), result.stdout)
 
     def test_command_bytes_do_not_stop_the_next_suite(self):
-        result = subprocess.run(self.command(b"true # \xff", "echo reached && exit 3"),
+        result = subprocess.run(self.command(b"true # \xff", b"echo reached && exit 3 # \xfe"),
+                                env=dict(os.environ, PYTHONIOENCODING="utf-8:strict"),
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
         self.assertEqual(1, result.returncode, result.stdout)
         self.assertIn(b"\nreached\n", result.stdout)
+        self.assertIn(b" s  true # \xff\n", result.stdout)
         self.assertIn(b"suites: 1 passed, 1 failed", result.stdout)
+        self.assertIn(b"FAIL: echo reached && exit 3 # \xfe\n", result.stdout)
 
     def test_times_are_listed_slowest_first(self):
         result = self.run_suites("true", "sleep 0.5")
