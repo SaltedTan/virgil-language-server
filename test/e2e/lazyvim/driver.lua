@@ -37,13 +37,8 @@ local function record(entry)
   end
 end
 
--- A failed wait_for in these steps means that what they wait for wasn't
--- observed, which the expected-failure rule names by its failure code.
-local timeout_codes = { ["lazyvim.configuration.warning"] = "warning-not-observed" }
-
--- Whether the predicate of the wait_for that last timed out raised an error
--- on its final poll, rather than returning false.
-local wait_threw = false
+local passed = {}
+local timeout_code
 
 -- Records a step's outcome. A failure's first line is its reason.
 local function record_step(name, started, ok, result)
@@ -57,13 +52,7 @@ local function record_step(name, started, ok, result)
     if message == "" then message = "failed without a message" end
     local timed_out = message:find("^timed out waiting for ") ~= nil
     entry.status, entry.observation, entry.reason = "fail", message, message
-    -- Only a wait whose predicate returned false didn't observe what it
-    -- waited for; a predicate that raised is an error in the check.
-    if timed_out and not wait_threw then
-      entry.failureCode = timeout_codes[name] or "wait-timeout"
-    else
-      entry.failureCode = "error"
-    end
+    entry.failureCode = timed_out and timeout_code or "error"
   end
   record(entry)
 end
@@ -108,24 +97,36 @@ local function sleep(ms)
 end
 
 -- Polls between main-loop turns, so typed input and plugin timers still run.
-local function wait_for(description, predicate, timeout)
+local function wait_for(description, predicate, timeout, missing_code)
   local deadline = vim.uv.now() + (timeout or 10000)
   while true do
     local ok, value = pcall(predicate)
     if ok and value then return value end
+    -- A broken observer must never qualify for an expected failure.
+    if missing_code and not ok then error(value, 0) end
     if vim.uv.now() > deadline then
-      wait_threw = not ok
+      timeout_code = ok and (missing_code or "wait-timeout") or "error"
       error("timed out waiting for " .. description .. (ok and "" or (": " .. tostring(value))), 0)
     end
     sleep(20)
   end
 end
 
-local function step(name, fn)
+local function step(name, fn, rule)
   local started = now_ms()
+  timeout_code = nil
   local ok, err = xpcall(fn, debug.traceback)
+  -- Record the raw observation. The stream writer applies the same rule.
   record_step(name, started, ok, err)
-  if ok then
+  passed[name] = ok
+  if rule and ok then
+    failures = failures + 1
+    emit("XPASS " .. name .. ": " .. rule.issue .. " at " .. rule.commit)
+  elseif rule and timeout_code == rule.failureCode
+      and vim.iter(rule.requires):all(function(id) return passed[id] end) then
+    expected_failures = expected_failures + 1
+    emit("XFAIL " .. name .. ": " .. rule.issue .. " at " .. rule.commit .. "; " .. tostring(err):match("^[^\n]*"))
+  elseif ok then
     passes = passes + 1
     emit("PASS " .. name .. (type(err) == "string" and (": " .. err) or ""))
   else
@@ -134,24 +135,6 @@ local function step(name, fn)
     capture_screen("FAIL " .. name)
   end
   return ok
-end
-
--- A step that a known limitation of a pinned plugin makes fail. Its failure
--- is reported as XFAIL with the reason; if it passes, the limitation is gone,
--- and XPASS fails the run so that the lock update gets reviewed.
-local function expected_failure(name, reason, fn)
-  local started = now_ms()
-  local ok, err = xpcall(fn, debug.traceback)
-  -- Recorded as observed: results.py applies the expected-failure rule.
-  record_step(name, started, ok, err)
-  if ok then
-    failures = failures + 1
-    emit("XPASS " .. name .. (type(err) == "string" and (": " .. err) or "")
-      .. "; expected to fail: " .. reason)
-  else
-    expected_failures = expected_failures + 1
-    emit("XFAIL " .. name .. ": " .. reason .. "; " .. (tostring(err):match("^[^\n]*")))
-  end
 end
 
 local function latest(target)
@@ -276,8 +259,7 @@ end
 
 -- Messages that noice shows: LSP messages, notifications, and Neovim's own.
 local function noice_messages()
-  local ok, manager = pcall(require, "noice.message.manager")
-  if not ok then return {} end
+  local manager = require("noice.message.manager")
   local result = {}
   for _, m in ipairs(manager.get({}, { history = true, sort = true })) do
     result[#result + 1] = { id = m.id, event = m.event, kind = m.kind, level = m.level, text = m:content() }
@@ -579,7 +561,7 @@ local function main_checks()
         "leaving Insert mode turned on hints that the user had turned off")
     end, debug.traceback)
     if not ok then
-      local threw = wait_threw
+      local failure = timeout_code
       if vim.api.nvim_get_mode().mode ~= "n" then
         vim.api.nvim_input("<Esc>")
         pcall(wait_for, "Normal mode", function() return vim.api.nvim_get_mode().mode == "n" end, 2000)
@@ -588,7 +570,7 @@ local function main_checks()
       vim.lsp.inlay_hint.enable(true, { bufnr = buf })
       if words_hints then vim.lsp.inlay_hint.enable(true, { bufnr = words_buf }) end
       vim.api.nvim_set_current_buf(words_buf)
-      wait_threw = threw
+      timeout_code = failure
       error(result, 0)
     end
     vim.lsp.inlay_hint.enable(true, { bufnr = buf })
@@ -1870,21 +1852,21 @@ local function noroot_checks()
       for _, m in ipairs(noice_messages()) do
         if m.text:find("Invalid project file", 1, true) then return m end
       end
-    end, 5000)
+    end, 5000, "warning-not-observed")
     return string.format("noice %s/%s [%s] %q", tostring(shown.event), tostring(shown.kind),
       tostring(shown.level), shown.text)
   end
-  if noice_workaround then
-    step("lazyvim.configuration.warning", warning_shown)
-  else
-    -- noice sets the handler to its _on_message, which is nil, so it drops
-    -- every server's window/showMessage. The noroot-noice-workaround run
-    -- checks the warning with noice's LSP message handler turned off.
-    expected_failure("lazyvim.configuration.warning",
-      string.format("noice.nvim %s drops window/showMessage (folke/noice.nvim#1074)",
-        locked_commit("noice.nvim")),
-      warning_shown)
+  local warning = "lazyvim.configuration.warning"
+  local expected
+  if not noice_workaround then
+    local manifest = vim.json.decode(table.concat(vim.fn.readfile(vim.env.VIRGIL_HARNESS .. "/../coverage.json"), "\n"))
+    for _, rule in ipairs(manifest.xfails) do
+      if rule.check == warning and rule.profile == mode and locked_commit(rule.plugin) == rule.commit then
+        expected = rule
+      end
+    end
   end
+  step(warning, warning_shown, expected)
   step("lazyvim.shutdown.rootless-clean", function()
     client:stop()
     wait_for("server exit", function() return O.exits[client.id] end)

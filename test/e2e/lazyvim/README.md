@@ -111,12 +111,12 @@ The checks, the deadlines, and the output are the same, with a last line that su
 grep -v '"status":"pass"' build/lazyvim.jsonl
 ```
 
-In the stream, `lazyvim.configuration.warning` in `noroot` is an `xfail` by the [expected failure's rule](../RESULTS.md#expected-failures-and-workaround-profiles), which the writer applies from `coverage.json` and the run's pins. [The LazyVim writer](../RESULTS.md#the-lazyvim-writer) describes what the stream records. The CI jobs don't pass `--results` yet.
+The driver and the result writer both apply the [expected failure rule](../RESULTS.md#expected-failures-and-workaround-profiles) in `coverage.json`. The pull request job runs the driver without `--results`. Weekly and release jobs also validate the result stream. [The LazyVim writer](../RESULTS.md#the-lazyvim-writer) describes what the optional stream records.
 
 ## Expected results
 
 - `main`: every step passes.
-- `noroot`: every step passes except `lazyvim.configuration.warning`, the Invalid project file warning, which reports `XFAIL`: noice.nvim at the locked commit drops every server's `window/showMessage` ([folke/noice.nvim#1074](https://github.com/folke/noice.nvim/issues/1074)). If that step passes, it reports `XPASS` and fails the test: a lock update has fixed noice, so remove the expected failure from `driver.lua`, adjust `run.sh`'s expected XFAIL count for `noroot`, and update the [LazyVim section](../../../editors/nvim/README.md#lazyvim).
+- `noroot` expects the Invalid project file warning to time out because the pinned noice.nvim drops `window/showMessage` ([folke/noice.nvim#1074](https://github.com/folke/noice.nvim/issues/1074)). Only this timeout at the affected commit, after the UI, attachment and missing-root checks pass, counts as `XFAIL`. An error reading the message history fails the test. Seeing the warning at that commit is an `XPASS` and also fails. When updating the pin, review the rule, the expected count in `run.sh` and the [LazyVim instructions](../../../editors/nvim/README.md#lazyvim).
 - `noroot-noice-workaround`: every step passes.
 
 `INFO` and `WARN` lines don't change the result.
