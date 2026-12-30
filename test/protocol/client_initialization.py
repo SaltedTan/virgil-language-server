@@ -5,17 +5,14 @@
 
 Each directory under clients/ holds a capture's normalized client messages
 (messages.json) and its provenance (fixture.json). This test sends those
-messages, in order and with correct framing, to the stdio server; answers the
-server's client/registerCapability request for watched files as the capture
-did; then opens a small file at the capture's project root, requests its
-symbols, and shuts down. It compares JSON values, not bytes, and every receive
-has a deadline.
+messages in order to the stdio server and answers client/registerCapability
+requests for watched files and formatting as the capture did. It then opens a
+small file at the capture's project root, requests its symbols, and shuts down.
+It compares JSON values and gives every receive a deadline.
 
-The captures predate formatting. Each declares
-textDocument.formatting.dynamicRegistration, so the server registers
-formatting for Virgil documents after the captured exchange, which this test
-checks and answers with a null result, as those editors do, and the initialize
-reply has no documentFormattingProvider.
+The original captures predate formatting. When an older capture lacks the
+reply to a formatting registration, answer it with a null result, as these
+editors do. Check the registration in either case.
 
 The six captures are VS Code 1.142.0 (single file and workspace folder) and
 Neovim 0.11.6 and 0.12.4 (with a Virgil root and with empty options). They
@@ -113,7 +110,7 @@ MISSING_ROOT_WARNING = (
     "virgil-lsp: warning: cannot enumerate workspace project discovery directory: "
     + PROJECT
 )
-# A capture that replies to client/registerCapability gets this confirmation.
+# Only the watched-files registration gets this confirmation.
 REGISTERED_INFO = "virgil-lsp: the client watches project files and sources"
 # The registration that a client declaring dynamic registration for
 # formatting gets after initialized, after any watched-files registration.
@@ -121,6 +118,11 @@ FORMATTING_REGISTRATION = {"registrations": [{
     "id": "virgil-lsp/formatting", "method": "textDocument/formatting",
     "registerOptions": {"documentSelector": [{"language": "virgil"}]},
 }]}
+
+
+def watches_files(messages):
+    capabilities = messages[0]["params"]["capabilities"]
+    return capabilities.get("workspace", {}).get("didChangeWatchedFiles", {}).get("dynamicRegistration") is True
 
 
 def expected_log(messages):
@@ -131,8 +133,7 @@ def expected_log(messages):
         f"virgil-lsp: Virgil root: {root} (client)" if root else
         "virgil-lsp: Virgil root: none (bundle REVISION is missing or unreadable)"
     )
-    replies = any("method" not in message for message in messages)
-    return [root_log] + ([REGISTERED_INFO] if replies else []) + (
+    return [root_log] + ([REGISTERED_INFO] if watches_files(messages) else []) + (
         [MISSING_ROOT_WARNING] if params.get("workspaceFolders") else []
     ) + [SINGLE_FILE_WARNING]
 
@@ -176,37 +177,41 @@ def load(directory):
     return messages, metadata
 
 
+def answer_registrations(s, messages):
+    replies = messages[2:]
+    if watches_files(messages):
+        assert replies, "missing captured watched-files reply"
+        request = s.take_request(time.monotonic() + TIMEOUT)
+        assert request["method"] == "client/registerCapability", request
+        assert [r["method"] for r in request["params"]["registrations"]] == [
+            "workspace/didChangeWatchedFiles"], request
+        s.answer(request, replies.pop(0))
+    capabilities = messages[0]["params"]["capabilities"]
+    if capabilities.get("textDocument", {}).get("formatting", {}).get("dynamicRegistration") is True:
+        request = s.take_request(time.monotonic() + TIMEOUT)
+        assert request["method"] == "client/registerCapability", request
+        assert request["params"] == FORMATTING_REGISTRATION, request
+        s.answer(request, replies.pop(0) if replies else {"result": None})
+    assert not replies, ("extra captured registration replies", replies)
+
+
 def replay(exe, directory):
     messages, metadata = load(directory)
     s = Replay(exe)
     try:
-        for message in messages:
-            method = message.get("method")
-            if method == "initialize":
-                s.send("initialize", message["params"], id=message["id"])
-                reply = s.reply(message["id"], TIMEOUT)
-                assert "result" in reply, f"{directory.name}: initialize was rejected: {reply}"
-                result = reply["result"]
-                assert result["capabilities"] == CAPABILITIES, (
-                    f"{directory.name}: initialize capabilities differ\n"
-                    + json.dumps(result["capabilities"], indent=2, sort_keys=True))
-                assert result["serverInfo"]["name"] == "virgil-lsp", result["serverInfo"]
-                assert isinstance(result["serverInfo"]["version"], str), result["serverInfo"]
-                s.next_id = FIRST_ID
-            elif method == "initialized":
-                s.send("initialized", message["params"], request=False)
-            else:
-                request = s.take_request(time.monotonic() + TIMEOUT)
-                assert request["method"] == "client/registerCapability", request
-                assert [r["method"] for r in request["params"]["registrations"]] == [
-                    "workspace/didChangeWatchedFiles"], request
-                s.answer(request, message)
-        capabilities = messages[0]["params"]["capabilities"]
-        if capabilities.get("textDocument", {}).get("formatting", {}).get("dynamicRegistration") is True:
-            request = s.take_request(time.monotonic() + TIMEOUT)
-            assert request["method"] == "client/registerCapability", request
-            assert request["params"] == FORMATTING_REGISTRATION, request
-            s.answer(request, {"result": None})
+        message = messages[0]
+        s.send("initialize", message["params"], id=message["id"])
+        reply = s.reply(message["id"], TIMEOUT)
+        assert "result" in reply, f"{directory.name}: initialize was rejected: {reply}"
+        result = reply["result"]
+        assert result["capabilities"] == CAPABILITIES, (
+            f"{directory.name}: initialize capabilities differ\n"
+            + json.dumps(result["capabilities"], indent=2, sort_keys=True))
+        assert result["serverInfo"]["name"] == "virgil-lsp", result["serverInfo"]
+        assert isinstance(result["serverInfo"]["version"], str), result["serverInfo"]
+        s.next_id = FIRST_ID
+        s.send("initialized", messages[1]["params"], request=False)
+        answer_registrations(s, messages)
 
         s.send("textDocument/didOpen", {"textDocument": {
             "uri": URI, "languageId": "virgil", "version": 1, "text": SOURCE,

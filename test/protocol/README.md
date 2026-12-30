@@ -16,9 +16,9 @@ and the server's stderr on failure.
   pages, and that answers are the same afterwards. It runs on Linux only.
 - `client_initialization.py` replays the initialization exchange that real
   editors captured, from `clients/<name>/messages.json`, answers the
-  formatting registration that each capture's client gets for declaring
-  dynamic registration, then opens a file, requests its document symbols, and
-  shuts down.
+  watched-files and formatting registrations in order, then opens a file,
+  requests its document symbols, and shuts down. For captures predating
+  formatting, only the missing formatting reply is supplied as a null result.
 - `formatting.py` applies `textDocument/formatting` edits and checks the exact
   text: UTF-16 positions, CR LF, the mirrored end, a comment between two
   edits, the merged edit above 10,000, and the same text as `virgil-lsp format`
