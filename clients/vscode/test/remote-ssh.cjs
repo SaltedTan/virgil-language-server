@@ -79,6 +79,18 @@ test('the teardown never signals a PID that a process of the run had and another
   assert.deepEqual([...result.stopped.map((p) => p.pid)].sort(), [200, 300, 301]);
 });
 
+test('a missing startup identity still allows discovery by marker and ancestry, never by PID alone', () => {
+  const proc = fakeProc(new Map([
+    [100, { start: '500', environ: ['RUN=1'] }],
+    [101, { start: '510', ppid: 100 }],
+    [200, { start: '600' }],
+  ]));
+  const localhost = load('localhost.cjs', { 'node:fs': proc }, { pid: 1 });
+  const started = [{ child: child(100) }, { child: child(200) }];
+  const found = localhost.runProcesses({ work: '/work', sockets: '/sockets', marker: 'RUN=1', started });
+  assert.deepEqual(Array.from(found, (p) => p.pid).sort(), [100, 101]);
+});
+
 test('both discoveries rescan a reused PID without inheriting its former parent', () => {
   for (const discovery of ['teardown', 'remote']) {
     for (const pivot of ['stat', 'exe']) {
