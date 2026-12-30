@@ -1538,17 +1538,34 @@ class RealServer(unittest.TestCase):
 
     def test_replay_from_a_saved_case(self):
         plan = sm.plan_run(SEED, sm.resolve_limits({"cases": 100}), False, SEEDS)
-        # A case whose prepare requests returned items replays recorded follow-ups.
         for record in plan:
             result, live, _, _ = self.run_record(record)
             self.assertIn(result["outcome"], sm.PASSING, result)
             # Every feature request sent, restoration and barriers included, is counted and capped.
             self.assertEqual(len(feature_requests(live)), sum(result["requests"].values()))
             self.assertLessEqual(len(feature_requests(live)), record["limits"]["requests"])
-            if any(s["followups"] for s in record["steps"]):
+            if any(f["method"] == "completionItem/resolve" for s in record["steps"] for f in s["followups"]):
                 break
         else:
-            self.fail("no planned case got hierarchy items")
+            self.fail("no planned case got a completion item")
+        self.check_replay(record, live)
+
+    def test_replay_mutation_hierarchy_followups(self):
+        doc = {"uri": sm.ROOT_TOKEN + "/" + sm.OBSERVER_NAME}
+        record = single_case("component Mutant { def f() {} }\n", [
+            {"id": 2, "method": "textDocument/prepareCallHierarchy",
+             "params": {"textDocument": doc, "position": sm.OBSERVER_DECLARATION["start"]}},
+            {"id": 3, "method": "textDocument/prepareTypeHierarchy",
+             "params": {"textDocument": doc, "position": sm.OBSERVER_LEAF}},
+        ])
+        result, live, _, _ = self.run_record(record)
+        self.assertEqual(result["outcome"], "pass", result)
+        self.assertCountEqual([f["method"] for f in record["steps"][0]["followups"]],
+                              ["callHierarchy/incomingCalls", "callHierarchy/outgoingCalls",
+                               "typeHierarchy/supertypes", "typeHierarchy/subtypes"])
+        self.check_replay(record, live)
+
+    def check_replay(self, record, live):
         saved = self.directory / "case.json"
         saved.write_text(json.dumps(record))
         status = quietly([str(EXE), "--replay", str(saved), "--artifacts", str(self.directory)])
@@ -1559,11 +1576,12 @@ class RealServer(unittest.TestCase):
         def normalized(messages):
             root = messages[0]["params"]["rootUri"]
             return [sm.templated(m, root) for m in messages]
-        self.assertEqual(normalized(sent(live)), normalized(replayed))
-        for messages in (normalized(sent(live)), normalized(replayed)):
-            actual = [m for m in messages if m.get("id") in ("restored-incoming", "restored-supertypes")]
-            self.assertEqual([sm.dump(m["params"]) for m in actual],
-                             [sm.dump(r["params"]) for r in record["restore_followups"]])
+        messages = normalized(replayed)
+        self.assertEqual(normalized(sent(live)), messages)
+        followups = [f for step in record["steps"] for f in step["followups"]] + record["restore_followups"]
+        ids = {f["id"] for f in followups}
+        self.assertEqual([(m["id"], m["method"], sm.dump(m["params"])) for m in messages if m.get("id") in ids],
+                         [(f["id"], f["method"], sm.dump(f["params"])) for f in followups])
         # A record must be the format this runner writes.
         saved.write_text(json.dumps(dict(record, format=sm.FORMAT + 1)))
         self.assertEqual(quietly([str(EXE), "--replay", str(saved), "--artifacts", str(self.directory)]), 2)
