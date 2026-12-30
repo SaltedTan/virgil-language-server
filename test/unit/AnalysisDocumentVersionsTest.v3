@@ -71,6 +71,9 @@ def test_pending_change(t: Tester) {
 	var s = VersionTestSession.new(), store = s.server.documents;
 	t.assert(store.open(ALIAS, "virgil", -10, "def overlay = 1;") == null, "open");
 	s.begin(t);
+	var original = store.overlay(URI);
+	t.assert(store.change(URI, -9, null) != null, "missing text rejected at a newer version");
+	t.assert(store.overlay(URI) == original, "a rejected change preserves the overlay");
 	t.assert(store.change(URI, -9, "def changed = 2;") == null, "accepted change while pending");
 	var snapshot = s.complete(t);
 	if (snapshot == null) return s.close();
@@ -156,7 +159,6 @@ def test_rejected_events(t: Tester) {
 	t.assert(store.change(ALIAS, 2147483647, "ignored") != null, "equal version rejected");
 	t.assert(store.change(ALIAS, -2147483648, "ignored") != null, "wrapped version rejected");
 	t.assert(store.open(ALIAS, "virgil", 1, "ignored") != null, "duplicate open rejected");
-	t.assert(store.change(ALIAS, 2147483647, null) != null, "invalid change rejected");
 	t.assert(store.save(URI) == null, "save does not change version");
 	var snapshot = s.complete(t);
 	if (snapshot == null) return s.close();
