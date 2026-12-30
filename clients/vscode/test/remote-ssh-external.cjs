@@ -364,7 +364,15 @@ if (args[0].endsWith('/host.cjs')) {
   process.exit(result.status);
 }
 `);
-  tool('ssh', `process.exit(process.argv.at(-1).includes('exec node') ? Number(process.env.DRIVER_STATUS) : 0);`);
+  // Every invocation starts in the same second. Record the paths used to launch the client.
+  tool('date', "console.log(process.argv.includes('-u') ? '20261230T000000Z' : '0');");
+  tool('ssh', `
+const cmd = process.argv.at(-1);
+if (cmd.includes('exec node')) {
+  require('node:fs').appendFileSync(require('node:path').join(__dirname, 'launches'), JSON.stringify(cmd) + '\\n');
+  process.exit(Number(process.env.DRIVER_STATUS));
+}
+`);
   tool('scp', `
 const fs = require('node:fs');
 const path = require('node:path');
@@ -414,6 +422,12 @@ process.exit(spawnSync('cp', process.argv.slice(2), { env: { ...process.env, PAT
       if (reason !== undefined) assert.ok(manifest.reasons.includes(reason), JSON.stringify(manifest));
       if (['failed', 'skipped'].includes(scenario)) assert.match(result.stdout + result.stderr, /^PREFERENCES NOT RESTORED:/m);
     });
+  }
+  const launches = fs.readFileSync(path.join(bin, 'launches'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.ok(launches.length > 1);
+  for (const pattern of [/--target '([^']+)'/, /--out '([^']+)'/, /> '([^']+)' && exec node/]) {
+    const paths = launches.map((command) => pattern.exec(command)[1]);
+    assert.equal(new Set(paths).size, paths.length, paths.join(', '));
   }
 });
 
