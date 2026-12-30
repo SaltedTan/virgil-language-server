@@ -709,6 +709,16 @@ class WorkspaceProjects(store: DocumentStore) {
 			}
 		}
 		var limit = long.view(snapshotBudget) - incomingBytes;
+		// The latest result can block even a small replacement indefinitely.
+		// Only a plain replacement may give up its optional merge texts, and
+		// only if that turns a refusal into an admission. A rename pin stays intact.
+		if (retained - freeable > limit && replaces && !keepBase && latest != null && latest != original) {
+			var change = latest.sentTextChange(null);
+			if (retained - freeable + change <= limit) {
+				latest.recordSentTexts(null);
+				retained += change;
+			}
+		}
 		if (BenchProbe.enabled) {
 			BenchProbe.server(0, "admit_replaces", if(replaces, 1, 0));
 			BenchProbe.server(0, "admit_incoming_bytes", incomingBytes);

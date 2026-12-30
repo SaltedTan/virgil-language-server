@@ -42,6 +42,7 @@ def X = [
 	T("LspSemanticDiagnostics:waiter_pressure_refreshes_once", test_waiter_pressure_refreshes_once),
 	T("LspSemanticDiagnostics:edit_frees_own_snapshot", test_edit_frees_own_snapshot),
 	T("LspSemanticDiagnostics:refusal_evicts_nothing", test_refusal_evicts_nothing),
+	T("LspSemanticDiagnostics:hover_after_snapshot_pressure", test_hover_after_snapshot_pressure),
 	T("LspSemanticDiagnostics:completion_keeps_own_snapshot", test_completion_keeps_own_snapshot),
 	T("LspSemanticDiagnostics:development_keeps_own_snapshot", test_development_keeps_own_snapshot),
 	T("LspSemanticDiagnostics:busy_development_frees_nothing", test_busy_development_frees_nothing),
@@ -1431,6 +1432,39 @@ def test_refusal_evicts_nothing(t: Tester) {
 	t.assert(hovered(s.result(s.hover(names[0]))), "the server's hover is answered at once");
 	t.assertz(false, s.server.analyzing());
 	t.asserti(before + 1, s.analyses());
+	s.server.close();
+}
+// Stress case 20261028-0005. The latest snapshot leaves room for the
+// decoder alone. Another large edit cannot fit even without the merge
+// texts, but restoring the small source should let hover recover.
+def test_hover_after_snapshot_pressure(t: Tester) {
+	var s = EvictionSession.new("separate-programs", false), name = "client/Program.v3";
+	var clean = s.text(name), padded = StringBuilder.new().puts(clean).puts("//");
+	for (i < 32768) padded.putc(' ');
+	var large = padded.toString();
+	s.open(name);
+	s.change(name, 2, large);
+	s.settle();
+	s.references(name);
+	s.settle();
+	var ctx = s.context(name), latest = ctx.snapshot;
+	t.assert(latest != null && latest.complete && latest == s.supervisor.snapshot, "the large edit got a complete snapshot");
+	if (latest == null) return s.server.close();
+	var charge = latest.retainedBytes;
+	s.server.projects.snapshotBudget = AnalysisWire.MAX_RESULT_ALLOCATION + int.view(charge);
+	s.change(name, 3, Strings.format1("%s\n", large));
+	s.settle();
+	t.asserti(1, s.failures);
+	t.assert(ctx.snapshot == latest && latest.sentTexts != null, "refusal keeps the last result and its merge texts");
+	t.assertl(charge, latest.retainedBytes);
+	s.change(name, 4, clean);
+	var hover = s.hover(name);
+	s.settle();
+	t.assert(hovered(s.result(hover)), "hover resolves Greeting in the restored source");
+	t.assert(ctx.snapshot != latest && ctx.snapshot == s.supervisor.snapshot, "restoration installs a fresh snapshot");
+	t.assertl(charge - (64L + large.length), latest.retainedBytes);
+	t.assert(latest.sentTexts == null && ctx.base == null, "a snapshot without merge texts is not kept as a base");
+	t.asserti(1, s.failures);
 	s.server.close();
 }
 // A completion's analysis doesn't replace its project's snapshot, so its

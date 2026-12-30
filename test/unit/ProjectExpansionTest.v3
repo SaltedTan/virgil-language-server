@@ -1251,6 +1251,19 @@ def test_rename_snapshot_budget(t: Tester) {
 	w.renameSnapshot = null;
 	t.assertz(true, w.admitSnapshot(contexts[0], latest, available + 1));
 	t.assert(contexts[2].snapshot == null, "a released original can be evicted");
+	// The reservation fits exactly if the latest snapshot drops its merge
+	// texts. A pin, a temporary query and a merge all require it intact.
+	var room = long.view(w.snapshotBudget) - latest.retainedBytes;
+	latest.recordSentTexts(["x"]);
+	w.renameSnapshot = latest;
+	t.assertz(false, w.admitSnapshot(contexts[1], latest, room));
+	w.renameSnapshot = null;
+	t.assertz(false, w.admitKeeping(contexts[1], latest, room));
+	t.assertz(false, w.admitMergeable(contexts[1], latest, room));
+	t.assertz(false, w.admitSnapshot(contexts[1], latest, room + 1));
+	t.assert(latest.sentTexts != null, "refusal preserved the merge texts");
+	t.assertz(true, w.admitSnapshot(contexts[1], latest, room));
+	t.assert(contexts[1].snapshot == latest && latest.sentTexts == null, "only the merge texts were freed");
 }
 // Admission for an analysis that replaces the active context's snapshot
 // frees that snapshot first, without marking it; an analysis that doesn't

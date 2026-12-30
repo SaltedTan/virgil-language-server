@@ -1017,7 +1017,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 				if (AnalysisSnapshotMerge.enabled) {
 					if (snapshot.complete) {
 						ctx.base = null;
-					} else if (previous != null && previous.complete) {
+					} else if (previous != null && previous.complete && previous.sentTexts != null) {
 						ctx.base = previous;
 						ctx.baseFreed = false;
 					}
