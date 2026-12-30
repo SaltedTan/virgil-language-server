@@ -31,6 +31,25 @@ function files(dir) {
   return fs.readdirSync(dir, { recursive: true }).filter((file) => fs.statSync(path.join(dir, file)).isFile()).sort();
 }
 
+test('only the current launch can select an observations file or a suite mode', (t) => {
+  const { root } = launchDir(t);
+  const inherited = path.join(root, 'inherited.jsonl');
+  const explicit = path.join(root, 'selected.jsonl');
+  const { isolatedEnv } = fakes.load('run.cjs', {}, { env: {
+    VIRGIL_E2E_OBSERVATIONS: inherited, VIRGIL_E2E_RECOVERY: 'old', VIRGIL_E2E_BUNDLED: '1',
+    VIRGIL_E2E_EXTENSIONS_DIR: 'old', VIRGIL_E2E_WORKSPACE_PART: 'recovery', PATH: '/bin',
+  } });
+  for (const variables of [{}, { VIRGIL_E2E_OBSERVATIONS: explicit, VIRGIL_E2E_WORKSPACE_PART: 'main' }]) {
+    const env = isolatedEnv(variables);
+    const checks = fakes.load('observations.cjs', {}, { env }).reporter({ out: { log() {} } });
+    checks.begin('vscode.startup.activation');
+    checks.passed();
+    assert.equal(fs.existsSync(inherited), false);
+    assert.deepEqual({ ...env }, { PATH: '/bin', ...variables });
+  }
+  assert.equal(JSON.parse(fs.readFileSync(explicit, 'utf8')).id, 'vscode.startup.activation');
+});
+
 test('a failed launch keeps its VS Code and Chromium logs, and nothing else of the launch', (t) => {
   const { root, dir, messages } = launchDir(t);
   const logs = [
