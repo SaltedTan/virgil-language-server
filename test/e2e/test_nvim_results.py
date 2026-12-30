@@ -382,7 +382,27 @@ class ReaderTest(unittest.TestCase):
         self.assertTrue(all(check["status"] == "skip" for check in checks[1:-1]))
 
     def test_process_reports_are_cleanup_inputs(self):
-        self.assertEqual(self.run_reader([passing(ORDER[0])], report_child=True, sleep=0), 0)
+        run = subprocess.run
+
+        def without_child(command, **kwargs):
+            listing = run(command, **kwargs)
+            if command[0] == "ps" and self.pidfile.exists():
+                # Hide the child before its PID is recorded and after adoption
+                # by the reader. Only the observation can identify it for cleanup.
+                pids = self.pidfile.read_text().splitlines()
+                if pids:
+                    nvim, *children = pids
+                    visible = []
+                    for row in listing.stdout.splitlines(keepends=True):
+                        pid, parent, _ = row.split()
+                        if parent != nvim and pid not in children:
+                            visible.append(row)
+                    listing.stdout = "".join(visible)
+            return listing
+
+        with mock.patch.object(self.writer.subprocess, "run", side_effect=without_child):
+            self.assertEqual(self.run_reader([passing(ORDER[0])], report_child=True, sleep=0), 0)
+        self.assertEqual(len(self.pidfile.read_text().splitlines()), 2)
         state = self.assert_cleaned()
         self.assertTrue(any("still running" in issue for issue in state["issues"]), state)
         checks = [json.loads(line) for line in self.stream.read_text().splitlines()[1:]]
