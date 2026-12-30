@@ -497,7 +497,7 @@ test('a check that both workspace launches report is an issue that fails the run
 });
 
 test('a workspace launch that defers its checks never passes without the recovery launch', { skip: !python && 'needs Python 3.9+' }, (t) => {
-  const { root, file, results } = workspacePassed(t);
+  const { file, results } = workspacePassed(t);
   // run.cjs starts workspace-recovery only after the workspace launch passed,
   // so a run that stops here has no launcher checks for the workspace profile.
   assert.equal(results.end({ exitCode: 0, cleanup: 'verified' }), 1);
