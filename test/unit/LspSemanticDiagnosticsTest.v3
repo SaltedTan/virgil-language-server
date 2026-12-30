@@ -1977,9 +1977,13 @@ def expectPartialLocations(t: Tester, value: JsonValue, expected: Array<(string,
 		expectPartialRange(t, field(locations[i], "range"), e.1, e.2, e.3);
 	}
 }
+def expectShapeReferences(t: Tester, s: PartialServerSession, value: JsonValue) {
+	var b = s.uri("B.v3");
+	expectPartialLocations(t, value, [(s.uri("A.v3"), 0, 6, 11), (b, 0, 21, 26), (b, 4, 14, 19)]);
+}
 def expectEveryFileResults(t: Tester, s: PartialServerSession, replies: Array<JsonValue>) {
 	var a = s.uri("A.v3"), b = s.uri("B.v3"), c = s.uri("C.v3");
-	expectPartialLocations(t, replies[0], [(a, 0, 6, 11), (b, 0, 21, 26), (b, 4, 14, 19)]);
+	expectShapeReferences(t, s, replies[0]);
 	expectPartialLocations(t, replies[1], [(b, 1, 5, 9)]);
 	expectPartialLocations(t, replies[2], [(b, 0, 6, 12)]);
 	for (e in [(3, a, "Shape"), (4, b, "Square"), (6, a, "unit")]) {
@@ -2561,17 +2565,17 @@ def test_unreadable_source_warns(t: Tester) {
 }
 def expectFailureSymbols(t: Tester, s: CompletionFailureSession, id: int, complete: bool, what: string) {
 	if (!complete) return noSymbols(t, s, id, what);
-	var r = s.reply(id), result = if(r != null && r.has("result"), r["result"], JsonValue.Null);
-	t.assert(JsonValue.JArray.?(result), Strings.format1("%s: a successful symbol result", what));
-	if (JsonValue.JArray.?(result)) {
-		var symbols = JsonValue.JArray.!(result).v;
-		t.asserti(1, symbols.length);
-		if (symbols.length == 1) {
-			t.assert_string("Square", JsonValue.String.!(field(symbols[0], "name")).v);
-			t.assert_string(s.uri("B.v3"), JsonValue.String.!(field(field(symbols[0], "location"), "uri")).v);
-		}
-	}
+	expectSquare(t, s.reply(id), s.uri("B.v3"), what);
 	t.asserti(1, s.replyCount(id));
+}
+def expectSquare(t: Tester, r: HashMap<string, JsonValue>, uri: string, what: string) {
+	if (r == null || !r.has("result") || r.has("error")) return t.fail1("%s needs a successful symbol result", what);
+	for (symbol in expectPartialArray(t, r["result"], 1)) {
+		if (!JsonValue.JObject.?(symbol)) return t.fail1("%s needs a SymbolInformation object", what);
+		t.assert(JsonValue.String("Square").equal(field(symbol, "name")), "Square");
+		t.assert(field(symbol, "kind") == JsonValue.Int(5), "a class");
+		expectPartialLocations(t, JsonValue.JArray([field(symbol, "location")]), [(uri, 0, 6, 12)]);
+	}
 }
 // Whether {id}'s only reply is a successful, empty SymbolInformation[].
 def noSymbols(t: Tester, s: CompletionFailureSession, id: int, what: string) {
@@ -3048,7 +3052,8 @@ def test_partial_idle_answers_references(t: Tester) {
 	t.asserti(-1, s.server.pollTimeout());
 	var id = s.request("textDocument/references", s.at(0, 6, ",\"context\":{\"includeDeclaration\":true}"));
 	var r = s.reply(id);
-	t.assert(r != null && r.has("result") && contains(rendered(r["result"]), "B.v3"), "the references are answered at once");
+	t.assert(r != null && r.has("result") && !r.has("error"), "the references are answered at once");
+	if (r != null && r.has("result")) expectShapeReferences(t, s, r["result"]);
 	t.assertz(false, s.server.analyzing());
 	t.assert(s.snapshot() == complete, "without another analysis");
 	s.close();
@@ -3109,7 +3114,7 @@ def test_partial_idle_workspace_symbols(t: Tester) {
 	s.settle();
 	var complete = s.snapshot();
 	t.assert(complete != null && complete.complete && complete.generation == partial.generation + 1, "one complete analysis");
-	squareInB(t, s, id, "the request that waited");
+	expectSquare(t, s.reply(id), s.uri("B.v3"), "the request that waited");
 	t.asserti(-1, scheduler.pollTimeout());
 	scheduler.advance(10 * IDLE_MS);
 	s.server.onPoll();
@@ -3129,13 +3134,7 @@ def test_partial_idle_workspace_symbols(t: Tester) {
 	s.settle();
 	complete = s.snapshot();
 	t.assert(complete != null && complete.complete && complete.generation == partial.generation + 1, "only the idle completion ran");
-	squareInB(t, s, id, "the request that joined the idle completion");
+	expectSquare(t, s.reply(id), s.uri("B.v3"), "the request that joined the idle completion");
 	t.asserti(-1, scheduler.pollTimeout());
 	s.close();
-}
-// Whether {id}'s reply is a SymbolInformation[] that holds closed B.v3's Square.
-def squareInB(t: Tester, s: PartialServerSession, id: int, what: string) {
-	var r = s.reply(id);
-	var result = if(r != null && r.has("result"), rendered(r["result"]));
-	t.assert(result != null && contains(result, "\"Square\"") && contains(result, "B.v3"), Strings.format2("%s: %s", what, result));
 }
