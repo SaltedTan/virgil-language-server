@@ -382,6 +382,15 @@ class Planning(unittest.TestCase):
         short = sm.plan_run(SEED, sm.resolve_limits({"cases": 10}), False, SEEDS)
         self.assertEqual([c["steps"] for c in short], [c["steps"] for c in plan[:10]])
 
+    def check_source_bytes(self, case, limit, per_document=0):
+        texts = dict(case["files"])
+        for index, step in enumerate(case["steps"], 1):
+            texts.update(step["texts"])
+            size = sum(len(text.encode("utf-8")) for text in texts.values()) + len(texts) * per_document
+            with self.subTest(case=case["id"], step=index):
+                self.assertLessEqual(size, limit)
+                self.assertEqual(step["bytes"], size)
+
     def test_plan_bounds_and_coverage(self):
         plan = sm.plan_run(SEED, sm.resolve_limits({"cases": 300}), False, SEEDS)
         families = {m["family"] for c in plan for s in c["steps"] for m in s["mutations"]}
@@ -396,11 +405,7 @@ class Planning(unittest.TestCase):
             self.assertLessEqual({type(r["id"]) for r in requests}, {int, str})
             for r in requests:
                 counts[r["method"]] = counts.get(r["method"], 0) + 1
-            texts = dict(case["files"])
-            for step in case["steps"]:
-                texts.update(step["texts"])
-                self.assertLessEqual(sm.measure(list(texts.values()), False), LIMITS["source_bytes"])
-                self.assertEqual(step["bytes"], sm.measure(list(texts.values()), False))
+            self.check_source_bytes(case, LIMITS["source_bytes"])
         self.assertEqual(set(counts), set(sm.MAIN_METHODS))
         self.assertLessEqual(max(counts.values()) - min(counts.values()), 1, counts)
 
@@ -409,7 +414,8 @@ class Planning(unittest.TestCase):
         self.assertEqual(len(plan), 10)
         for case in plan:
             self.assertIn(case["steps"][0]["mutations"][0]["family"], sm.STRESS_FAMILIES)
-            self.assertTrue(all(s["bytes"] <= 1024 * 1024 for s in case["steps"]))
+            # Each open document also reserves a record, the maximum URI and its language ID.
+            self.check_source_bytes(case, 1024 * 1024, per_document=256 + 1024 + len("virgil"))
 
     def test_positions(self):
         self.assertEqual(sm.position("a\r\nb\rc\nd", 7), {"line": 3, "character": 0})
