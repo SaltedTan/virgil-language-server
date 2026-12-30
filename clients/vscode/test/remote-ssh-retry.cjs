@@ -33,14 +33,18 @@ async function launches(t, scenario) {
     async remote(command) {
       if (command.startsWith("'/remote/agent/node' -e ") || command.startsWith(`'${process.execPath}' -e `)) {
         const options = JSON.parse(/'([^']*)'$/.exec(command)[1]);
-        if (options.signal) {
+        const found = servers;
+        const host = found.some((p) => p.pid === options.host?.pid);
+        let signaledAt;
+        if (host && options.signal) {
           events.push(`stop:${options.host.pid}:${options.signal}`);
+          signaledAt = clock.globals.Date.now();
           lateReport = scenario.lateReport;
           if (!scenario.survivor) servers = servers.filter((p) => p.pid !== options.host.pid);
         }
-        events.push(`processes:${servers.length}`);
-        return { stdout: JSON.stringify({ found: servers, unidentified: scenario.unidentified ? [99] : [],
-          host: servers.some((p) => p.pid === options.host?.pid), sampledAt: clock.globals.Date.now() }) };
+        events.push(`processes:${found.length}`);
+        return { stdout: JSON.stringify({ found, unidentified: scenario.unidentified ? [99] : [],
+          host, signaledAt, sampledAt: clock.globals.Date.now() }) };
       }
       if (command.includes('else exit 44')) {
         assert.ok(command.includes(`'/results/${current}.json'`));
@@ -180,6 +184,11 @@ for (const [label, scenario] of [
     assert.equal(messages.some((m) => m.startsWith('RETRY:')), false);
     assert.equal(events.filter((e) => e.startsWith('launch:')).length, 1);
     assert.ok(error !== undefined || run.failures.length > 0);
+    if (scenario.survivor) {
+      assert.deepEqual(events.filter((event) => event.startsWith('stop:')), ['stop:10:SIGTERM', 'stop:10:SIGKILL']);
+      assert.equal(error.kind, 'infra');
+      assert.equal(error.message, 'the remote extension host (pid 10) that VS Code left running still ran 3 seconds after SIGKILL');
+    }
   });
 }
 
