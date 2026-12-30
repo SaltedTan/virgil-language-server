@@ -971,22 +971,23 @@ class DeterminismTest(RenderTest):
 class CheckTest(RenderTest):
     def test_check(self):
         selection = self.select(run_of("nvim"), run_of("lazyvim", 2))
-        status, out, err = self.render(selection, "--check")
         before = self.doc.read_bytes()
+        status, out, err = self.render(selection, "--check")
+        self.assertEqual(before, self.doc.read_bytes())
         self.assertEqual((1, ""), (status, err))
         self.assertTrue(out.startswith(f"--- {self.doc}\n+++ {self.doc}, rendered\n@@ "), out)
         self.assertIn("\n+| Neovim, Linux | Pass (API); not covered: undoing the fix of bad.v3", out)
         self.assertTrue(out.endswith(f"{self.doc}: the results of {RELEASE} are out of date; render them with "
                                      "--write\n"), out)
-        self.assertEqual(before, self.doc.read_bytes())
-        # The diff applies to the document.
         self.assertEqual(0, self.render(selection, "--write")[0])
         self.assertEqual((0, f"{self.doc}: the results of {RELEASE} are up to date\n", ""),
                          self.render(selection, "--check"))
         # A one-byte change inside a block is drift; outside them, it isn't.
         rendered = self.doc.read_text()
         self.doc.write_text(rendered.replace("| LazyVim, Linux | Pass (API + UI state) |", "| LazyVim, Linux | Pass (APi + UI state) |"))
+        before = self.doc.read_bytes()
         status, out, _ = self.render(selection, "--check")
+        self.assertEqual(before, self.doc.read_bytes())
         self.assertEqual(1, status)
         self.assertIn("\n-| LazyVim, Linux | Pass (APi + UI state) |", out)
         self.assertIn("\n+| LazyVim, Linux | Pass (API + UI state) |", out)
