@@ -151,6 +151,13 @@ class FixtureCleanupTest(unittest.TestCase):
         self.assert_directories_are_removable(build)
         shutil.rmtree(build)
 
+    def test_aggregate_paths_use_filesystem_bytes(self):
+        with self.build_directory("project-東京-") as build:
+            self.prepare(build)
+            paths = list((build / "project-fixtures/aggregate-paths").rglob("*.v3"))
+            self.assertEqual(16, len(paths))
+            self.assertEqual({682}, {len(os.fsencode(path)) for path in paths})
+
     def test_make_clean_removes_restricted_fixtures(self):
         with tempfile.TemporaryDirectory(prefix="project-clean-", dir=Path.cwd()) as parent:
             for build in [
