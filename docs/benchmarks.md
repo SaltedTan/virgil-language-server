@@ -260,7 +260,10 @@ beside each `snapshot_bytes` in the session trace.
 `references_after_edit` measures the first every-file request after an edit.
 Each operation starts with a restore, which edits the query document, waits for
 the edit's automatic analysis with a definition request, and inspects the
-snapshot. After the restore, the benchmark sends a second, untimed
+snapshot. Each attempt adds a different comment after the query statement.
+This changes the bytes even after warmups and retries while keeping the
+edit inside the function body and the expected reference positions intact.
+After the restore, the benchmark sends a second, untimed
 `virgil-lsp/snapshot` request, then times `references` at once, aiming to send it
 before the idle completion of ADR-0021's section 5 can start. A restore that
 takes 900 ms or more, from its start to the second snapshot inspection's reply,
