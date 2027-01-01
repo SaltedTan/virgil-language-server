@@ -85,7 +85,7 @@ The extension's versions are a sequence of their own, independent of the server'
 
 ## Setup
 
-To run the extension from source instead of installing a VSIX, you need a [supported VS Code version](../../docs/compatibility.md#editors), Node.js 22 or later with `npm` (required by the Extension Host test and packaging dependencies), and a built server.
+To run the extension from source instead of installing a VSIX, you need a [supported VS Code version](../../docs/compatibility.md#editors), Node.js 24.5 or later with `npm` (required by the Extension Host test dependency; packaging needs Node.js 22 or later), and a built server.
 
 1. Build the server from the repository root (`make`), and either put `build/` on your `PATH` or set `virgil.server.path` to the absolute path of `build/virgil-lsp`. Follow the [executable placement guidance](../../README.md#building).
 2. Install the extension's dependencies from the lockfile and compile it:
