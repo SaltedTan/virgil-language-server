@@ -1,8 +1,8 @@
 # 0025. Distinguish receiver uses from references to a class name
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-29
-- Discussion: the pull request that adds this record
+- Discussion: [#737](https://github.com/SaltedTan/virgil-language-server/pull/737)
 
 ## Context
 

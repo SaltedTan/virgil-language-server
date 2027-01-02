@@ -63,3 +63,9 @@ The maintainer adopted targets for the benchmark's `references_after_edit` scena
 The rows come from the 2026-12-10 capture at revision `244fa177821e75e6383af98bd8538fa205ab6525`, in the reference environment of the 2026-11-29 amendment, with 30 measured operations per cell. Each sample in that capture used one merge with no worker transaction. The targets follow the adopted margin policy. ([2026-12-10 baseline](../performance-budgets.md#references_after_edit-budgetsjson-of-2026-12-10), [target tables](../performance-budgets.md#targets), [ADR-0022](0022-merge-partial-results.md))
 
 The amendment adds these rows only. The other targets, the reference environment, the noise and sample policy, the memory envelope, and the enforcement mode don't change, and the other measured baselines stay those of 2026-11-29. The resource checks exclude the scenario whether it merges, uses an already complete snapshot, or waits for one complete analysis when merging is unavailable or refused. ([Resource checks](../benchmarks.md#resource-checks))
+
+## Amendment (2027-01-02)
+
+The Intel Core i7-14700KF Linux x86-64 reference host has been retired. The 2026-11-29 and 2026-12-10 absolute latency and memory baselines in [performance-budgets.md](../performance-budgets.md) remain historical records of that host and cannot be recaptured on the same hardware until a new Linux x86-64 reference host is designated and baselined under the baseline-change procedure.
+
+Ongoing regression detection continues through the enforced allocation and resource checks (`test/benchmarks/resource-policy.json` in `.github/workflows/benchmarks.yml` on `ubuntu-24.04` and `macos-15`) and interleaved A/B comparisons (`scripts/bench-lsp.py --exe A --exe B`) on the same machine.
