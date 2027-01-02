@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.0] - 2027-01-02
+
 ### Added
 
 - In VS Code, run **Virgil: Create Project File** (`virgil.project.init`) to create a starter `.virgil-lsp.json` matching `virgil-lsp init` without overwriting an existing file, and open it for editing. Opening a saved `.v3` file in a workspace folder with no `.virgil-lsp.json` also offers once per folder to create one (with a per-workspace **Don't Ask Again** option).
@@ -13,8 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `1.3.0` keeps the pinned Virgil revision `270a8c0d`, adds starter project creation (`virgil-lsp init` and VS Code's **Virgil: Create Project File**), keeps the 200 ms analysis debounce during typing bursts in editors that request inlay hints on every change, and updates the README and user guides for approachability (all below).
+- The VS Code extension's version is now 1.3.0. Its platform VSIX files bundle the `1.3.0` server. It adds **Virgil: Create Project File** (`virgil.project.init`) and the one-time missing-config prompt (above). With an external server, it works with the same servers as 1.2.0, and with `1.3.0` ([compatibility](docs/compatibility.md#editors), [versions](clients/vscode/README.md#versions)).
 - In editors that request inlay hints on every change while typing (such as plain Neovim with inlay hints enabled), background `textDocument/inlayHint` and `textDocument/semanticTokens/full` requests now keep the 200 ms analysis debounce during a typing burst instead of starting an analysis per keystroke. Isolated edits (such as single Normal-mode edits), editors that hide hints while typing, and interactive requests such as hover or completion still run without extra delay ([#669](https://github.com/SaltedTan/virgil-language-server/issues/669)).
-- The [quick start](README.md#quick-start) now shows how to set up your editor and enable hover in an existing project. You can also [create a two-file example](docs/first-project.md) in one step and check that diagnostics and navigation work.
+- The [README](README.md), [documentation index](docs/README.md), and [first-project walkthrough](docs/first-project.md) now separate user guides from internals and show how to set up your editor and project in a few steps.
 
 ### Fixed
 
