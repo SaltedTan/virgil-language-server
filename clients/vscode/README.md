@@ -2,7 +2,7 @@
 
 Virgil language support powered by the Aeneas compiler's parser and type checker — diagnostics, hover, completion, signature help, inlay hints, semantic highlighting, formatting, navigation, and cross-file rename. This is an unofficial community project and is not affiliated with the Virgil authors.
 
-Install the extension from a [GitHub release](https://github.com/SaltedTan/virgil-language-server/releases/latest) (it comes as a VSIX file and is not yet on the Visual Studio Marketplace or Open VSX). Requires [VS Code 1.91 or later](../../docs/compatibility.md#editors).
+Install [**Virgil Language Server**](https://marketplace.visualstudio.com/items?itemName=virgil-language-server.virgil-lsp-vscode) from the Visual Studio Marketplace (search `virgil-language-server.virgil-lsp-vscode` in the Extensions view, or run `code --install-extension virgil-language-server.virgil-lsp-vscode`), which selects the matching bundled package for Linux x64, Apple Silicon macOS (Rosetta 2), or Intel macOS and updates automatically. For offline installs, Open VSX editors (not yet published on Open VSX), or the Apple Silicon JVM preview (`-darwin-arm64-jvm.vsix`), install a VSIX from a [GitHub release](https://github.com/SaltedTan/virgil-language-server/releases/latest) below. Requires [VS Code 1.91 or later](../../docs/compatibility.md#editors).
 
 ## Installing from a VSIX
 
@@ -58,7 +58,7 @@ export VIRGIL_LOC="$HOME/.local/opt/virgil-lsp-1.3.1-x86-64-linux/virgil"
 
 ### Upgrading or removing the extension
 
-VS Code doesn't update an extension installed from a VSIX. To upgrade, install the newer VSIX for the same workspace target. To roll back, install the older release's matching VSIX with `code --install-extension /path/to/older.vsix --force`, then reload the window. To switch back from an external server to the bundle, clear `virgil.server.path`. To remove the extension, uninstall it from the Extensions view, or run `code --uninstall-extension virgil-language-server.virgil-lsp-vscode`.
+Extensions installed from the Visual Studio Marketplace update automatically through VS Code. VS Code doesn't auto-update an extension installed from a local VSIX: to upgrade a manual VSIX install, install the newer VSIX for the same workspace target (or switch to the Marketplace listing). To roll back, install the older release's matching VSIX with `code --install-extension /path/to/older.vsix --force`, then reload the window. To switch back from an external server to the bundle, clear `virgil.server.path`. To remove the extension, uninstall it from the Extensions view, or run `code --uninstall-extension virgil-language-server.virgil-lsp-vscode`.
 
 ### CI artifacts and local packages
 

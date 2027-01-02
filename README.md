@@ -5,7 +5,7 @@
 
 Language Server Protocol (`virgil-lsp`) support for the [Virgil](https://github.com/titzer/virgil) programming language in **VS Code**, **LazyVim**, **Neovim**, **Emacs**, and **Helix**. Powered by the Aeneas compiler's own parser and type checker — including for unsaved edits — with zero telemetry ([privacy](PRIVACY.md)).
 
-**[Download latest release](https://github.com/SaltedTan/virgil-language-server/releases/latest)** · [Quick start](#quick-start) · [First project (2 min)](docs/first-project.md) · [Docs](docs/README.md) · [Troubleshooting](docs/troubleshooting.md) · [Changelog](CHANGELOG.md)
+**[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=virgil-language-server.virgil-lsp-vscode)** · **[Download latest release](https://github.com/SaltedTan/virgil-language-server/releases/latest)** · [Quick start](#quick-start) · [First project (2 min)](docs/first-project.md) · [Docs](docs/README.md) · [Troubleshooting](docs/troubleshooting.md) · [Changelog](CHANGELOG.md)
 
 > Unofficial community project, independent of the Virgil maintainers.
 
@@ -21,7 +21,7 @@ Language Server Protocol (`virgil-lsp`) support for the [Virgil](https://github.
 
 | Editor | Setup |
 | --- | --- |
-| **VS Code 1.91+** | [Install the VSIX for your platform](clients/vscode/README.md#installing-from-a-vsix) — bundles the server, worker, and Virgil standard library. |
+| **VS Code 1.91+** | Install [**Virgil Language Server**](https://marketplace.visualstudio.com/items?itemName=virgil-language-server.virgil-lsp-vscode) from the Visual Studio Marketplace (`code --install-extension virgil-language-server.virgil-lsp-vscode`), or [install a VSIX](clients/vscode/README.md#installing-from-a-vsix) — bundles the server, worker, and Virgil standard library. |
 | **LazyVim** | Install the standalone server ([Linux x86-64](#linux-x86-64) or [macOS](#macos)), then add the [LazyVim spec](editors/nvim/README.md#lazyvim). |
 | **Neovim 0.11+** | Install the standalone server ([Linux x86-64](#linux-x86-64) or [macOS](#macos)), then add the [plain Neovim plugin](editors/nvim/README.md#plain-neovim). |
 | **Emacs / Helix** | Install the standalone server, then see [Emacs (Eglot)](editors/emacs/README.md) or [Helix](editors/helix/README.md) (best-effort). |
@@ -51,7 +51,7 @@ Open a `.v3` file and hover over a function call (or press `K` in Neovim/LazyVim
 
 Install on the machine that holds your source files (on the remote host for VS Code Remote-SSH or Remote-WSL). Supported hosts are Linux x86-64, macOS (Intel, Apple Silicon via Rosetta 2, or the [JVM preview build](docs/releasing.md#the-jvm-build-for-apple-silicon) without Rosetta 2), and best-effort WSL 2 on x86-64 ([compatibility](docs/compatibility.md#host-platforms)).
 
-**VS Code users** only need the [VSIX instructions](clients/vscode/README.md#installing-from-a-vsix). The steps below install the standalone `virgil-lsp` server for Neovim, LazyVim, Emacs, Helix, or an explicit `virgil.server.path` override.
+**VS Code users** can install directly from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=virgil-language-server.virgil-lsp-vscode) (or use the [VSIX instructions](clients/vscode/README.md#installing-from-a-vsix) for offline installs, Open VSX editors, or the Apple Silicon JVM preview). The steps below install the standalone `virgil-lsp` server for Neovim, LazyVim, Emacs, Helix, or an explicit `virgil.server.path` override.
 
 ### Linux x86-64
 
