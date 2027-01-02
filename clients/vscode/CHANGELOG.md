@@ -4,6 +4,10 @@ This changelog summarizes changes to the VS Code extension (`virgil-lsp-vscode`)
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced the long contributor README in the packaged VSIX / Visual Studio Marketplace Overview with a concise, user-focused overview (`MARKETPLACE.md`).
+
 ## [1.3.1] - 2027-01-02
 
 ### Added
