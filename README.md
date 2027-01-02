@@ -1,30 +1,38 @@
 # Virgil Language Server
 
 [![CI](https://github.com/SaltedTan/virgil-language-server/actions/workflows/ci.yml/badge.svg)](https://github.com/SaltedTan/virgil-language-server/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-Catch type errors, complete names and jump to definitions as you edit [Virgil](https://github.com/titzer/virgil) files in VS Code, Neovim or LazyVim. The server uses the Aeneas compiler's own parser and type checker, including for unsaved changes.
+Language Server Protocol (`virgil-lsp`) support for the [Virgil](https://github.com/titzer/virgil) programming language in **VS Code**, **LazyVim**, **Neovim**, **Emacs**, and **Helix**. Powered by the Aeneas compiler's own parser and type checker — including for unsaved edits — with zero telemetry ([privacy](PRIVACY.md)).
 
-**[Download the stable release](https://github.com/SaltedTan/virgil-language-server/releases/latest)** · [Compatibility](docs/compatibility.md) · [Troubleshooting](docs/troubleshooting.md) · [What's new](CHANGELOG.md)
+**[Download latest release](https://github.com/SaltedTan/virgil-language-server/releases/latest)** · [Quick start](#quick-start) · [First project (2 min)](docs/first-project.md) · [Docs](docs/README.md) · [Troubleshooting](docs/troubleshooting.md) · [Changelog](CHANGELOG.md)
 
-This is an unofficial community project, independent of the Virgil maintainers.
+> Unofficial community project, independent of the Virgil maintainers.
+
+## Features
+
+- **Any open `.v3` file (no config needed):** live syntax errors, document outline, code folding, selection expansion, missing-semicolon quick fix, and whole-document formatting (`virgil-lsp format` and format on save).
+- **Configured projects (`.virgil-lsp.json`):** live Aeneas type checking on unsaved buffers, hover signatures and doc comments, scope and `.` member completion, signature help, inlay hints (inferred local types and parameter names), and semantic highlighting.
+- **Navigation & refactoring:** go to definition, type definition, and implementations; find references; document highlights; call and type hierarchies; workspace symbol search; and safe cross-file rename.
 
 ## Quick start
 
-| Editor | Install |
-| --- | --- |
-| VS Code 1.91+ | [Install the VSIX for your platform](clients/vscode/README.md#installing-from-a-vsix). It includes the server and Virgil library. |
-| LazyVim | Install the server for [Linux x86-64](#linux-x86-64) or [macOS](#macos), then add the [LazyVim configuration](editors/nvim/README.md#lazyvim). |
-| Neovim 0.11+ | Install the server for [Linux x86-64](#linux-x86-64) or [macOS](#macos), then add the [plain Neovim configuration](editors/nvim/README.md#plain-neovim). |
+### 1. Install for your editor
 
-**New to Virgil?** [Try a two-file project](docs/first-project.md). Fix a deliberate type error, hover over the call and jump to the other file. You can do this without cloning the repository or installing a compiler.
+| Editor | Setup |
+| --- | --- |
+| **VS Code 1.91+** | [Install the VSIX for your platform](clients/vscode/README.md#installing-from-a-vsix) — bundles the server, worker, and Virgil standard library. |
+| **LazyVim** | Install the standalone server ([Linux x86-64](#linux-x86-64) or [macOS](#macos)), then add the [LazyVim spec](editors/nvim/README.md#lazyvim). |
+| **Neovim 0.11+** | Install the standalone server ([Linux x86-64](#linux-x86-64) or [macOS](#macos)), then add the [plain Neovim plugin](editors/nvim/README.md#plain-neovim). |
+| **Emacs / Helix** | Install the standalone server, then see [Emacs (Eglot)](editors/emacs/README.md) or [Helix](editors/helix/README.md) (best-effort). |
+
+New to Virgil? Follow the [2-minute two-file walkthrough](docs/first-project.md) — no compiler checkout required.
 
 ### Use your own project
 
-Open the folder containing your program. Syntax checks work as soon as you open a `.v3` file. **Hover, type checking and navigation need a `.virgil-lsp.json` that includes the file.**
+Syntax checks and formatting work as soon as you open any `.v3` file. **Type checking, hover, completion, and navigation need a `.virgil-lsp.json` file** telling the server which `.v3` files compile together as one program.
 
-If you're using a standalone server built from `main`, run `virgil-lsp init` in that folder. It creates the file below and leaves any existing file alone.
-
-**Using release 1.2.0 or just the VS Code extension?** Save this as `.virgil-lsp.json` yourself.
+Save this as `.virgil-lsp.json` in your project root (or run `virgil-lsp init` / VS Code's **Virgil: Create Project File** command when using a build from `main`):
 
 ```json
 {
@@ -35,19 +43,20 @@ If you're using a standalone server built from `main`, run `virgil-lsp init` in 
 }
 ```
 
-This treats the `.v3` files beside the project file and under `src/` as one program. [Edit `sources`](docs/configuration.md#start-with-one-program) to match your build. If you build several programs, [give each its own entry](docs/configuration.md#example).
+Edit `sources` to match what you pass to `v3c`, or add multiple entries if your repository builds more than one program — see the [configuration guide](docs/configuration.md#start-with-one-program) for libraries (`virgilDependencies`), `-lang:` flags, and native targets.
 
-Open a saved source file and hover over a call to one of your functions. In Neovim or LazyVim, put the cursor on its name and press `K`. You should see the function signature. If the signature is missing, [check which files the project selects](docs/troubleshooting.md#no-diagnostics-or-navigation-in-a-file).
+Open a `.v3` file and hover over a function call (or press `K` in Neovim/LazyVim) to verify it's working. If hover is empty, see [troubleshooting](docs/troubleshooting.md#no-diagnostics-or-navigation-in-a-file).
 
 ## Editor setup
 
-Install on the machine that holds your files. With VS Code Remote-SSH or Remote-WSL, choose the **remote** platform and install in the remote window. Windows users can run the Linux build inside WSL 2 on x86-64, on a best-effort basis. See [supported platforms](docs/compatibility.md#host-platforms).
+Install on the machine that holds your source files (on the remote host for VS Code Remote-SSH or Remote-WSL). Supported hosts are Linux x86-64, macOS (Intel, Apple Silicon via Rosetta 2, or the [JVM preview build](docs/releasing.md#the-jvm-build-for-apple-silicon) without Rosetta 2), and best-effort WSL 2 on x86-64 ([compatibility](docs/compatibility.md#host-platforms)).
 
-For VS Code, follow the [VSIX instructions](clients/vscode/README.md#installing-from-a-vsix). The commands below install the standalone server for other editors or for an explicit `virgil.server.path` override. [Emacs with Eglot](editors/emacs/README.md) and [Helix](editors/helix/README.md) have best-effort configurations.
+**VS Code users** only need the [VSIX instructions](clients/vscode/README.md#installing-from-a-vsix). The steps below install the standalone `virgil-lsp` server for Neovim, LazyVim, Emacs, Helix, or an explicit `virgil.server.path` override.
 
 ### Linux x86-64
 
-Run this in a terminal with `curl`, `tar` and `sha256sum`. The commands verify the archive against the release's `SHA256SUMS` before extracting it.
+<details>
+<summary>Show Linux x86-64 install commands (<code>curl</code>, <code>tar</code>, and SHA-256 verification)</summary>
 
 <!-- clean-install: server -->
 ```sh
@@ -66,13 +75,14 @@ export PATH="$HOME/.local/bin:$PATH" &&
 virgil-lsp --version
 ```
 
-After the version prints, [finish editor setup](#after-installing-the-server).
+</details>
 
 ### macOS
 
-For an Intel Mac or Apple Silicon with Rosetta 2, run the block as written. **On Apple Silicon without Rosetta 2**, change the second line to `target=jvm-arm64-darwin`. That [preview build](docs/releasing.md#the-jvm-build-for-apple-silicon) includes Java.
+For an Intel Mac or Apple Silicon with Rosetta 2, run the commands below as written. **On Apple Silicon without Rosetta 2**, set `target=jvm-arm64-darwin` (bundles Java). Because the macOS executables are unsigned, the commands remove the [quarantine attribute](docs/troubleshooting.md#macos-quarantine-on-an-archive-install) after verifying `SHA256SUMS`.
 
-The commands verify the download, then remove [macOS quarantine](docs/troubleshooting.md#macos-quarantine-on-an-archive-install) from the extracted directory. The executables are unsigned.
+<details>
+<summary>Show macOS install commands (<code>curl</code>, <code>tar</code>, SHA-256 check, and quarantine removal)</summary>
 
 ```sh
 server_version=1.2.0
@@ -92,23 +102,26 @@ export PATH="$HOME/.local/bin:$PATH" &&
 virgil-lsp --version
 ```
 
+</details>
+
 ### After installing the server
 
-Check that `virgil-lsp --version` printed the release version. Keep the worker and `virgil/` beside the server. Add the `export PATH` line to your shell's startup file for future terminals.
+1. Confirm `virgil-lsp --version` prints the release version, and add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. Keep `virgil-lsp-worker` and `virgil/` in the same directory as `virgil-lsp`.
+2. Finish editor setup for [LazyVim](editors/nvim/README.md#lazyvim), [plain Neovim](editors/nvim/README.md#plain-neovim), [Emacs](editors/emacs/README.md), or [Helix](editors/helix/README.md). If your editor can't find `virgil-lsp`, [check its `PATH`](docs/troubleshooting.md#neovim-doesnt-find-virgil-lsp).
 
-Choose [LazyVim](editors/nvim/README.md#lazyvim) or [plain Neovim](editors/nvim/README.md#plain-neovim), then start the editor from this terminal. If it can't find the server, [check the editor's PATH](docs/troubleshooting.md#neovim-doesnt-find-virgil-lsp).
+## Documentation
 
-## Features
-
-- **In any open `.v3` file**, get syntax diagnostics, an outline, folding, selection expansion, keyword completion, the [missing-semicolon fix](docs/architecture.md#code-actions) and [formatting](docs/architecture.md#the-formatting-request).
-- **In a configured project**, get type errors, [hover](docs/architecture.md#hover), [completion](docs/architecture.md#completion) for names and members, signature help, inlay hints and semantic highlighting.
-- **Across the project**, jump to definitions, types and implementations, find references, browse call and type hierarchies, search symbols and [rename](docs/architecture.md#rename).
-
-See the [configuration guide](docs/configuration.md) for libraries, compiler flags and targets, and [known limitations](docs/known-limitations.md) for what the server can handle. The server and editor integrations [collect no telemetry](PRIVACY.md).
+| Using Virgil LSP | Internals & Contributing |
+| --- | --- |
+| [First project walkthrough](docs/first-project.md) | [Full documentation index](docs/README.md) |
+| [Configuration (`.virgil-lsp.json`)](docs/configuration.md) | [Development & testing guide](docs/development.md) |
+| [VS Code extension](clients/vscode/README.md) · [Neovim & LazyVim](editors/nvim/README.md) | [Architecture](docs/architecture.md) · [ADRs](docs/decisions/README.md) |
+| [Troubleshooting](docs/troubleshooting.md) · [Compatibility](docs/compatibility.md) | [Benchmarks](docs/benchmarks.md) · [Roadmap](ROADMAP.md) |
+| [Known limitations](docs/known-limitations.md) · [Privacy](PRIVACY.md) | [Releasing](docs/releasing.md) · [Contributing](CONTRIBUTING.md) |
 
 ## Building
 
-To build from source on Linux x86-64 or Apple Silicon with Rosetta 2, install the [development prerequisites](docs/development.md#prerequisites). The submodule supplies the compiler.
+Requires Linux x86-64 or Apple Silicon macOS with Rosetta 2 ([prerequisites](docs/development.md#prerequisites)). The pinned `vendor/virgil` submodule supplies the compiler.
 
 ```sh
 git clone --recurse-submodules https://github.com/SaltedTan/virgil-language-server.git
@@ -117,14 +130,12 @@ make
 build/virgil-lsp --version
 ```
 
-Keep `virgil-lsp-worker` next to `virgil-lsp` when moving the executables. For projects that use Virgil libraries, see [how the server finds the Virgil root](docs/configuration.md#the-virgil-root).
-
-Run `make test` for the server tests. The [development guide](docs/development.md#running) covers the command line, including `virgil-lsp format --check`. See the [architecture guide](docs/architecture.md) for how the server implements the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) in Virgil, and the [roadmap](ROADMAP.md) for project scope.
+Keep `virgil-lsp-worker` next to `virgil-lsp` when moving the executables. Run `make test` for the server test suite, or see the [development guide](docs/development.md#running) for CLI usage including `virgil-lsp format --check`.
 
 ## Contributing
 
-Bug reports, documentation, tests, and code are all welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues as described in [SECURITY.md](SECURITY.md).
+Bug reports, documentation, tests, and code are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues via [SECURITY.md](SECURITY.md).
 
 ## License
 
-The project's code is licensed under the [Apache License, Version 2.0](LICENSE). Third-party material retains its upstream licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Licensed under the [Apache License, Version 2.0](LICENSE). Third-party material retains its upstream licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

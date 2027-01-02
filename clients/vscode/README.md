@@ -1,26 +1,29 @@
 # Virgil for VS Code
 
-Install the extension from a [GitHub release](https://github.com/SaltedTan/virgil-language-server/releases/latest). It comes as a VSIX file and is unavailable in the Visual Studio Marketplace and Open VSX. You need [VS Code 1.91 or later](../../docs/compatibility.md#editors).
+Virgil language support powered by the Aeneas compiler's parser and type checker — diagnostics, hover, completion, signature help, inlay hints, semantic highlighting, formatting, navigation, and cross-file rename.
+
+Install the extension from a [GitHub release](https://github.com/SaltedTan/virgil-language-server/releases/latest) (it comes as a VSIX file and is not yet on the Visual Studio Marketplace or Open VSX). Requires [VS Code 1.91 or later](../../docs/compatibility.md#editors).
 
 ## Installing from a VSIX
 
-Choose the file ending that matches **the machine where the server will run**. For [Remote-SSH or Remote-WSL](#remote-ssh-and-remote-wsl), use the remote host. Each package below includes the server, worker and Virgil library.
+Download the VSIX matching **the machine where your files live** (for [Remote-SSH or Remote-WSL](#remote-ssh-and-remote-wsl), pick the remote host). Each platform VSIX bundles `virgil-lsp`, `virgil-lsp-worker`, and the Virgil standard library.
 
 | Workspace host | VSIX file ending |
 | --- | --- |
-| Linux x86-64, including WSL 2 on x86-64 | `-linux-x64.vsix` |
-| Apple Silicon Mac with Rosetta 2 | `-darwin-arm64.vsix` |
-| Apple Silicon Mac without Rosetta 2 | `-darwin-arm64-jvm.vsix` ([preview with bundled Java](../../docs/releasing.md#the-jvm-build-for-apple-silicon)) |
+| Linux x86-64 (including WSL 2 on x86-64) | `-linux-x64.vsix` |
+| Apple Silicon Mac (with Rosetta 2) | `-darwin-arm64.vsix` |
+| Apple Silicon Mac (without Rosetta 2) | `-darwin-arm64-jvm.vsix` ([preview with bundled Java](../../docs/releasing.md#the-jvm-build-for-apple-silicon)) |
 | Intel Mac | `-darwin-x64.vsix` |
 
-1. Download the matching `virgil-lsp-vscode-…` file and `SHA256SUMS` from the [release assets](https://github.com/SaltedTan/virgil-language-server/releases/latest). [Verify the download](../../docs/releasing.md#verifying-a-download). The [macOS executables](../../docs/releasing.md#macos) are unsigned and unnotarized.
-2. Open the Command Palette, run **Extensions: Install from VSIX...** and select the verified file.
-3. Open a trusted folder, then open a `.v3` file. If the folder has no `.virgil-lsp.json`, run **Virgil: Create Project File** from the Command Palette (or accept the one-time prompt when opening a `.v3` file) to create a starter [`.virgil-lsp.json`](../../README.md#use-your-own-project). Leave `virgil.server.path` empty to use the bundled server.
-4. Hover over a function call to see its signature. You can [try the two-file example](../../docs/first-project.md) or [check the output channel](../../docs/troubleshooting.md#vs-code-reading-the-output-channel) if the server doesn't start.
+1. Download the matching `virgil-lsp-vscode-…` file and `SHA256SUMS` from the [latest release](https://github.com/SaltedTan/virgil-language-server/releases/latest) ([verify checksum](../../docs/releasing.md#verifying-a-download)). The [macOS executables](../../docs/releasing.md#macos) are unsigned and unnotarized.
+2. In VS Code, open the Command Palette and run **Extensions: Install from VSIX...**, then select the downloaded file.
+3. Open a trusted folder and open a `.v3` file. If the folder has no `.virgil-lsp.json`, run **Virgil: Create Project File** from the Command Palette (or accept the one-time prompt) to create a starter [`.virgil-lsp.json`](../../README.md#use-your-own-project). Leave `virgil.server.path` empty to use the bundled server.
+4. Hover over a function call to check it's working — or try the [2-minute example](../../docs/first-project.md). If startup fails, [check the output channel](../../docs/troubleshooting.md#vs-code-reading-the-output-channel).
 
 ### Linux terminal install
 
-You can also download, verify and install the Linux x64 release in one step with `curl`, `sha256sum` and the `code` command on your `PATH`. If installing a different release, check both versions in its release notes.
+<details>
+<summary>Download, verify, and install the Linux x64 VSIX with <code>curl</code>, <code>sha256sum</code>, and <code>code</code></summary>
 
 <!-- clean-install: vsix-download -->
 ```sh
@@ -35,6 +38,8 @@ curl --fail --location "$download_url/SHA256SUMS" -o SHA256SUMS &&
 awk -v file="$vsix" '$2 == file' SHA256SUMS | sha256sum --check --strict &&
 code --install-extension "$vsix"
 ```
+
+</details>
 
 ### Remote-SSH and Remote-WSL
 
@@ -65,9 +70,8 @@ The extension uses `vscode-languageclient/node` to communicate with the server.
 
 - Contributes the `virgil` language for `.v3` files, with comment and bracket configuration and a small TextMate grammar.
 - Starts `virgil-lsp --stdio` when a `virgil` document opens or the workspace contains a `.virgil-lsp.json` project file.
-- Sends the server `virgil` documents (saved files and untitled buffers) and `.virgil-lsp.json` buffers, so that configuration diagnostics follow unsaved edits to project files.
-- Provides syntax-based [folding ranges](../../docs/architecture.md#folding-ranges) for blocks and comments with a `0.1.0-alpha.5` or later server.
-- Provides [selection ranges](../../docs/architecture.md#selection-ranges) through tokens, bracket groups, declarations, and the document for **Expand Selection** and **Shrink Selection** with a `0.1.0-alpha.5` or later server.
+- Sends the server `virgil` documents (saved files and untitled buffers) and `.virgil-lsp.json` buffers, so configuration diagnostics follow unsaved edits.
+- Provides folding ranges, selection expansion/shrinking, missing-semicolon quick fixes, whole-document formatting, and full semantic navigation and refactoring when a `.virgil-lsp.json` project file is present.
 - Sends the [Virgil root](#settings) that project files' `virgilDependencies` are relative to.
 - Watches `.virgil-lsp.json` files and `.v3` files, so that the server notices changes made outside the editor, such as a checkout ([changes on disk](../../docs/configuration.md#changes-on-disk)), and passes on workspace folders added to or removed from a multi-root workspace.
 - Reports startup problems, the server's stderr at the level that the server gave each line, and the optional message trace in the "Virgil Language Server" output channel.
