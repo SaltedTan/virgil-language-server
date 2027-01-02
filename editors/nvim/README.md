@@ -101,9 +101,12 @@ With a `0.1.0-alpha.5` or later server, `textDocument/selectionRange` returns [s
 
 The server supplies inferred local types and direct-call parameter names ([rules](../../docs/architecture.md#inlay-hints)). Plain Neovim enables their display with `vim.lsp.inlay_hint.enable(true)`; LazyVim enables them by default. To disable a kind independently, add `inlayHints = { types = false, parameterNames = true }` to the server's `init_options`, alongside `virgilRoot`. Both default to true. Restart the language server after changing these initialization options. The editor's own hint switch still controls display. The headless and LazyVim tests read exact labels and UTF-16 positions through `vim.lsp.inlay_hint.get()`.
 
-The LazyVim configuration hides Virgil hints during Insert mode and restores them on return to Normal mode, including after `<Esc>` or `<C-c>`. With hints enabled, Neovim requests them when it sends a change to the server. A hint request can [bypass the analysis debounce](../../docs/architecture.md#semantic-diagnostics), so requests while typing can start analyses that the next edit makes stale. Hints that were already off when Insert mode began, for example after LazyVim's `<leader>uh` toggle, stay off. In Normal mode, an edit such as `u` or `dd` still triggers a hint request with the change notification. To keep hints visible in Insert mode, delete from your copy of `virgil.lua` the lines from the comment that begins "Neovim asks for inlay hints" through the `ModeChanged` autocommand.
+The LazyVim configuration hides Virgil hints during Insert mode and restores them on return to Normal mode, including after `<Esc>` or `<C-c>`. That avoids visual flicker while typing and (on `1.2.0` and earlier servers) prevents per-change hint requests from bypassing the analysis debounce. Hints that were already off when Insert mode began, for example after LazyVim's `<leader>uh` toggle, stay off. In Normal mode, an edit such as `u` or `dd` still updates hints immediately. To keep hints visible in Insert mode, delete from your copy of `virgil.lua` the lines from the comment that begins "Neovim asks for inlay hints" through the `ModeChanged` autocommand.
 
-The plain Neovim configuration doesn't turn hints on. If you turn them on, add the same autocommands after `vim.lsp.inlay_hint.enable(true)`:
+The plain Neovim configuration doesn't turn hints on. If you enable `vim.lsp.inlay_hint.enable(true)` and also want to hide hints during Insert mode, expand the snippet below:
+
+<details>
+<summary>Optional: hide inlay hints during Insert mode in plain Neovim</summary>
 
 ```lua
 local paused_hints = {}
@@ -154,6 +157,8 @@ vim.api.nvim_create_autocmd("ModeChanged", {
   end,
 })
 ```
+
+</details>
 
 With hints on for every buffer, a buffer whose hints the autocommands turned off and on again still follows a later `vim.lsp.inlay_hint.enable(false)`.
 
