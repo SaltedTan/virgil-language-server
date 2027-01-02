@@ -167,7 +167,7 @@ The [v1.0 readiness ledger](v1-readiness.md) is the v1.0 release gate. It lists 
 2. On a branch, prepare the release in one pull request:
    - Set `VERSION` to the version.
    - In `CHANGELOG.md`, move the entries under `## [Unreleased]` into a new section, `## [0.1.0-alpha.1] - YYYY-MM-DD`, and leave an empty `## [Unreleased]` above it. The new section becomes the release notes.
-   - Set the VS Code extension's version above the previous release's so the [rehearsal](#in-the-release-workflow) can upgrade the VSIX. To bump it, run `npm version --no-git-tag-version <x.y.z>` in `clients/vscode`. This updates both `package.json` and `package-lock.json` ([versions](../clients/vscode/README.md#versions)).
+   - Set the VS Code extension's version above the previous release's so the [rehearsal](#in-the-release-workflow) can upgrade the VSIX. To bump it, run `npm version --no-git-tag-version <x.y.z>` in `clients/vscode`. This updates both `package.json` and `package-lock.json` ([versions](../clients/vscode/README.md#versions)), and move any entries under `## [Unreleased]` in [clients/vscode/CHANGELOG.md](../clients/vscode/CHANGELOG.md) into the new version's section.
    - Update the install examples in [README.md](../README.md#editor-setup), including its unmarked macOS block, [clients/vscode/README.md](../clients/vscode/README.md#installing-from-a-vsix), and [editors/nvim/README.md](../editors/nvim/README.md), and this page's [Installing](#installing) and [Verifying a download](#verifying-a-download) examples. Keep the procedures in sync: server versions, both explicit root paths, and both `config_url` tags must use `VERSION`; extension versions must use the extension's version. `make test` checks these values.
    - In [docs/compatibility.md](compatibility.md), add a row for the version to the Virgil revision table, and update the extension compatibility table if needed.
    - Review compatibility as the [support policy](compatibility.md#support-policy) says. The new row's revision must agree with `virgil-lsp --version`, the `vendor/virgil` gitlink, `THIRD_PARTY_NOTICES.md`, and the reviewed corpus's `virgil_source_revision` in `test/benchmarks/corpus.json`; the dry run's manifests (`virgilRevision` and `library.revision`), bundled `virgil/REVISION`, and release notes must give the same revision. `CHANGELOG.md` must announce a new pin, a changed language option, a higher editor minimum, which may come in a minor release, and any change to the public command line, initialization options, client settings, or advertised capabilities. If the pin moved since the last release, check that its pull request ran `make clean test`, the corpus regeneration, and the short benchmark ([updating the pin](../CONTRIBUTING.md#updating-the-pinned-virgil-revision)).
@@ -195,6 +195,48 @@ Build and checksum failures leave at most a pushed tag behind. A publication fai
 - A job failed for a reason outside the repository, such as a runner or network failure: use **Re-run failed jobs** on the run. The re-run uses the same commit.
 - **Publish release** failed while uploading: `gh release create` uploads assets to a draft release and publishes it only after every upload succeeds. Delete the leftover draft under **Releases**, then re-run the failed job.
 - **Publish release** reports that the tag already has a release: the workflow never replaces one. Once a release is published, people may have downloaded it, so publish a fix as a new version rather than replacing it. If a release must be withdrawn, delete it on GitHub and say why in the next release's notes.
+
+## Publishing to the VS Code Marketplace
+
+[`.github/workflows/publish-marketplace.yml`](../.github/workflows/publish-marketplace.yml) publishes the four Marketplace-compatible VSIX files (`linux-x64`, `darwin-arm64`, `darwin-x64`, and `universal`) from an already-published, attested GitHub release to the Visual Studio Marketplace using OIDC trusted publishing (`vsce publish --oidc` from the pinned `@vscode/vsce` 4.1.1). It never builds or repackages VSIXs, never runs on pull requests or branch pushes, and never uses a permanent PAT. The `darwin-arm64-jvm` VSIX has no separate Marketplace target platform and stays on GitHub Releases only.
+
+### One-time maintainer setup
+
+Complete these steps outside the repository before the first live publish:
+
+1. **Create the publisher:** Sign in at `https://marketplace.visualstudio.com/manage`, create publisher `virgil-language-server` (keeping an explicit unofficial description with no implied affiliation with the Virgil compiler authors), and configure account recovery access on the owning Microsoft account. Reserve the same namespace on Open VSX when setting up [#352](https://github.com/SaltedTan/virgil-language-server/issues/352).
+2. **Create the protected GitHub environment:** In repository **Settings → Environments**, create `vscode-marketplace`, require maintainer approval before deployment, and restrict deployments to the `main` branch. Store no Marketplace PAT secrets in the repository or environment.
+3. **Register the Trusted Publishing policy:** Under publisher `virgil-language-server`'s **Trusted Publishing** settings on `marketplace.visualstudio.com/manage`, add a policy for:
+   - **Repository Owner:** `SaltedTan`
+   - **Repository:** `virgil-language-server`
+   - **Workflow:** `publish-marketplace.yml`
+   - **Environment:** `vscode-marketplace`
+
+A Marketplace verified-publisher badge is optional future work once the publisher meets Microsoft's domain-verification and six-month history prerequisites.
+
+### Running a publish or dry run
+
+After `release.yml` publishes a GitHub release (for example, `v1.3.1`), verify the release assets and publish plan first with a dry run:
+
+```sh
+gh workflow run publish-marketplace.yml --ref main -f tag=v1.3.1 -f dry_run=true
+```
+
+Dry runs execute in a separate job without the `vscode-marketplace` environment or `id-token: write`, so they never mint OIDC credentials or contact Marketplace publish endpoints. Both dry-run and live jobs download `SHA256SUMS` and the four Marketplace VSIXs from the published GitHub release, verify every file's `release.yml` attestation with `gh attestation verify`, and run [`scripts/publish-marketplace.py`](../scripts/publish-marketplace.py) to check `SHA256SUMS`, manifest fields, bundled server markers (refusing `backend: "jvm"`), and bundled documentation (`readme.md`, `changelog.md`, `LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`).
+
+To publish for real:
+
+```sh
+gh workflow run publish-marketplace.yml --ref main -f tag=v1.3.1
+```
+
+Approve the `vscode-marketplace` environment deployment in GitHub Actions. The script refuses to run if `VSCE_PAT` is set in the environment, publishes each missing target via `vsce publish --oidc --packagePath <vsix>` (adding `--pre-release` when the VSIX carries `Microsoft.VisualStudio.Code.PreRelease`), and polls `vsce show --json` to confirm all four target listings (`linux-x64`, `darwin-arm64`, `darwin-x64`, and universal) appear at the expected version and pre-release state. Because Marketplace may sign or transform served VSIX archives, post-publish verification checks published version, target platform, and pre-release metadata rather than comparing served bytes against uploaded bytes.
+
+### Recovering from a partial publication
+
+If Marketplace rejects or drops one target partway through a run, the script exits non-zero and prints which targets were already present, which were published in that run, and which were not yet attempted. Fix any transient external failure and re-run `publish-marketplace.yml` for the same tag: `scripts/publish-marketplace.py` queries the Marketplace listing first, skips every target already published with matching version and pre-release metadata, and publishes only the missing targets without overwriting or repackaging.
+
+If a target already exists on Marketplace with conflicting metadata (such as a mismatched pre-release flag), the script refuses without overwriting. Never replace a published version's contents; bump the extension version and publish a new release instead.
 
 ## Dry runs
 

@@ -1,0 +1,143 @@
+# Copyright 2027 The Virgil Language Server Authors.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Publish to VS Code Marketplace
+
+# Publishes the four Marketplace-compatible VSIX files (linux-x64, darwin-arm64,
+# darwin-x64, and universal) from an already-published, attested GitHub release
+# to the Visual Studio Marketplace using OIDC trusted publishing (`vsce publish
+# --oidc`). The darwin-arm64-jvm VSIX stays on GitHub Releases only.
+#
+# Never runs on pull requests or branch pushes. Dry runs (`dry_run=true`) run in
+# a separate job without the `vscode-marketplace` environment or `id-token: write`
+# permission, so they never mint OIDC credentials or contact publish endpoints.
+# See docs/releasing.md#publishing-to-the-vs-code-marketplace.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag (for example, v1.3.1)
+        required: true
+        type: string
+      dry_run:
+        description: Verify release assets, attestations, and publish plan without publishing
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-marketplace-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    name: Dry-run Marketplace publish
+    if: ${{ inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install pinned vsce from lockfile
+        working-directory: clients/vscode
+        run: npm ci
+      - name: Download and verify attested release VSIX files
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
+          is_draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" != "false" ]; then
+            echo "::error::Release $TAG is a draft; publish the GitHub release first."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/assets"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/assets" \
+            --pattern 'SHA256SUMS' \
+            --pattern 'virgil-lsp-vscode-*.vsix'
+          rm -f "$RUNNER_TEMP/assets/"*-darwin-arm64-jvm.vsix
+          count=$(find "$RUNNER_TEMP/assets" -maxdepth 1 -type f | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "::error::Expected SHA256SUMS plus 4 Marketplace VSIX files, found $count"
+            ls -la "$RUNNER_TEMP/assets"
+            exit 1
+          fi
+          for f in "$RUNNER_TEMP/assets"/*; do
+            gh attestation verify "$f" \
+              --repo "$GH_REPO" \
+              --signer-workflow "github.com/$GH_REPO/.github/workflows/release.yml"
+          done
+      - name: Verify VSIX packages and print publish plan (dry run)
+        run: python3 scripts/publish-marketplace.py --assets "$RUNNER_TEMP/assets" --dry-run
+
+  publish:
+    name: Publish to Visual Studio Marketplace
+    if: ${{ !inputs.dry_run }}
+    environment:
+      name: vscode-marketplace
+      url: https://marketplace.visualstudio.com/items?itemName=virgil-language-server.virgil-lsp-vscode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Required for GitHub Actions OIDC token exchange with
+      # marketplace.visualstudio.com via `vsce publish --oidc`.
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install pinned vsce from lockfile
+        working-directory: clients/vscode
+        run: npm ci
+      - name: Download and verify attested release VSIX files
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
+          is_draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" != "false" ]; then
+            echo "::error::Release $TAG is a draft; publish the GitHub release first."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/assets"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/assets" \
+            --pattern 'SHA256SUMS' \
+            --pattern 'virgil-lsp-vscode-*.vsix'
+          rm -f "$RUNNER_TEMP/assets/"*-darwin-arm64-jvm.vsix
+          count=$(find "$RUNNER_TEMP/assets" -maxdepth 1 -type f | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "::error::Expected SHA256SUMS plus 4 Marketplace VSIX files, found $count"
+            ls -la "$RUNNER_TEMP/assets"
+            exit 1
+          fi
+          for f in "$RUNNER_TEMP/assets"/*; do
+            gh attestation verify "$f" \
+              --repo "$GH_REPO" \
+              --signer-workflow "github.com/$GH_REPO/.github/workflows/release.yml"
+          done
+      - name: Publish verified VSIX files via OIDC and check target listings
+        run: python3 scripts/publish-marketplace.py --assets "$RUNNER_TEMP/assets"

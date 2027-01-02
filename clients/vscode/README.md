@@ -1,6 +1,6 @@
 # Virgil for VS Code
 
-Virgil language support powered by the Aeneas compiler's parser and type checker — diagnostics, hover, completion, signature help, inlay hints, semantic highlighting, formatting, navigation, and cross-file rename.
+Virgil language support powered by the Aeneas compiler's parser and type checker — diagnostics, hover, completion, signature help, inlay hints, semantic highlighting, formatting, navigation, and cross-file rename. This is an unofficial community project and is not affiliated with the Virgil authors.
 
 Install the extension from a [GitHub release](https://github.com/SaltedTan/virgil-language-server/releases/latest) (it comes as a VSIX file and is not yet on the Visual Studio Marketplace or Open VSX). Requires [VS Code 1.91 or later](../../docs/compatibility.md#editors).
 
@@ -213,7 +213,7 @@ CI type-checks and tests the client, and runs the Extension Host suite from sour
 
 ### Packaging
 
-`npm run package` compiles the extension and runs the pinned [`@vscode/vsce`](https://github.com/microsoft/vscode-vsce), which writes `virgil-lsp-vscode-<version>.vsix` in this directory. The VSIX contains `out/extension.js`, `package.json`, the grammar, the language configuration, this README, the repository's `LICENSE` (through the symbolic link `LICENSE` here), and the runtime dependencies from `node_modules`, each with its own license file ([third-party notices](../../THIRD_PARTY_NOTICES.md#vs-code-client-npm)). vsce leaves out the development dependencies, and `.vscodeignore` leaves out the TypeScript sources, tests, source maps, type declarations, and the Extension Host test's VS Code download. To see what a VSIX contains, run `unzip -l virgil-lsp-vscode-0.1.7.vsix`; `npx vsce ls` lists what the next package would contain.
+`npm run package` compiles the extension and runs the pinned [`@vscode/vsce`](https://github.com/microsoft/vscode-vsce), which writes `virgil-lsp-vscode-<version>.vsix` in this directory. The VSIX contains `out/extension.js`, `package.json`, the grammar, the language configuration, this README, `CHANGELOG.md`, the repository's `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `PRIVACY.md` (through symbolic links here), and the runtime dependencies from `node_modules`, each with its own license file ([third-party notices](../../THIRD_PARTY_NOTICES.md#vs-code-client-npm)). vsce leaves out the development dependencies, and `.vscodeignore` leaves out the TypeScript sources, tests, source maps, type declarations, and the Extension Host test's VS Code download. To see what a VSIX contains, run `unzip -l virgil-lsp-vscode-0.1.7.vsix`; `npx vsce ls` lists what the next package would contain.
 
 To package a platform VSIX from a tested archive, run from the repository root after `npm ci` in `clients/vscode`:
 
