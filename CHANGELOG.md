@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Added [`.github/workflows/publish-openvsx.yml`](.github/workflows/publish-openvsx.yml) and [`scripts/publish-openvsx.py`](scripts/publish-openvsx.py) (using pinned `ovsx` `1.5.1`) to publish the four tested VSIX targets (`linux-x64`, `darwin-arm64`, `darwin-x64`, and `universal`) from attested GitHub releases to the Open VSX Registry via OIDC trusted publishing ([#352](https://github.com/SaltedTan/virgil-language-server/issues/352)).
+
 ### Changed
 
 - VS Code VSIX packages now use a concise, user-focused Marketplace overview (`clients/vscode/MARKETPLACE.md`) as `readme.md` instead of the full contributor `clients/vscode/README.md`.

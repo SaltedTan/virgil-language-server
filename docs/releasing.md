@@ -238,6 +238,40 @@ If Marketplace rejects or drops one target partway through a run, the script exi
 
 If a target already exists on Marketplace with conflicting metadata (such as a mismatched pre-release flag), the script refuses without overwriting. Never replace a published version's contents; bump the extension version and publish a new release instead.
 
+## Publishing to Open VSX
+
+[`.github/workflows/publish-openvsx.yml`](../.github/workflows/publish-openvsx.yml) publishes the same four tested VSIX files (`linux-x64`, `darwin-arm64`, `darwin-x64`, and `universal`) from an already-published, attested GitHub release to the Open VSX Registry using OIDC trusted publishing (`ovsx publish --trusted-publishing` from the pinned `ovsx` 1.5.1 in `clients/vscode/package-lock.json`). Like the Marketplace workflow, it never repackages VSIXs, never runs on pull requests or branch pushes, refuses `OVSX_PAT` in the environment (which would override OIDC), and leaves `darwin-arm64-jvm` on GitHub Releases only.
+
+### One-time maintainer setup and bootstrap
+
+Open VSX requires an existing extension and verified namespace ownership before a Trusted Publisher can be registered:
+
+1. **Create account and sign Publisher Agreement:** Sign in at `https://open-vsx.org` with an Eclipse Foundation account linked to GitHub (confirm recovery access), and sign the Eclipse Publisher Agreement under **User Settings**.
+2. **Create namespace and claim ownership:** Generate a short-lived Access Token on `https://open-vsx.org/user-settings/tokens`, run `(cd clients/vscode && npx ovsx create-namespace virgil-language-server -p "<token>")`, and claim verified namespace ownership for `virgil-language-server` (retaining the explicit unofficial identity).
+3. **Bootstrap the initial version once:** Download the verified `SHA256SUMS` and four standard VSIXs of the initial release from GitHub Releases, verify their `release.yml` attestations and checksums, and publish those four VSIX files once locally with the short-lived bootstrap token (`npx ovsx publish -p "<token>" <vsix>` for `linux-x64`, `darwin-arm64`, `darwin-x64`, and `universal`).
+4. **Create the protected GitHub environment:** In repository **Settings → Environments**, create `open-vsx`, enable **Required reviewers** (maintainer), restrict deployments to `main`, and store **no** `OVSX_PAT` secrets.
+5. **Register the Trusted Publisher and revoke the bootstrap token:** On `open-vsx.org`, once namespace ownership is active and the initial version exists, register a GitHub Actions Trusted Publisher for namespace `virgil-language-server`, extension `virgil-lsp-vscode`, repository `SaltedTan/virgil-language-server`, workflow `publish-openvsx.yml`, and environment `open-vsx`. Then revoke and delete the temporary bootstrap token.
+
+### Running an Open VSX publish or dry run
+
+After `release.yml` publishes a GitHub release (for example, `v1.3.2`), verify assets and plan first with a dry run (which runs without the `open-vsx` environment or `id-token: write`):
+
+```sh
+gh workflow run publish-openvsx.yml --ref main -f tag=v1.3.2 -f dry_run=true
+```
+
+To publish via OIDC trusted publishing:
+
+```sh
+gh workflow run publish-openvsx.yml --ref main -f tag=v1.3.2
+```
+
+Approve the `open-vsx` environment deployment in GitHub Actions. [`scripts/publish-openvsx.py`](../scripts/publish-openvsx.py) checks `SHA256SUMS`, VSIX manifests, bundled server markers, and bundled docs, queries `https://open-vsx.org/api/virgil-language-server/virgil-lsp-vscode/<target>/<version>` for each target, skips targets already published with matching `preRelease` metadata, refuses conflicts without overwriting, publishes only missing targets via `ovsx publish --trusted-publishing <vsix>` (leaving target and pre-release detection to the VSIX manifest), and verifies all four target listings afterward.
+
+### Recovering from a partial Open VSX publication
+
+If Open VSX fails partway through publishing the four targets, fix any transient external error and re-run `publish-openvsx.yml` for the same tag. The script skips already-published matching targets and publishes only the missing ones without overwriting. If a target already exists with conflicting metadata, bump the extension version and cut a new release instead.
+
 ## Dry runs
 
 To try the whole release path without publishing, run the workflow by hand on a branch:

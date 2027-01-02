@@ -10,7 +10,7 @@ The server has no network code. It communicates with the editor only through its
 
 The VS Code extension starts the server with the standard input and output transport and makes no network connections of its own. It doesn't collect or send telemetry, and the server sends the editor no telemetry events.
 
-The editors, and other extensions and plugins, are separate software with their own telemetry and network use, which their own settings and policies govern. That includes VS Code's telemetry, VS Code Marketplace update checks when the extension is installed from a marketplace, Microsoft's Remote-SSH and WSL extensions, and plugin managers such as LazyVim's lazy.nvim. The installation commands in this repository's READMEs download releases from GitHub when you run them. The repository's tests download VS Code and other test tools, but they aren't part of a release archive or VSIX.
+The editors, and other extensions and plugins, are separate software with their own telemetry and network use, which their own settings and policies govern. That includes VS Code's telemetry, VS Code Marketplace and Open VSX update checks when the extension is installed from a registry, Microsoft's Remote-SSH and WSL extensions, and plugin managers such as LazyVim's lazy.nvim. The installation commands in this repository's READMEs download releases from GitHub when you run them. The repository's tests download VS Code and other test tools, but they aren't part of a release archive or VSIX.
 
 ## What the server reads
 
