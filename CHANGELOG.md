@@ -6,9 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.1] - 2027-01-02
+
 ### Added
 
 - VS Code VSIX packages now include `clients/vscode/CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`, and Marketplace manifest metadata (`homepage`, `bugs`, `qna`, `keywords`), and [`.github/workflows/publish-marketplace.yml`](.github/workflows/publish-marketplace.yml) / [`scripts/publish-marketplace.py`](scripts/publish-marketplace.py) support OIDC trusted publishing of the four tested Marketplace VSIX targets (`linux-x64`, `darwin-arm64`, `darwin-x64`, and `universal`) from attested GitHub releases ([#192](https://github.com/SaltedTan/virgil-language-server/issues/192)).
+
+### Changed
+
+- `1.3.1` keeps the pinned Virgil revision `270a8c0d` and the `1.3.0` server behavior; it packages the VS Code extension `1.3.1` with the bundled changelog, third-party notices, privacy statement, and Marketplace metadata above.
+- The VS Code extension's version is now 1.3.1. Its platform VSIX files bundle the `1.3.1` server. With an external server, it works with the same servers as 1.3.0, and with `1.3.1` ([compatibility](docs/compatibility.md#editors), [versions](clients/vscode/README.md#versions)).
 
 ## [1.3.0] - 2027-01-02
 
