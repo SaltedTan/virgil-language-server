@@ -4,9 +4,15 @@ This changelog summarizes changes to the VS Code extension (`virgil-lsp-vscode`)
 
 ## [Unreleased]
 
+## [1.3.1] - 2027-01-02
+
 ### Added
 
 - Bundled this changelog, [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and [PRIVACY.md](../../PRIVACY.md) in the packaged VSIX, and added Marketplace manifest metadata (`homepage`, `bugs`, `qna`, `keywords`).
+
+### Changed
+
+- Platform VSIX packages bundle `virgil-lsp` `1.3.1`.
 
 ## [1.3.0] - 2027-01-02
 

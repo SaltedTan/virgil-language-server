@@ -60,7 +60,7 @@ Install on the machine that holds your source files (on the remote host for VS C
 
 <!-- clean-install: server -->
 ```sh
-server_version=1.3.0
+server_version=1.3.1
 download_url=https://github.com/SaltedTan/virgil-language-server/releases/download/v$server_version
 archive=virgil-lsp-$server_version-x86-64-linux.tar.gz
 mkdir -p "$HOME/Downloads/virgil-lsp" &&
@@ -85,7 +85,7 @@ For an Intel Mac or Apple Silicon with Rosetta 2, run the commands below as writ
 <summary>Show macOS install commands (<code>curl</code>, <code>tar</code>, SHA-256 check, and quarantine removal)</summary>
 
 ```sh
-server_version=1.3.0
+server_version=1.3.1
 target=x86-64-darwin
 download_url=https://github.com/SaltedTan/virgil-language-server/releases/download/v$server_version
 archive=virgil-lsp-$server_version-$target.tar.gz
