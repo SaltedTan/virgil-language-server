@@ -116,7 +116,7 @@ class LspSemanticTokens(send: Array<byte> -> void, pending: JsonRpcPendingReques
 	// Only an enabled server handles requests; otherwise the dispatcher
 	// refuses them as an unknown method.
 	def register(dispatcher: JsonRpcDispatcher, requests: LspSnapshotRequests) {
-		if (enabled) requests.registerDocument(dispatcher, "textDocument/semanticTokens/full", "semantic tokens", prepare, failure);
+		if (enabled) requests.registerDocument(dispatcher, "textDocument/semanticTokens/full", "semantic tokens", prepare, failure).background = true;
 	}
 	private def prepare(params: HashMap<string, JsonValue>) -> (LspSnapshotPosition, int) -> (bool, JsonRpcReply) {
 		return answer;

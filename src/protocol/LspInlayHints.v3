@@ -12,7 +12,7 @@ class LspInlayHints(send: Array<byte> -> void, pending: JsonRpcPendingRequests, 
 	private var positions = OrderedStringMap<LspHintPositionFingerprint>.new();
 
 	def register(dispatcher: JsonRpcDispatcher, requests: LspSnapshotRequests) {
-		requests.registerRange(dispatcher, "textDocument/inlayHint", "inlay hints", prepare, empty);
+		requests.registerRange(dispatcher, "textDocument/inlayHint", "inlay hints", prepare, empty).background = true;
 	}
 	def configure(options: HashMap<string, JsonValue>, capability: HashMap<string, JsonValue>) {
 		var hints = object(options, "inlayHints");

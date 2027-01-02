@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- In editors that request inlay hints on every change while typing (such as plain Neovim with inlay hints enabled), background `textDocument/inlayHint` and `textDocument/semanticTokens/full` requests now keep the 200 ms analysis debounce during a typing burst instead of starting an analysis per keystroke. Isolated edits (such as single Normal-mode edits), editors that hide hints while typing, and interactive requests such as hover or completion still run without extra delay ([#669](https://github.com/SaltedTan/virgil-language-server/issues/669)).
 - The [quick start](README.md#quick-start) now shows how to set up your editor and enable hover in an existing project. You can also [create a two-file example](docs/first-project.md) in one step and check that diagnostics and navigation work.
 
 ### Fixed
