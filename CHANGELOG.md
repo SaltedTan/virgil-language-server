@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- VS Code VSIX packages now include `clients/vscode/CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`, and Marketplace manifest metadata (`homepage`, `bugs`, `qna`, `keywords`), and [`.github/workflows/publish-marketplace.yml`](.github/workflows/publish-marketplace.yml) / [`scripts/publish-marketplace.py`](scripts/publish-marketplace.py) support OIDC trusted publishing of the four tested Marketplace VSIX targets (`linux-x64`, `darwin-arm64`, `darwin-x64`, and `universal`) from attested GitHub releases ([#192](https://github.com/SaltedTan/virgil-language-server/issues/192)).
+
 ## [1.3.0] - 2027-01-02
 
 ### Added
