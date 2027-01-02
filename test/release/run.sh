@@ -1083,6 +1083,7 @@ links "a repository link at the release's tag" 0 \
 
 expect_run "VSIX payload integrity and provenance" 0 - - python3 "$ROOT/test/release/test_vsix_payload.py"
 expect_run "VS Code Marketplace OIDC publisher" 0 - - python3 "$ROOT/test/release/test_publish_marketplace.py"
+expect_run "Open VSX OIDC publisher" 0 - - python3 "$ROOT/test/release/test_publish_openvsx.py"
 expect_run "release asset selection" 0 - - python3 "$ROOT/test/release/test_release_assets.py"
 expect_run "bundled library integrity and reproducibility" 0 - - python3 "$ROOT/test/release/test_library.py"
 expect_run "JVM archive layout, launchers, and bundled runtime" 0 - - python3 "$ROOT/test/release/test_jvm_package.py"

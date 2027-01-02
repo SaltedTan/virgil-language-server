@@ -105,8 +105,11 @@ Of the npm packages below, the extension package (VSIX) that [`npm run package`]
 | `binaryextensions`, `editions`, `istextorbinary`, `textextensions`, `version-range` | Artistic-2.0 | Build tool, through `@vscode/vsce` |
 | `sax` | BlueOak-1.0.0 | Build tool, through `@vscode/vsce` |
 | `tslib` | 0BSD | Build tool, through `@vscode/vsce` |
+| [`ovsx`](https://github.com/eclipse/openvsx) | EPL-2.0 | Publishing tool: publishes tested VSIX files to Open VSX (`devDependency`, never bundled) |
+| `@inquirer/ansi`, `@inquirer/checkbox`, `@inquirer/confirm`, `@inquirer/core`, `@inquirer/editor`, `@inquirer/expand`, `@inquirer/external-editor`, `@inquirer/figures`, `@inquirer/input`, `@inquirer/number`, `@inquirer/password`, `@inquirer/prompts`, `@inquirer/rawlist`, `@inquirer/search`, `@inquirer/select`, `@inquirer/type`, `@node-rs/crc32`, with its platform package `@node-rs/crc32-<platform>`, `ansi-styles`, `chardet`, `ci-info`, `color-convert`, `color-name`, `cross-keychain`, `define-data-property`, `define-properties`, `globalthis`, `has-property-descriptors`, `iconv-lite`, `is-fullwidth-code-point`, `is-it-type`, `meow`, `object-keys`, `safer-buffer`, `simple-invariant`, `wrap-ansi`, `yauzl-promise`, `yoctocolors-cjs` | MIT | Publishing tool, through `ovsx` |
+| `cli-width` | ISC | Publishing tool, through `ovsx` |
 
-`@vscode/vsce` also uses some of the packages listed above for the runtime and test tools, such as `semver` and `minimatch`, and a second copy of `signal-exit` (ISC).
+`@vscode/vsce` and `ovsx` also reuse some of the packages listed above for the runtime and test tools, such as `semver`, `minimatch`, `ansi-regex`, `commander`, `emoji-regex`, `mute-stream`, `string-width`, `strip-ansi`, and a second copy of `signal-exit` (ISC).
 
 ## Language Server Protocol 3.17 metaModel
 
