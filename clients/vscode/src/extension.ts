@@ -30,6 +30,12 @@ const CHANNEL_NAME = 'Virgil Language Server';
 const SERVER_PATH_SETTING = 'virgil.server.path';
 const VIRGIL_ROOT_SETTING = 'virgil.virgilRoot';
 const SEMANTIC_TOKENS_SETTING = 'virgil.semanticTokens';
+export const PROJECT_FILE_NAME = '.virgil-lsp.json';
+// Matches `virgil-lsp init` (src/main.v3, ADR-0027) byte-for-byte.
+export const STARTER_PROJECT_TEXT = '{\n  "version": 1,\n  "projects": [\n    { "name": "app", "sources": ["*.v3", "src/**/*.v3"] }\n  ]\n}\n';
+const PROJECT_INIT_COMMAND = 'virgil.project.init';
+const INIT_PROMPT_DISMISSED_KEY = 'virgil.project.initPromptDismissed';
+const MAX_CONFIG_SEARCH_DEPTH = 64;
 // Settings read only when the server starts.
 const RESTART_SETTINGS = [SERVER_PATH_SETTING, VIRGIL_ROOT_SETTING, 'virgil.inlayHints.types', 'virgil.inlayHints.parameterNames',
   SEMANTIC_TOKENS_SETTING];
@@ -56,7 +62,10 @@ class StartupError extends Error {}
 
 let output: vscode.LogOutputChannel;
 let extensionPath: string;
+let workspaceState: vscode.Memento | undefined;
 let client: QueuedLanguageClient | undefined;
+const promptedFolders = new Set<string>();
+const checkingPromptFolders = new Set<string>();
 // Set when deactivation starts, so that no extension change restarts a server
 // that is about to stop, and a queued or in-progress restart starts no replacement.
 let deactivating = false;
@@ -261,12 +270,19 @@ export const stdioOptions: Required<StdioOptions> = {
 
 export function activate(context: vscode.ExtensionContext): Promise<void> {
   extensionPath = context.extensionPath;
+  workspaceState = context.workspaceState;
+  promptedFolders.clear();
+  checkingPromptFolders.clear();
   deactivating = false;
   const channel = vscode.window.createOutputChannel(CHANNEL_NAME, { log: true });
   output = ignoreWriteFailures(channel);
   context.subscriptions.push(
     channel,
     vscode.commands.registerCommand('virgil.server.restart', () => enqueue(restart)),
+    vscode.commands.registerCommand(PROJECT_INIT_COMMAND, (folder?: vscode.Uri) => createProjectFile(folder)),
+    vscode.workspace.onDidOpenTextDocument((doc) => {
+      void maybePromptProjectInit(doc);
+    }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       const changed = RESTART_SETTINGS.find((setting) => event.affectsConfiguration(setting));
       if (changed !== undefined) {
@@ -281,6 +297,9 @@ export function activate(context: vscode.ExtensionContext): Promise<void> {
       if (!deactivating) void enqueue(restartForSemanticTokens);
     }),
   );
+  for (const doc of vscode.workspace.textDocuments ?? []) {
+    void maybePromptProjectInit(doc);
+  }
   return enqueue(start);
 }
 
@@ -288,6 +307,8 @@ export function activate(context: vscode.ExtensionContext): Promise<void> {
 // `exit` before the extension host goes away.
 export function deactivate(): Promise<void> {
   deactivating = true;
+  promptedFolders.clear();
+  checkingPromptFolders.clear();
   return enqueue(stop);
 }
 
@@ -579,5 +600,123 @@ async function isExecutableFile(file: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+// Walks upward from {startDir} looking for an existing .virgil-lsp.json entry,
+// matching the server's nearest-project-file discovery up to MAX_CONFIG_SEARCH_DEPTH.
+export async function hasNearestProjectFile(startDir: string): Promise<boolean> {
+  let dir = path.resolve(startDir);
+  for (let depth = 0; depth < MAX_CONFIG_SEARCH_DEPTH; depth++) {
+    try {
+      await fs.lstat(path.join(dir, PROJECT_FILE_NAME));
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return false;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return false;
+}
+
+async function resolveProjectInitFolder(targetFolder?: vscode.Uri): Promise<vscode.Uri | undefined> {
+  if (targetFolder !== undefined) {
+    if (targetFolder.scheme === 'file') return targetFolder;
+    void vscode.window.showErrorMessage(`Virgil project files require a local or remote filesystem folder.`);
+    return undefined;
+  }
+  const fileFolders = (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === 'file');
+  if (fileFolders.length === 1) return fileFolders[0].uri;
+  if (fileFolders.length > 1) {
+    const picked = await vscode.window.showWorkspaceFolderPick({
+      placeHolder: `Choose the folder for ${PROJECT_FILE_NAME}`,
+    });
+    if (picked === undefined) return undefined;
+    if (picked.uri.scheme !== 'file') {
+      void vscode.window.showErrorMessage(`Virgil project files require a local or remote filesystem folder.`);
+      return undefined;
+    }
+    return picked.uri;
+  }
+  const active = vscode.window.activeTextEditor?.document.uri;
+  if (active !== undefined && active.scheme === 'file') {
+    return vscode.Uri.file(path.dirname(active.fsPath));
+  }
+  void vscode.window.showInformationMessage(`Open a folder before creating ${PROJECT_FILE_NAME}.`);
+  return undefined;
+}
+
+async function createProjectFile(targetFolder?: vscode.Uri): Promise<vscode.Uri | undefined> {
+  const folderUri = await resolveProjectInitFolder(targetFolder);
+  if (folderUri === undefined) return undefined;
+  const configPath = path.join(folderUri.fsPath, PROJECT_FILE_NAME);
+  const configUri = vscode.Uri.file(configPath);
+  try {
+    await fs.writeFile(configPath, STARTER_PROJECT_TEXT, { encoding: 'utf8', flag: 'wx' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      output.info(`${configPath} already exists; no changes made`);
+      if (await isRegularFile(configPath)) {
+        const doc = await vscode.workspace.openTextDocument(configUri);
+        await vscode.window.showTextDocument(doc);
+        void vscode.window.showInformationMessage(`${PROJECT_FILE_NAME} already exists here. Opened it without modifying it.`);
+      } else {
+        void vscode.window.showWarningMessage(`${configPath} already exists and is not a regular file. No changes made.`);
+      }
+      return undefined;
+    }
+    const message = describe(error);
+    output.error(`Could not create ${configPath}: ${message}`);
+    void vscode.window.showErrorMessage(`Could not create ${PROJECT_FILE_NAME}: ${message}`);
+    return undefined;
+  }
+  promptedFolders.add(folderUri.fsPath);
+  output.info(`Created ${configPath}`);
+  const doc = await vscode.workspace.openTextDocument(configUri);
+  await vscode.window.showTextDocument(doc);
+  return configUri;
+}
+
+async function isRegularFile(file: string): Promise<boolean> {
+  try {
+    return (await fs.stat(file)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// Offers once per workspace folder to create a starter .virgil-lsp.json when a
+// saved .v3 file inside a workspace folder has no governing project file.
+async function maybePromptProjectInit(doc: vscode.TextDocument): Promise<void> {
+  if (deactivating) return;
+  if (doc.languageId !== 'virgil' || doc.uri.scheme !== 'file') return;
+  if (workspaceState?.get<boolean>(INIT_PROMPT_DISMISSED_KEY, false)) return;
+  const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
+  if (folder === undefined || folder.uri.scheme !== 'file') return;
+  const folderPath = folder.uri.fsPath;
+  if (promptedFolders.has(folderPath) || checkingPromptFolders.has(folderPath)) return;
+  checkingPromptFolders.add(folderPath);
+  let hasConfig = false;
+  try {
+    hasConfig = await hasNearestProjectFile(path.dirname(doc.uri.fsPath));
+  } finally {
+    checkingPromptFolders.delete(folderPath);
+  }
+  if (hasConfig || deactivating || promptedFolders.has(folderPath)) return;
+  promptedFolders.add(folderPath);
+  const createAction = `Create ${PROJECT_FILE_NAME}`;
+  const dismissAction = "Don't Ask Again";
+  const choice = await vscode.window.showInformationMessage(
+    `No ${PROJECT_FILE_NAME} found. Create one to enable type checking, hover, and go-to-definition?`,
+    createAction,
+    dismissAction,
+  );
+  if (choice === createAction) {
+    await createProjectFile(folder.uri);
+  } else if (choice === dismissAction) {
+    await workspaceState?.update(INIT_PROMPT_DISMISSED_KEY, true);
   }
 }

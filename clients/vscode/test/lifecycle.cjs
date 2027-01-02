@@ -180,6 +180,10 @@ function extensionHost({ settings = {}, env = {}, documents = [], diffEditors = 
       registerCommand(name, action) { commands.set(name, action); return {}; },
     },
     workspace: {
+      textDocuments: [],
+      workspaceFolders: undefined,
+      getWorkspaceFolder: () => undefined,
+      onDidOpenTextDocument: () => ({ dispose() {} }),
       getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }),
       onDidChangeConfiguration(callback) { configurationChanged = callback; return {}; },
       createFileSystemWatcher(pattern) {

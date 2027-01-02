@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- In VS Code, run **Virgil: Create Project File** (`virgil.project.init`) to create a starter `.virgil-lsp.json` matching `virgil-lsp init` without overwriting an existing file, and open it for editing. Opening a saved `.v3` file in a workspace folder with no `.virgil-lsp.json` also offers once per folder to create one (with a per-workspace **Don't Ask Again** option).
 - Run [`virgil-lsp init`](docs/configuration.md#start-with-one-program) in your project folder to create a `.virgil-lsp.json` for the `.v3` files there and under `src/`. It leaves existing files untouched.
 
 ### Changed

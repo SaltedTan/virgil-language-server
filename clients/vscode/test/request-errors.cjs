@@ -83,6 +83,8 @@ async function clientForTest(t, { stopping = false } = {}) {
     window: { ...vscode.window, createOutputChannel: () => channel },
     commands: { registerCommand: () => ({ dispose() {} }) },
     workspace: {
+      textDocuments: [],
+      onDidOpenTextDocument: () => ({ dispose() {} }),
       getConfiguration: () => ({ get: (key, fallback) => key === 'virgil.server.path' ? '/server/virgil-lsp' : fallback }),
       onDidChangeConfiguration: () => ({ dispose() {} }),
       createFileSystemWatcher: () => ({ dispose() {} }),

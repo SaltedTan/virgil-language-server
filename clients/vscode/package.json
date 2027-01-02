@@ -55,6 +55,11 @@
         "command": "virgil.server.restart",
         "title": "Restart Language Server",
         "category": "Virgil"
+      },
+      {
+        "command": "virgil.project.init",
+        "title": "Create Project File",
+        "category": "Virgil"
       }
     ],
     "configurationDefaults": {
