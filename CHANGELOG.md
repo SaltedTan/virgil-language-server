@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- VS Code VSIX packages now use a concise, user-focused Marketplace overview (`clients/vscode/MARKETPLACE.md`) as `readme.md` instead of the full contributor `clients/vscode/README.md`.
+
 ## [1.3.1] - 2027-01-02
 
 ### Added

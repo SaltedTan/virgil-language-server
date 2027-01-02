@@ -51,7 +51,8 @@ VSCE_DEFAULT_IGNORE = (
     "**/*.vsix", "**/.DS_Store", "**/*.vsixmanifest", "**/.vscode-test/**",
     "**/.vscode-test-web/**",
 )
-VSCE_NOT_IGNORED = ("!package.json", "!README.md")
+VSCE_NOT_IGNORED = ("!package.json",)
+README_PATH_FLAG = re.compile(r"""--readme-path['"]?\s*(?:,\s*)?['"]?([^'"\s,]+)['"]?""")
 # vsce 4.0.0 renames these top-level files in the VSIX (ReadmeProcessor,
 # ChangelogProcessor, and LicenseProcessor in the same file), with the options
 # that `npm run package` uses: a README.md or CHANGELOG.md in any case becomes
@@ -154,7 +155,17 @@ def unsupported(rule):
             or any("\\" in s and SHORTCUT_SEGMENT.fullmatch(s) for s in segments))
 
 
-def ignore_rules(path):
+def configured_readme_path(package_manifest):
+    """The readme path passed to vsce via --readme-path in scripts.package, or README.md."""
+    scripts = package_manifest.get("scripts")
+    if isinstance(scripts, dict) and isinstance(scripts.get("package"), str):
+        match = README_PATH_FLAG.search(scripts["package"])
+        if match:
+            return match.group(1)
+    return "README.md"
+
+
+def ignore_rules(path, readme_path="README.md"):
     """Returns the ignore and negated patterns that vsce builds from .vscodeignore."""
     # vsce splits the file at each "\n" or "\r" and trims each line with
     # JavaScript's trim(). Text mode turns "\r\n" and "\r" into "\n", which
@@ -165,7 +176,7 @@ def ignore_rules(path):
     # "*", in case it names a directory.
     lines += [line + "**" if line.endswith("/") else line + "/**"
               for line in lines if not re.search(r"(^|/)[^/]*\*[^/]*$", line)]
-    rules = list(VSCE_DEFAULT_IGNORE) + lines + list(VSCE_NOT_IGNORED)
+    rules = list(VSCE_DEFAULT_IGNORE) + lines + list(VSCE_NOT_IGNORED) + ["!" + readme_path]
     for rule in rules:
         if unsupported(rule):
             fail("%s: check-vsix.py doesn't support the pattern '%s'" % (path, rule))
@@ -260,10 +271,13 @@ def entry_problem(entry):
     return None
 
 
-def source_name(path, top):
+def source_name(path, top, readme_path="README.md"):
     """The name in the extension directory of a file at path in extension/,
     undoing vsce's renames. top lists the extension directory's own entries."""
     candidates = None
+    if path == "readme.md" and readme_path != "README.md":
+        if readme_path in top:
+            return readme_path
     for renamed, original in VSCE_RENAMES:
         if path == renamed:
             candidates = [n for n in top if original.fullmatch(n)]
@@ -397,7 +411,8 @@ def main():
     if not isinstance(lock, dict) or not isinstance(lock.get("packages"), dict) or not all(
             isinstance(v, dict) for v in lock["packages"].values()):
         fail("%s has no \"packages\" object of package objects" % lockfile)
-    ignore, negated = ignore_rules(os.path.join(source, ".vscodeignore"))
+    readme_path = configured_readme_path(expected)
+    ignore, negated = ignore_rules(os.path.join(source, ".vscodeignore"), readme_path)
     production = {k: v for k, v in lock["packages"].items()
                   if k.startswith("node_modules/") and not v.get("dev")}
     top = os.listdir(source)
@@ -435,7 +450,7 @@ def main():
             problems.append("the production package %s is missing" % key)
     unlisted = set()
     for f in files:
-        original = source_name(f, top)
+        original = source_name(f, top, readme_path)
         rule = next((r for r in ignore if minimatch(original, r)), None)
         if rule is not None and not any(minimatch(original, r) for r in negated):
             shown = f if original == f else "%s (%s in %s)" % (f, original, source)

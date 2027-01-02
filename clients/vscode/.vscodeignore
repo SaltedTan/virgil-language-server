@@ -3,6 +3,7 @@
 # each package's own license and notice files.
 .vscode/**
 .vscode-test/**
+README.md
 src/**
 test/**
 tsconfig.json
