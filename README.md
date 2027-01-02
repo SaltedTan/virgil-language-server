@@ -32,7 +32,7 @@ New to Virgil? Follow the [2-minute two-file walkthrough](docs/first-project.md)
 
 Syntax checks and formatting work as soon as you open any `.v3` file. **Type checking, hover, completion, and navigation need a `.virgil-lsp.json` file** telling the server which `.v3` files compile together as one program.
 
-Save this as `.virgil-lsp.json` in your project root (or run `virgil-lsp init` / VS Code's **Virgil: Create Project File** command when using a build from `main`):
+Run `virgil-lsp init` in your project root (or **Virgil: Create Project File** in VS Code), or save this as `.virgil-lsp.json`:
 
 ```json
 {
@@ -60,7 +60,7 @@ Install on the machine that holds your source files (on the remote host for VS C
 
 <!-- clean-install: server -->
 ```sh
-server_version=1.2.0
+server_version=1.3.0
 download_url=https://github.com/SaltedTan/virgil-language-server/releases/download/v$server_version
 archive=virgil-lsp-$server_version-x86-64-linux.tar.gz
 mkdir -p "$HOME/Downloads/virgil-lsp" &&
@@ -85,7 +85,7 @@ For an Intel Mac or Apple Silicon with Rosetta 2, run the commands below as writ
 <summary>Show macOS install commands (<code>curl</code>, <code>tar</code>, SHA-256 check, and quarantine removal)</summary>
 
 ```sh
-server_version=1.2.0
+server_version=1.3.0
 target=x86-64-darwin
 download_url=https://github.com/SaltedTan/virgil-language-server/releases/download/v$server_version
 archive=virgil-lsp-$server_version-$target.tar.gz
