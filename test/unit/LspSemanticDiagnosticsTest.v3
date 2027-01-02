@@ -85,6 +85,10 @@ def X = [
 	T("LspSemanticDiagnostics:partial_idle_answers_references", test_partial_idle_answers_references),
 	T("LspSemanticDiagnostics:partial_idle_sends_nothing_new", test_partial_idle_sends_nothing_new),
 	T("LspSemanticDiagnostics:partial_idle_workspace_symbols", test_partial_idle_workspace_symbols),
+	T("LspSemanticDiagnostics:background_isolated_edit_hurries", test_background_isolated_edit_hurries),
+	T("LspSemanticDiagnostics:background_burst_keeps_debounce", test_background_burst_keeps_debounce),
+	T("LspSemanticDiagnostics:background_burst_without_prior_background_hurries", test_background_burst_without_prior_background_hurries),
+	T("LspSemanticDiagnostics:interactive_request_hurries_burst", test_interactive_request_hurries_burst),
 	()
 ];
 class SemanticTestSession extends LspTestSession {
@@ -3105,5 +3109,157 @@ def test_partial_idle_workspace_symbols(t: Tester) {
 	t.assert(complete != null && complete.complete && complete.generation == partial.generation + 1, "only the idle completion ran");
 	expectSquare(t, s.reply(id), s.uri("B.v3"), "the request that joined the idle completion");
 	t.asserti(-1, scheduler.pollTimeout());
+	s.close();
+}
+def hintRequest(s: PartialServerSession) -> int {
+	return s.request("textDocument/inlayHint", Strings.format1(
+		"{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":50,\"character\":0}}}",
+		s.uri("A.v3")));
+}
+def tokensRequest(s: PartialServerSession) -> int {
+	return s.request("textDocument/semanticTokens/full", Strings.format1(
+		"{\"textDocument\":{\"uri\":\"%s\"}}", s.uri("A.v3")));
+}
+// An isolated debounced edit is hurried at once by a background request,
+// whether inlay hints or semantic tokens (#669).
+def test_background_isolated_edit_hurries(t: Tester) {
+	var s = PartialServerSession.new(t), scheduler = s.server.rename.scheduler;
+	var clock = [1000];
+	scheduler.ticksMs = fun () => clock[0];
+	s.edit();
+	t.assertz(false, s.supervisor.busy());
+	t.asserti(1, scheduler.waitingCount());
+	var hintId = hintRequest(s);
+	t.assertz(true, s.supervisor.busy());
+	t.asserti(0, scheduler.waitingCount());
+	s.settle();
+	var hr = s.reply(hintId);
+	t.assert(hr != null && hr.has("result") && !hr.has("error"), "the isolated inlay hint is answered");
+	// After the burst window expires, another isolated edit is hurried again.
+	clock[0] += scheduler.BURST_WINDOW_MS;
+	s.edit();
+	t.assertz(false, s.supervisor.busy());
+	var tokId = tokensRequest(s);
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	var tr = s.reply(tokId);
+	t.assert(tr != null && tr.has("result") && !tr.has("error") && tokenData(tr["result"]) > 0, "the isolated semantic tokens are answered");
+	s.close();
+}
+// In a typing burst whose edits trigger background requests, later background
+// requests keep the debounce instead of starting an analysis per change (#669).
+def test_background_burst_keeps_debounce(t: Tester) {
+	var s = PartialServerSession.new(t), scheduler = s.server.rename.scheduler;
+	var clock = [1000];
+	scheduler.ticksMs = fun () => clock[0];
+	// First edit in the burst hurries and records a background request.
+	s.edit();
+	var firstHint = hintRequest(s);
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	t.assert(s.reply(firstHint) != null, "the first hint is answered");
+	var gen1 = s.snapshot().generation;
+	// Second edit within the burst window keeps the debounce on inlayHint.
+	clock[0] += 150;
+	s.edit();
+	var staleHint = hintRequest(s);
+	t.assertz(false, s.supervisor.busy());
+	t.asserti(1, scheduler.waitingCount());
+	t.asserti(scheduler.DEBOUNCE_MS, scheduler.pollTimeout());
+	// Back-to-back edits before the next background request still keep it.
+	clock[0] += 150;
+	s.edit();
+	clock[0] += 10;
+	s.edit();
+	var finalHint = hintRequest(s);
+	var finalTok = tokensRequest(s);
+	t.assertz(false, s.supervisor.busy());
+	t.asserti(1, scheduler.waitingCount());
+	t.asserti(scheduler.DEBOUNCE_MS, scheduler.pollTimeout());
+	// Letting the debounce expire runs one analysis for the whole burst.
+	clock[0] += scheduler.DEBOUNCE_MS;
+	s.server.onPoll();
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	t.asserti(gen1 + 1, s.snapshot().generation);
+	var sr = s.reply(staleHint);
+	t.assert(sr != null && sr.has("result") && JsonValue.JArray.?(sr["result"]) && JsonValue.JArray.!(sr["result"]).v.length == 0,
+		"the superseded hint gets an empty array");
+	var fr = s.reply(finalHint);
+	t.assert(fr != null && fr.has("result") && !fr.has("error"), "the final hint is answered");
+	var tr = s.reply(finalTok);
+	t.assert(tr != null && tr.has("result") && !tr.has("error") && tokenData(tr["result"]) > 0, "the final tokens are answered");
+	// Once the burst window passes, an isolated edit hurries again.
+	clock[0] += scheduler.BURST_WINDOW_MS;
+	s.edit();
+	var afterIdle = hintRequest(s);
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	t.assert(s.reply(afterIdle) != null, "the post-idle hint is answered");
+	s.close();
+}
+// A typing burst without intermediate background requests (such as an editor
+// that hides inlay hints in Insert mode) still hurries when hints return (#669).
+def test_background_burst_without_prior_background_hurries(t: Tester) {
+	var s = PartialServerSession.new(t), scheduler = s.server.rename.scheduler;
+	var clock = [1000];
+	scheduler.ticksMs = fun () => clock[0];
+	s.edit();
+	clock[0] += 150;
+	s.edit();
+	clock[0] += 150;
+	s.edit();
+	t.assertz(false, s.supervisor.busy());
+	var hint1 = hintRequest(s);
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	t.assert(s.reply(hint1) != null, "hints hurry after hints-off typing");
+	// Re-entering hints-off typing right away expires the prior background
+	// request once the burst window passes without another one.
+	clock[0] += 100;
+	s.edit();
+	for (i < 4) {
+		clock[0] += 150;
+		s.edit();
+	}
+	t.assertz(false, s.supervisor.busy());
+	var hint2 = hintRequest(s);
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	t.assert(s.reply(hint2) != null, "hints hurry again after a second hints-off burst");
+	s.close();
+}
+// An interactive request hurries a debounced burst analysis at once, and a
+// non-debounced event such as didSave clears the burst state (#669).
+def test_interactive_request_hurries_burst(t: Tester) {
+	var s = PartialServerSession.new(t), scheduler = s.server.rename.scheduler;
+	var clock = [1000];
+	scheduler.ticksMs = fun () => clock[0];
+	s.edit();
+	hintRequest(s);
+	s.settle();
+	clock[0] += 150;
+	s.edit();
+	var hintId = hintRequest(s);
+	t.assertz(false, s.supervisor.busy());
+	var hoverId = s.request("textDocument/hover", s.at(0, 6, ""));
+	t.assertz(true, s.supervisor.busy());
+	t.asserti(0, scheduler.waitingCount());
+	s.settle();
+	var hov = s.reply(hoverId);
+	t.assert(hov != null && hov.has("result") && hov["result"] != JsonValue.Null, "hover is answered");
+	var hr = s.reply(hintId);
+	t.assert(hr != null && hr.has("result") && !hr.has("error"), "the waiting hint is answered alongside hover");
+	// didSave resets burst tracking so the next isolated edit hurries.
+	clock[0] += 150;
+	s.server.handle(Strings.format1("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didSave\",\"params\":{\"textDocument\":{\"uri\":\"%s\"}}}",
+		s.uri("A.v3")));
+	s.settle();
+	clock[0] += 150;
+	s.edit();
+	var afterSave = hintRequest(s);
+	t.assertz(true, s.supervisor.busy());
+	s.settle();
+	t.assert(s.reply(afterSave) != null, "the edit after save hurries");
 	s.close();
 }

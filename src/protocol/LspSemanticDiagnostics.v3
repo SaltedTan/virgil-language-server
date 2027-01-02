@@ -65,6 +65,7 @@ class LspMergePlan(base: AnalysisSnapshot, changed: Array<AnalysisMergedFile>) {
 class LspSemanticWait(context: ProjectContext) {
 	var due: int;
 	var urgent: bool;
+	var keepDebounce: bool;
 	var complete: bool;
 	var unmerged: bool;
 	var listener: LspSnapshotWaiters;
@@ -136,6 +137,10 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	var parser: LspParserDiagnostics;
 	// See "Semantic diagnostics" in docs/architecture.md for the measurements.
 	def DEBOUNCE_MS = 200;
+	// Debounced edits within this window of the previous debounced edit form a
+	// typing burst, during which background requests keep the debounce instead
+	// of making the waiting analysis urgent (#669).
+	def BURST_WINDOW_MS = 500;
 	// Tests can hold scheduling time still while a worker runs. The
 	// supervisor continues to enforce its own real-time deadlines.
 	var ticksMs = System.ticksMs;
@@ -269,7 +274,17 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// out the debounce or the idle period.
 	def advance(ms: int) {
 		for (i < waiting.length) waiting[i].due -= ms;
-		for (ctx in projects.loadedContexts()) ctx.scheduledMs -= ms;
+		for (ctx in projects.loadedContexts()) {
+			ctx.scheduledMs -= ms;
+			if (ctx.hasDebounced) {
+				if (ms >= BURST_WINDOW_MS) ctx.hasDebounced = false;
+				else ctx.lastDebouncedMs -= ms;
+			}
+			if (ctx.hasBackground) {
+				if (ms >= BURST_WINDOW_MS) ctx.hasBackground = false;
+				else ctx.lastBackgroundMs -= ms;
+			}
+		}
 	}
 	// Called after every poll. Completes the supervisor's analysis for its
 	// submitter, then starts the next one.
@@ -319,10 +334,20 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// fails, or is dropped, which may happen before this returns if the waiting
 	// analysis cannot start. Closing drops listeners without notifying them.
 	def whenAnalyzed(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool) -> LspSnapshotWaiters {
+		return waitFor(ctx, candidate, needsComplete, false);
+	}
+	// Like {whenAnalyzed}, for background editor requests (inlay hints and
+	// semantic tokens) that keep the debounce of a waiting burst analysis
+	// rather than making it urgent (#669).
+	def whenAnalyzedDeferred(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool) -> LspSnapshotWaiters {
+		return waitFor(ctx, candidate, needsComplete, true);
+	}
+	private def waitFor(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool,
+			background: bool) -> LspSnapshotWaiters {
 		if (closed) return null;
 		// Apply configuration changes without starting other due work first.
 		reconcile();
-		var listener = route(ctx, candidate, needsComplete, false);
+		var listener = route(ctx, candidate, needsComplete, false, background);
 		// A merge that answered the request queued its check (checkMerge).
 		if (listener != null || (mergeCheck && jobs.length > 0)) startNext();
 		return listener;
@@ -355,7 +380,7 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		}
 		if (selected.length == 0) return NO_LISTENERS;
 		var listeners = Array<LspSnapshotWaiters>.new(selected.length);
-		for (i < listeners.length) listeners[i] = route(selected[i], candidate(), true, true);
+		for (i < listeners.length) listeners[i] = route(selected[i], candidate(), true, true, false);
 		startNext();
 		return listeners;
 	}
@@ -370,12 +395,17 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 	// The listener that whenAnalyzed returns, without starting the next
 	// analysis. If {stale}, a partial snapshot that is stale also gets a
 	// complete analysis when one is needed.
-	private def route(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool, stale: bool) -> LspSnapshotWaiters {
+	private def route(ctx: ProjectContext, candidate: LspSnapshotWaiters, needsComplete: bool,
+			stale: bool, background: bool) -> LspSnapshotWaiters {
+		if (background) {
+			ctx.hasBackground = true;
+			ctx.lastBackgroundMs = ticksMs();
+		}
 		for (i < waiting.length) {
 			var w = waiting[i];
 			if (w.context != ctx) continue;
 			if (needsComplete) w.complete = true;
-			return hurry(w, candidate);
+			return if(background && w.keepDebounce, attach(w, candidate), hurry(w, candidate));
 		}
 		var runs = running != null && running.context == ctx;
 		// A replaced configuration's context gets no new analysis. A request
@@ -410,13 +440,18 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 		waiting.put(w);
 		return hurry(w, candidate);
 	}
+	// Gives {w} {candidate} as its listener unless it has one, keeping its due
+	// time and urgency unchanged.
+	private def attach(w: LspSemanticWait, candidate: LspSnapshotWaiters) -> LspSnapshotWaiters {
+		if (w.listener == null) w.listener = candidate;
+		return w.listener;
+	}
 	// Makes {w} urgent and due now, gives it {candidate} as its listener
 	// unless it has one, and returns {w}'s listener.
 	private def hurry(w: LspSemanticWait, candidate: LspSnapshotWaiters) -> LspSnapshotWaiters {
 		w.urgent = true;
 		w.due = ticksMs();
-		if (w.listener == null) w.listener = candidate;
-		return w.listener;
+		return attach(w, candidate);
 	}
 	// Stops scheduling; the caller closes the supervisor.
 	def close() {
@@ -445,13 +480,29 @@ class LspSemanticDiagnostics(store: DocumentStore, projects: WorkspaceProjects, 
 			// completion counts from it.
 			ctx.completionFailure = null;
 			ctx.scheduledMs = now;
+			var burst = false;
+			var bgAge = now - ctx.lastBackgroundMs;
+			var recentBg = ctx.hasBackground && bgAge >= 0 && bgAge < BURST_WINDOW_MS;
+			if (debounce) {
+				var elapsed = now - ctx.lastDebouncedMs;
+				var bgDelta = ctx.lastBackgroundMs - ctx.lastDebouncedMs;
+				var bgSinceEdit = ctx.hasBackground && bgDelta >= 0 && bgDelta < BURST_WINDOW_MS;
+				burst = ctx.hasDebounced && elapsed >= 0 && elapsed < BURST_WINDOW_MS && bgSinceEdit;
+				ctx.hasDebounced = true;
+				ctx.lastDebouncedMs = now;
+			} else {
+				ctx.hasDebounced = false;
+				ctx.hasBackground = false;
+			}
 			if (running != null && running.context == ctx) running.rescheduled = true;
 			// A waiting analysis keeps its completeness, urgency, and listener,
 			// and captures the latest inputs when it starts.
 			var wait: LspSemanticWait;
 			for (i < waiting.length) { if (waiting[i].context == ctx) wait = waiting[i]; }
+			var existed = wait != null;
 			if (wait == null) waiting.put(wait = LspSemanticWait.new(ctx));
 			wait.due = if(wait.urgent, now, due);
+			wait.keepDebounce = debounce && !wait.urgent && (burst || (existed && wait.keepDebounce && recentBg));
 			// New inputs: whether they can be merged is decided again.
 			wait.unmerged = false;
 		}

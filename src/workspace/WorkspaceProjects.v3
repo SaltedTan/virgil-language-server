@@ -44,6 +44,13 @@ class ProjectContext(config: ProjectRevision, definition: ProjectDefinition) {
 	// clears {completionFailure} too. Idle completion counts from it
 	// (LspSemanticTiming.IDLE_COMPLETION_MS).
 	var scheduledMs: int;
+	// When (System.ticksMs) the last debounced event and the last background
+	// snapshot request arrived for this context, to distinguish an isolated
+	// edit or hints-off typing from per-change background requests (#669).
+	var hasDebounced: bool;
+	var lastDebouncedMs: int;
+	var hasBackground: bool;
+	var lastBackgroundMs: int;
 	var lastUsed: long;
 	// The owners of {sources}, kept between lookups (WorkspaceProjects.sourceOwners).
 	var ownerMemo: ProjectOwnerMemo;

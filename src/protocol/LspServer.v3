@@ -167,6 +167,7 @@ class LspServer {
 		semanticDiagnostics.info = analysisInfo;
 		semanticDiagnostics.compareOpen = analyzedOwners;
 		snapshotRequests.whenAnalyzed = semanticDiagnostics.whenAnalyzed;
+		snapshotRequests.whenAnalyzedDeferred = semanticDiagnostics.whenAnalyzedDeferred;
 		snapshotRequests.whenComplete = semanticDiagnostics.whenComplete;
 		rename.scheduler = semanticDiagnostics;
 		completion.scheduler = semanticDiagnostics;
