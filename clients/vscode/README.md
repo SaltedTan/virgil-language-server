@@ -15,7 +15,7 @@ Choose the file ending that matches **the machine where the server will run**. F
 
 1. Download the matching `virgil-lsp-vscode-…` file and `SHA256SUMS` from the [release assets](https://github.com/SaltedTan/virgil-language-server/releases/latest). [Verify the download](../../docs/releasing.md#verifying-a-download). The [macOS executables](../../docs/releasing.md#macos) are unsigned and unnotarized.
 2. Open the Command Palette, run **Extensions: Install from VSIX...** and select the verified file.
-3. Open a trusted folder containing a [`.virgil-lsp.json` project file](../../README.md#use-your-own-project), then open a `.v3` file. Leave `virgil.server.path` empty to use the bundled server.
+3. Open a trusted folder, then open a `.v3` file. If the folder has no `.virgil-lsp.json`, run **Virgil: Create Project File** from the Command Palette (or accept the one-time prompt when opening a `.v3` file) to create a starter [`.virgil-lsp.json`](../../README.md#use-your-own-project). Leave `virgil.server.path` empty to use the bundled server.
 4. Hover over a function call to see its signature. You can [try the two-file example](../../docs/first-project.md) or [check the output channel](../../docs/troubleshooting.md#vs-code-reading-the-output-channel) if the server doesn't start.
 
 ### Linux terminal install
@@ -131,7 +131,9 @@ At startup, the output channel names any client root and its source, followed by
 
 There is no setting for the project file: the server uses the nearest `.virgil-lsp.json` above each document ([Configuration](../../docs/configuration.md#workspace-folders-and-active-projects)).
 
-Command: **Virgil: Restart Language Server**.
+Commands:
+- **Virgil: Create Project File** (`virgil.project.init`): creates a starter `.virgil-lsp.json` (matching `virgil-lsp init`) in the selected folder without overwriting an existing file, and opens it for editing. When you open a saved `.v3` file inside a workspace folder with no governing `.virgil-lsp.json`, the extension also offers once per folder to create one (with a **Don't Ask Again** option saved per workspace).
+- **Virgil: Restart Language Server** (`virgil.server.restart`): stops and restarts the language server.
 
 ## Formatting
 
