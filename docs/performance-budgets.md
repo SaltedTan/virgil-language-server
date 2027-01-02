@@ -14,9 +14,12 @@ heap, or code changed with the adoption.
 | Original adoption date | 2026-11-03 |
 | Target amendment date | 2026-12-10 ([`references_after_edit`](decisions/0016-performance-budgets.md#amendment-2026-12-10)) |
 | Measured baselines | 2026-11-29, with the worker on CPU 14; `references_after_edit` on 2026-12-10 |
+| Reference host | Retired (2027-01-02); baselines below are historical until a new Linux x86-64 reference host is designated ([ADR-0016 amendment](decisions/0016-performance-budgets.md#amendment-2027-01-02)) |
 | Authority | The maintainer, per [ADR-0016](decisions/0016-performance-budgets.md) |
 
 ## Evidence
+
+> **Note (2027-01-02):** The Intel Core i7-14700KF reference host below has been retired ([ADR-0016 amendment](decisions/0016-performance-budgets.md#amendment-2027-01-02)). The 2026-11-29 and 2026-12-10 captures remain historical records; ongoing regression checks rely on CI's enforced `test/benchmarks/resource-policy.json` checks on `ubuntu-24.04` and `macos-15` and same-host interleaved A/B runs (`scripts/bench-lsp.py --exe A --exe B`).
 
 The [measured baselines](#measured-baselines), except for the
 [`references_after_edit` rows](#references_after_edit-budgetsjson-of-2026-12-10),

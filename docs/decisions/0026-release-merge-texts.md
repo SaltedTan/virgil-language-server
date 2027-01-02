@@ -1,8 +1,8 @@
 # 0026. Release cached merge texts to admit a replacement analysis
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-30
-- Discussion: the pull request that adds this record, amending [ADR-0022, section 4](0022-merge-partial-results.md#4-what-snapshots-keep-and-memory)
+- Discussion: [#857](https://github.com/SaltedTan/virgil-language-server/pull/857), amending [ADR-0022, section 4](0022-merge-partial-results.md#4-what-snapshots-keep-and-memory)
 
 ## Context
 

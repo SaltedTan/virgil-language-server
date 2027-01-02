@@ -22,11 +22,15 @@ This page lists what the server doesn't do, or does only in part, for `1.2.0` an
 
 The maintainer adopted the budgets in
 [docs/performance-budgets.md](performance-budgets.md) on 2026-11-03
-([ADR-0016](decisions/0016-performance-budgets.md)). They apply only to Linux
-x86-64 on the documented reference host (i7-14700KF, CPU 12) within the
-supported envelope; macOS/Rosetta is unmeasured. Enforcement of these latency
-and memory targets is advisory, so the budgets are not a release gate. No
-performance number is a guarantee.
+([ADR-0016](decisions/0016-performance-budgets.md)). They applied only to Linux
+x86-64 on the documented reference host (i7-14700KF, `--cpu 12 --worker-cpu 14`)
+within the supported envelope; that reference host has since been retired
+([2027-01-02 amendment](decisions/0016-performance-budgets.md#amendment-2027-01-02)),
+and macOS/Rosetta remains unmeasured for absolute latency targets. Ongoing CI
+enforcement uses the allocation and resource ceilings in
+`test/benchmarks/resource-policy.json` on `ubuntu-24.04` and `macos-15`.
+Enforcement of the latency and memory targets is advisory, so the budgets are
+not a release gate. No performance number is a guarantee.
 
 ## Code actions
 
